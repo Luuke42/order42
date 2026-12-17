@@ -2616,6 +2616,8 @@ export function buildRogueLiteFighterMesh(variant: string, _elite = false): Buil
     variant === 'eta2_obiwan' ||
     variant === 'eta2_ahsoka' ||
     variant === 'eta2_mace' ||
+    variant === 'eta2_mustafar' ||
+    variant === 'eta2_utapau' ||
     variant === 'uwing' ||
     variant === 'yt1300' ||
     variant === 'lambda' ||
@@ -2791,13 +2793,17 @@ export function buildRogueLiteFighterMesh(variant: string, _elite = false): Buil
       model.add(pod);
       addEngine(s * 2.55, -0.1, -0.75, 0.78);
     }
-  } else if (variant === 'delta7' || variant === 'eta2_anakin' || variant === 'eta2_obiwan' || variant === 'eta2_ahsoka' || variant === 'eta2_mace') {
+  } else if (variant === 'delta7' || variant === 'eta2_anakin' || variant === 'eta2_obiwan' || variant === 'eta2_ahsoka' || variant === 'eta2_mace' || variant === 'eta2_mustafar' || variant === 'eta2_utapau') {
     const primaryMat =
       variant === 'eta2_anakin'
         ? rc.nabooYellow
         : variant === 'eta2_mace'
           ? new THREE.MeshStandardMaterial({ color: 0x6a32cc, roughness: 0.36, metalness: 0.42 })
-          : rc.rebelRed;
+          : variant === 'eta2_mustafar'
+            ? new THREE.MeshStandardMaterial({ color: 0x1e6a3c, roughness: 0.36, metalness: 0.42 })
+            : variant === 'eta2_utapau'
+              ? new THREE.MeshStandardMaterial({ color: 0x1e56ae, roughness: 0.36, metalness: 0.42 })
+              : rc.rebelRed;
     const wedge = new THREE.Mesh(new THREE.ConeGeometry(1.55, 5.8, 4).rotateX(Math.PI / 2), primaryMat);
     wedge.scale.set(1.35, 0.28, 1.0);
     const spine = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.34, 4.4), rc.rebelIvory);
@@ -3061,6 +3067,8 @@ export function buildRogueLiteFighterMesh(variant: string, _elite = false): Buil
     eta2_obiwan: 0.95,
     eta2_ahsoka: 0.95,
     eta2_mace: 0.95,
+    eta2_mustafar: 0.95,
+    eta2_utapau: 0.95,
     bwing: 2.60,
     lambda: 3.10,
     cis_shuttle: 3.10,

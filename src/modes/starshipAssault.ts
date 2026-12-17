@@ -76,7 +76,9 @@ export function isUniqueHeroShip(v: ShipVariant): boolean {
     v === 'eta2_anakin' ||
     v === 'eta2_obiwan' ||
     v === 'eta2_ahsoka' ||
-    v === 'eta2_mace'
+    v === 'eta2_mace' ||
+    v === 'eta2_mustafar' ||
+    v === 'eta2_utapau'
   );
 }
 
@@ -398,15 +400,15 @@ export const CANON_MAP_SHIPS: Record<AssaultMapId, Record<AssaultFaction, readon
     empire: ['nantex', 'vulture', 'cis_shuttle'],
   },
   coruscant: {
-    alliance: ['arc170', 'vwing', 'eta2_anakin', 'eta2_obiwan', 'eta2_ahsoka', 'eta2_mace', 'v19', 'z95'],
+    alliance: ['arc170', 'vwing', 'eta2_anakin', 'eta2_obiwan', 'eta2_ahsoka', 'eta2_mace', 'eta2_mustafar', 'eta2_utapau', 'v19', 'z95'],
     empire: ['vulture', 'tridroid', 'hyena', 'cis_shuttle'],
   },
   kamino: {
-    alliance: ['arc170', 'v19', 'delta7', 'laat', 'eta2_anakin', 'eta2_obiwan', 'eta2_ahsoka'],
+    alliance: ['arc170', 'v19', 'delta7', 'laat', 'eta2_anakin', 'eta2_obiwan', 'eta2_ahsoka', 'eta2_utapau'],
     empire: ['vulture', 'tridroid', 'hyena', 'firespray', 'cis_shuttle'],
   },
   lucrehulk_dock: {
-    alliance: ['arc170', 'v19', 'vwing', 'delta7', 'eta2_anakin', 'eta2_obiwan', 'eta2_ahsoka', 'z95'],
+    alliance: ['arc170', 'v19', 'vwing', 'delta7', 'eta2_anakin', 'eta2_obiwan', 'eta2_ahsoka', 'eta2_mustafar', 'eta2_utapau', 'z95'],
     empire: ['vulture', 'tridroid', 'hyena', 'cis_shuttle'],
   },
   death_star: {
@@ -689,6 +691,22 @@ export const ASSAULT_SHIPS: AssaultShipOption[] = [
     stats: 'Radiator Boost | Vaapad Force Arc | Unique Hero',
   },
   {
+    variant: asShipVariant('eta2_mustafar'),
+    faction: 'alliance',
+    era: 'clone_wars',
+    name: "Anakin's Green Eta-2",
+    role: 'Mustafar Hero Interceptor',
+    stats: 'Radiator Boost | Force Lightning | Unique Hero',
+  },
+  {
+    variant: asShipVariant('eta2_utapau'),
+    faction: 'alliance',
+    era: 'clone_wars',
+    name: "Obi-Wan's Blue Eta-2",
+    role: 'Utapau Hero Interceptor',
+    stats: 'Radiator Boost | R4-G9 Repair | Unique Hero',
+  },
+  {
     variant: asShipVariant('cloud_car'),
     faction: 'alliance',
     era: 'clone_wars',
@@ -762,6 +780,9 @@ type ExtendedAudio = Audio & {
   protonTorpedo?: (at?: THREE.Vector3) => void;
   turbolaser?: (at?: THREE.Vector3) => void;
   atatLaser?: (at?: THREE.Vector3) => void;
+  atatStep?: (at?: THREE.Vector3) => void;
+  atstStep?: (at?: THREE.Vector3) => void;
+  waterExplosion?: (at?: THREE.Vector3) => void;
 };
 
 // ============================================================================
@@ -2924,7 +2945,7 @@ const FORMATION_BREAK_RANGE = 430;
 /** Wingmen further than this from their leader fight on their own instead of chasing the formation. */
 const FORMATION_MAX_LEASH = 900;
 /** Seconds the arrival wingmen stay on the player's wing after the first hyperspace exit. */
-const ESCORT_HOLD_SEC = 6.5;
+const ESCORT_HOLD_SEC = 8.5;
 
 interface AssaultAIFighter extends SpaceTarget {
   faction: AssaultFaction;
@@ -2982,6 +3003,7 @@ interface AssaultAIFighter extends SpaceTarget {
   /** Player wing position (0..2) held during the first hyperspace arrival, or -1. */
   escortSlot: number;
   escortT: number;
+  escortExitT?: number;
   escortTargetPos?: THREE.Vector3;
   escortSmoothedFwd?: THREE.Vector3;
   escortRoll?: number;
@@ -4932,6 +4954,7 @@ export class StarshipAssaultMode {
       if (to.y <= wh + 0.4) {
         _v1.set(to.x, wh + 0.5, to.z);
         this.game.fx.burst(_v1, 0xd8f4ff, 14, 14, { life: 0.52, gravity: 14, up: 9, drag: 1.4 });
+        if (isMissile) this.extAudio.waterExplosion?.(_v1);
         return true;
       }
     } else if (this.mapId === 'scarif') {
@@ -4939,6 +4962,7 @@ export class StarshipAssaultMode {
       if (lh <= 0.2 && to.y <= 0.4) {
         _v1.set(to.x, 0.4, to.z);
         this.game.fx.burst(_v1, 0x9ef8f0, 14, 13, { life: 0.48, gravity: 13, up: 8, drag: 1.5 });
+        if (isMissile) this.extAudio.waterExplosion?.(_v1);
         return true;
       }
     } else if (this.mapId === 'hoth') {
@@ -5970,8 +5994,8 @@ export class StarshipAssaultMode {
     if (resolved !== 'snowspeeder' && resolved !== 'cloud_car' && this.splitscreenMode === 'off') {
       const firstArrival = this.elapsed < 0.1;
       // The opening jump runs slightly longer so the wingmen beside the player read clearly inside the tunnel
-      this.game.hyperspace?.trigger(firstArrival ? 1.7 : 1.02, 0.72);
-      if (firstArrival && this.game.hyperspace) this.assignArrivalWingmen(ship);
+      this.game.hyperspace?.trigger(firstArrival ? 1.7 : 1.08, 0.72);
+      if (this.game.hyperspace) this.assignArrivalWingmen(ship, firstArrival);
     }
   }
 
@@ -7287,9 +7311,12 @@ export class StarshipAssaultMode {
       engineGlowColor,
       flareScale,
       onAttached:
-        key === 'venator_republic'
+        key === 'venator' || key === 'venator_republic'
           ? (mdl) => {
-              const hangar = buildVenatorDorsalHangar(this.game.isMobileGraphics, 'venator_republic');
+              const hangar = buildVenatorDorsalHangar(
+                this.game.isMobileGraphics,
+                key === 'venator_republic' ? 'venator_republic' : 'venator',
+              );
               mdl.add(hangar.group);
               if (hangarMapId) {
                 this.venatorLaunchBays.push({
@@ -7859,7 +7886,7 @@ export class StarshipAssaultMode {
     this.coruscantCwLine = { alliance: [], empire: [] };
     for (let i = 0; i < capCount; i++) {
       const [n, x, y, z, yaw] = venSpecs[i];
-      this.buildCoruscantVenator(cwFleet, n, x, y, z, yaw, true);
+      this.buildCoruscantVenator(cwFleet, n, x, y, z, yaw, false);
       this.coruscantCwLine.alliance.push([x, y, z]);
     }
     for (let i = 0; i < escCount; i++) {
@@ -7867,8 +7894,8 @@ export class StarshipAssaultMode {
       this.buildCoruscantSupportShip(cwFleet, 'arquitens', 'alliance', 'clone_wars', x, y, z, yaw);
       this.coruscantCwLine.alliance.push([x, y, z]);
     }
-    // High-detail Republic Venator flank cruiser with open dorsal hangar alongside the main broadside line
-    this.spawnLazyCapitalShip(cwFleet, 'venator_republic', 1.28, -860, 290, 560, repYaw + 0.12, 0x5ae2ff, 3.8, 'coruscant');
+    // Republic Venator flank cruiser with open dorsal hangar alongside the main broadside line
+    this.spawnLazyCapitalShip(cwFleet, 'venator', 1.50, -860, 290, 560, repYaw + 0.12, 0x5ae2ff, 3.8, 'coruscant');
     for (let i = 0; i < capCount; i++) {
       const [n, x, y, z, yaw] = dreadSpecs[i];
       this.buildCoruscantDreadnaught(cwFleet, n, x, y, z, yaw);
@@ -11301,7 +11328,12 @@ export class StarshipAssaultMode {
         w.pos.z -= 2.6 * dt * stride;
         if (w.pos.z < -420) w.pos.z = w.homeZ + 220;
         w.pos.y = hothHeightAt(w.pos.x, w.pos.z);
+        const prevStep = Math.floor(w.walkPhase / Math.PI);
         w.walkPhase += dt * 1.25 * stride;
+        const nextStep = Math.floor(w.walkPhase / Math.PI);
+        if (nextStep !== prevStep && this.game.camera && this.game.camera.position.distanceToSquared(w.pos) < 320 * 320) {
+          this.extAudio.atatStep?.(w.pos);
+        }
 
         // Pick live Shield Generator or Planetary Ion Cannon target
         const targetObj = this.pickAtAtTarget(w);
@@ -13211,7 +13243,12 @@ export class StarshipAssaultMode {
         } else if (!w.group.visible) {
           w.group.visible = true;
         }
+        const prevStep = Math.floor(w.walkPhase / Math.PI);
         w.walkPhase += dt * 2.55;
+        const nextStep = Math.floor(w.walkPhase / Math.PI);
+        if (nextStep !== prevStep && camPos && camPos.distanceToSquared(w.pos) < 210 * 210) {
+          this.extAudio.atstStep?.(w.pos);
+        }
         let curYaw = w.baseYaw;
 
         if (w.mapId === 'hoth') {
@@ -14539,7 +14576,7 @@ export class StarshipAssaultMode {
     spawnHoveringCapital(cwFleet, 'venator', 1.62, 325, 212, 385, Math.PI + 0.28, 'clone_wars');
     spawnHoveringCapital(cwFleet, 'dreadnaught', 1.85, 275, 192, -395, -0.24, 'clone_wars');
     spawnHoveringCapital(cwFleet, 'dreadnaught', 1.80, -335, 224, -445, 0.30, 'clone_wars');
-    this.spawnLazyCapitalShip(cwFleet, 'venator_republic', 1.32, 30, 290, 620, Math.PI, 0x5ae2ff, 3.8, 'kamino');
+    this.spawnLazyCapitalShip(cwFleet, 'venator', 1.55, 30, 290, 620, Math.PI, 0x5ae2ff, 3.8, 'kamino');
     this.spawnLazyCapitalShip(cwFleet, 'munificent', 1.18, -560, 215, -240, 0.42, 0xff9848, 3.6);
     this.spawnLazyCapitalShip(cwFleet, 'munificent', 1.15, 580, 240, -210, -0.38, 0xff9848, 3.6);
     cwFleet.visible = this.era === 'clone_wars';
@@ -21175,33 +21212,21 @@ export class StarshipAssaultMode {
       cg.rotation.y = yaw;
       cg.scale.setScalar(scale);
 
-      const mdl = modelKey === 'venator' ? null : cloneFotgSafe(modelKey);
-      if (modelKey === 'venator') {
-        const fbVen = !hasFotgModel('venator_republic') ? cloneFotgSafe('venator') : null;
-        if (fbVen) {
-          cg.add(fbVen);
-          attachCapitalEngineGlows(fbVen, 'venator', { color: 0x5ae2ff, lite: isMob, flareScale: 3.4 });
-        }
-        this.attachLazyFotgModel(cg, 'venator_republic', {
-          scale: 0.92,
-          fallback: fbVen,
-          engineGlowColor: 0x5ae2ff,
-          flareScale: 3.6,
-          onAttached: (repMdl) => {
-            const hangar = buildVenatorDorsalHangar(isMob, 'venator_republic');
-            repMdl.add(hangar.group);
-            this.venatorLaunchBays.push({
-              mapId: 'lucrehulk_dock',
-              era: 'clone_wars',
-              root: repMdl,
-              points: hangar.launchPoints,
-              fieldMat: hangar.fieldMat,
-            });
-          },
-        });
-      } else if (mdl) {
+      const mdl = cloneFotgSafe(modelKey);
+      if (mdl) {
         cg.add(mdl);
         attachCapitalEngineGlows(mdl, modelKey, { color: 0x5ae2ff, lite: isMob, flareScale: 3.4 });
+        if (modelKey === 'venator') {
+          const hangar = buildVenatorDorsalHangar(isMob, 'venator');
+          mdl.add(hangar.group);
+          this.venatorLaunchBays.push({
+            mapId: 'lucrehulk_dock',
+            era: 'clone_wars',
+            root: mdl,
+            points: hangar.launchPoints,
+            fieldMat: hangar.fieldMat,
+          });
+        }
       } else {
         const fb = new THREE.Mesh(new THREE.ConeGeometry(58, 250, 4).rotateX(Math.PI / 2), steelLight);
         fb.scale.set(1, 0.25, 1);
@@ -21248,8 +21273,8 @@ export class StarshipAssaultMode {
     spawnOverwatchFleetShip(cwFleet, 'venator', 'Venator Vigilance', 1.95, -1250, 420, 2250, Math.PI - 0.38, 'clone_wars', true, 10);
     spawnOverwatchFleetShip(cwFleet, 'venator', 'Venator Steadfast', 1.95, 520, 680, 2550, Math.PI + 0.18, 'clone_wars', true, 10);
     spawnOverwatchFleetShip(cwFleet, 'arquitens', 'Republic Arquitens Escort', 1.65, -380, 260, 2080, Math.PI - 0.12, 'clone_wars', true, 5);
-    // High-detail Republic Venator flank cruiser & CIS Munificent-Class Star Frigates screening the colossal Ring-Dock
-    this.spawnLazyCapitalShip(cwFleet, 'venator_republic', 1.75, -1950, 560, 1780, Math.PI - 0.62, 0x5ae2ff, 4.0, 'lucrehulk_dock');
+    // Republic Venator flank cruiser & CIS Munificent-Class Star Frigates screening the colossal Ring-Dock
+    this.spawnLazyCapitalShip(cwFleet, 'venator', 2.05, -1950, 560, 1780, Math.PI - 0.62, 0x5ae2ff, 4.0, 'lucrehulk_dock');
     this.spawnLazyCapitalShip(cwFleet, 'munificent', 1.55, 1850, 120, 680, -0.82, 0xff9848, 3.8);
     this.spawnLazyCapitalShip(cwFleet, 'munificent', 1.55, -1080, 340, -1980, 0.44, 0xff9848, 3.8);
     cwFleet.visible = this.era === 'clone_wars';
@@ -21455,7 +21480,7 @@ export class StarshipAssaultMode {
 
     const sunDir = new THREE.Vector3(3400, 2100, -3000).normalize();
     const nebulaDome = new THREE.Mesh(
-      new THREE.SphereGeometry(13200, 36, 22),
+      new THREE.SphereGeometry(27000, 36, 22),
       new THREE.ShaderMaterial({
         side: THREE.BackSide,
         depthWrite: false,
@@ -21501,8 +21526,8 @@ export class StarshipAssaultMode {
 
     const { points: stars } = createBattlefrontStarfield({
       count: isMob ? 1900 : 4000,
-      minRadius: 7400,
-      maxRadius: 9000,
+      minRadius: 21000,
+      maxRadius: 25500,
       rnd,
       occluderAxis: moonAxis,
       cosOccluderLimb: cosMoonLimb,
@@ -21618,18 +21643,36 @@ export class StarshipAssaultMode {
     endorHalo.renderOrder = -11;
     skybox.add(endorHalo);
 
-    // Return-of-the-Jedi 4-Layer Partially Constructed Death Star II + Concave Dish
+    // Return-of-the-Jedi 3D Partially Constructed Death Star II + Concave Dish (real GLB + procedural fallback)
     const ds2Group = new THREE.Group();
     ds2Group.name = 'endor-death-star-ii';
-    const ds2Pos = new THREE.Vector3(-2400, 1850, -5600);
-    const ds2R = 1620;
+    const ds2Pos = new THREE.Vector3(-7600, 5600, -17800);
+    const ds2R = 4900;
     ds2Group.position.copy(ds2Pos);
-    ds2Group.rotation.set(0.32, 0.42, -0.08);
+    ds2Group.rotation.set(0.28, -0.52, -0.08);
 
     const ds2DishCharge = { value: 0 };
     this.endorDsDishChargeUniform = ds2DishCharge;
 
-    // Shared jagged open-cavity signed field: positive values are discarded from the outer armor shell
+    const realDs2 = cloneFotgModel('death_star_ii');
+    if (realDs2) {
+      const dsBox = new THREE.Box3().setFromObject(realDs2);
+      const dsCenter = dsBox.getCenter(new THREE.Vector3());
+      const dsSize = dsBox.getSize(new THREE.Vector3());
+      const dsRawRad = Math.max(1, Math.max(dsSize.x, dsSize.y, dsSize.z) * 0.5);
+      const dsScale = ds2R / dsRawRad;
+      realDs2.scale.setScalar(dsScale);
+      realDs2.position.set(-dsCenter.x * dsScale, -dsCenter.y * dsScale, -dsCenter.z * dsScale);
+      realDs2.traverse((o) => {
+        if ((o as THREE.Mesh).isMesh) {
+          o.renderOrder = -6;
+          o.frustumCulled = false;
+        }
+      });
+      ds2Group.add(realDs2);
+    }
+
+    // Shared jagged open-cavity signed field (fallback when procedural DS2 is used): positive values are discarded
     const ds2CavityGlsl = `
       float ds2Hash(vec2 p) {
         return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
@@ -21682,7 +21725,6 @@ export class StarshipAssaultMode {
       }),
     );
     ds2BackShell.renderOrder = -9;
-    ds2Group.add(ds2BackShell);
 
     // Layer 2: Recessed internal skeletal core & multi-tier girder decks inside the open cavity
     const ds2Core = new THREE.Mesh(
@@ -21734,7 +21776,6 @@ export class StarshipAssaultMode {
       }),
     );
     ds2Core.renderOrder = -8;
-    ds2Group.add(ds2Core);
 
     // Layer 3: Outer armored ILM hull shell + stepped concave Superlaser focusing dish
     const ds2Shell = new THREE.Mesh(
@@ -21830,7 +21871,6 @@ export class StarshipAssaultMode {
       }),
     );
     ds2Shell.renderOrder = -7;
-    ds2Group.add(ds2Shell);
 
     // Layer 4: Jagged protruding gantry cranes & open truss silhouette along the unfinished perimeter
     const ds2RimScaffold = new THREE.Mesh(
@@ -21871,12 +21911,49 @@ export class StarshipAssaultMode {
       }),
     );
     ds2RimScaffold.renderOrder = -6;
-    ds2Group.add(ds2RimScaffold);
+    if (!realDs2) {
+      ds2Group.add(ds2BackShell, ds2Core, ds2Shell, ds2RimScaffold);
+    }
 
     // Concave dish 8 tributary converging green filaments -> focal apex node (local in ds2Group)
-    const dishDirLocal = new THREE.Vector3(-0.14, 0.22, 0.965).normalize();
+    const dishDirLocal = new THREE.Vector3(-0.18, 0.24, 0.954).normalize();
     const dishAnchor = dishDirLocal.clone().multiplyScalar(ds2R * 0.992);
-    const focalNode = dishAnchor.clone().addScaledVector(dishDirLocal, 220);
+    const focalNode = dishAnchor.clone().addScaledVector(dishDirLocal, 520);
+
+    // Subtle concave dish focal glow accent on the completed northern quadrant (visible on both 3D GLB & fallback)
+    const dishGlowMesh = new THREE.Mesh(
+      new THREE.CircleGeometry(ds2R * 0.14, 24),
+      new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        fog: false,
+        uniforms: { uCharge: ds2DishCharge },
+        vertexShader: `
+          varying vec2 vUv;
+          void main() {
+            vUv = uv;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform float uCharge;
+          varying vec2 vUv;
+          void main() {
+            float r = length(vUv - 0.5) * 2.0;
+            if (r > 1.0) discard;
+            float ring = smoothstep(0.08, 0.0, abs(r - 0.92)) * 0.35;
+            float core = exp(-r * r * 7.0) * (0.12 + uCharge * 1.45);
+            vec3 col = vec3(0.20, 0.98, 0.48) * (ring * (0.35 + uCharge) + core);
+            gl_FragColor = vec4(col, clamp(core + ring, 0.0, 0.95));
+          }
+        `,
+      }),
+    );
+    dishGlowMesh.position.copy(dishDirLocal.clone().multiplyScalar(ds2R * 1.004));
+    dishGlowMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dishDirLocal);
+    dishGlowMesh.renderOrder = -5;
+    ds2Group.add(dishGlowMesh);
 
     const dsTribGroup = new THREE.Group();
     dsTribGroup.name = 'endor-ds2-tributary-filaments';
@@ -21895,10 +21972,10 @@ export class StarshipAssaultMode {
       const a = (k / 8) * Math.PI * 2;
       const rimPt = dishAnchor
         .clone()
-        .addScaledVector(dishRight, Math.cos(a) * 260)
-        .addScaledVector(dishPerpUp, Math.sin(a) * 260);
+        .addScaledVector(dishRight, Math.cos(a) * 580)
+        .addScaledVector(dishPerpUp, Math.sin(a) * 580);
       const seg = focalNode.clone().sub(rimPt);
-      const tri = new THREE.Mesh(new THREE.CylinderGeometry(2.0, 3.6, seg.length(), 6, 1, true), dsTribMat);
+      const tri = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 5.8, seg.length(), 6, 1, true), dsTribMat);
       tri.position.copy(rimPt).addScaledVector(seg, 0.5);
       tri.quaternion.setFromUnitVectors(_upAxis, seg.clone().normalize());
       tri.renderOrder = -5;
@@ -21999,8 +22076,8 @@ export class StarshipAssaultMode {
         fog: false,
       }),
     );
-    sunCore.position.copy(sunDir.clone().multiplyScalar(8200));
-    sunCore.scale.set(1200, 1200, 1);
+    sunCore.position.copy(sunDir.clone().multiplyScalar(23500));
+    sunCore.scale.set(3400, 3400, 1);
     sunCore.renderOrder = -10;
     skybox.add(sunCore);
     g.add(skybox);
@@ -22023,28 +22100,6 @@ export class StarshipAssaultMode {
     const exModelHolder = new THREE.Group();
     exModelHolder.name = 'endor-executor-hull';
     exRoot.add(exModelHolder);
-
-    // Recessed double-sided dark inner armor core so no deep-space stars ever peek through GLB panel seams
-    const exBackingMat = pbrMat(0x1b222c, 0.78, 0.22, { side: THREE.DoubleSide });
-    const innerWedge = new THREE.Shape();
-    innerWedge.moveTo(0, 336);
-    innerWedge.lineTo(78, -168);
-    innerWedge.lineTo(26, -330);
-    innerWedge.lineTo(-26, -330);
-    innerWedge.lineTo(-78, -168);
-    innerWedge.closePath();
-    const innerWedgeGeo = new THREE.ExtrudeGeometry(innerWedge, { depth: 13, bevelEnabled: false });
-    innerWedgeGeo.rotateX(Math.PI / 2);
-    innerWedgeGeo.translate(0, -1, 0);
-    const exBackingGroup = new THREE.Group();
-    exBackingGroup.scale.setScalar(exScale);
-    const exInnerCore = new THREE.Mesh(innerWedgeGeo, exBackingMat);
-    const exInnerSpine = new THREE.Mesh(new THREE.BoxGeometry(24, 10, 360), exBackingMat);
-    exInnerSpine.position.set(0, 5.5, -90);
-    const exInnerBelly = new THREE.Mesh(new THREE.BoxGeometry(36, 12, 340), exBackingMat);
-    exInnerBelly.position.set(0, -6, -95);
-    exBackingGroup.add(exInnerCore, exInnerSpine, exInnerBelly);
-    exModelHolder.add(exBackingGroup);
 
     const buildExecutorFallback = (): THREE.Group => {
       const fb = new THREE.Group();
@@ -22645,7 +22700,7 @@ export class StarshipAssaultMode {
             this.endorDsTargetFighter = null;
             this.endorDsTargetPos.copy(this.endorRebelCapitals[chosenIdx].pos);
             this.endorDsCapitalTimer = 120.0;
-            chargeDur = 1.45;
+            chargeDur = 2.55;
             picked = true;
           }
         }
@@ -22657,7 +22712,7 @@ export class StarshipAssaultMode {
             this.endorDsTargetFighter = chosenFighter;
             this.endorDsTargetCapitalIdx = -1;
             this.endorDsTargetPos.copy(chosenFighter.pos);
-            chargeDur = 1.15;
+            chargeDur = 2.05;
             picked = true;
           }
         }
@@ -22669,7 +22724,7 @@ export class StarshipAssaultMode {
           this.endorDsImpactDone = false;
           if (this.endorDsTribGroup) this.endorDsTribGroup.visible = true;
           if (this.endorDsChargeSprite) this.endorDsChargeSprite.visible = true;
-          this.game.audio.deathStarSuperlaser('charge', this.endorDsTargetKind === 'capital');
+          this.game.audio.deathStarSuperlaser('charge', this.endorDsTargetKind === 'capital', chargeDur);
         } else {
           this.endorDsBeamT = 6.0;
         }
@@ -22679,7 +22734,7 @@ export class StarshipAssaultMode {
       if (this.endorDsDishChargeUniform) this.endorDsDishChargeUniform.value = p;
       if (this.endorDsTribMat) this.endorDsTribMat.opacity = 0.25 + p * 0.72;
       if (this.endorDsChargeSprite) {
-        const sc = 75 + p * 220;
+        const sc = 210 + p * 610;
         this.endorDsChargeSprite.scale.set(sc, sc, 1);
       }
       if (this.endorDsTargetKind === 'fighter') {
@@ -22736,6 +22791,7 @@ export class StarshipAssaultMode {
             this.endorDsImpactSprite.visible = true;
           }
           this.game.audio.deathStarSuperlaser('fire', isCap);
+          this.game.cam?.shake(isCap ? 0.34 : 0.14);
         }
       }
     } else if (this.endorDsBeamState === 'fire') {
@@ -22768,7 +22824,7 @@ export class StarshipAssaultMode {
       if (this.endorDsTribMat) this.endorDsTribMat.opacity = 0.85 * fade;
       if (this.endorDsDishChargeUniform) this.endorDsDishChargeUniform.value = fade;
       if (this.endorDsChargeSprite) {
-        const sc = (240 + Math.sin(this.elapsed * 34) * 24) * fade;
+        const sc = (680 + Math.sin(this.elapsed * 34) * 64) * fade;
         this.endorDsChargeSprite.scale.set(sc, sc, 1);
       }
       if (this.endorDsImpactSprite) {
@@ -23699,6 +23755,7 @@ export class StarshipAssaultMode {
     if (f.group.parent !== this.fighterGroup) this.fighterGroup.add(f.group);
     f.escortSlot = -1;
     f.escortT = 0;
+    f.escortExitT = 0;
     f.pos.set(baseX, Math.max(this.safeMinY(baseX, baseZ), baseY), baseZ);
     this.sanitizePointOutsideColliders(f.pos, 38);
     f.quat.setFromAxisAngle(_upAxis, yaw);
@@ -23763,7 +23820,9 @@ export class StarshipAssaultMode {
           variant === 'eta2_anakin' ||
           variant === 'eta2_obiwan' ||
           variant === 'eta2_ahsoka' ||
-          variant === 'eta2_mace'));
+          variant === 'eta2_mace' ||
+          variant === 'eta2_mustafar' ||
+          variant === 'eta2_utapau'));
     const fotg = buildFotgFighterSafe(variant as string, true, this.getFiresprayLivery(), delta7Color, preserveSfoils);
     if (fotg && variant === 'delta7' && delta7Color) {
       applyDelta7Color(fotg.model, delta7Color);
@@ -23866,6 +23925,8 @@ export class StarshipAssaultMode {
             { variant: asShipVariant('eta2_anakin'), faction: 'alliance', role: 'fighter', name: "Anakin's Eta-2", hp: 76, spd: 128, turn: 4.15, radius: 5.6 },
             { variant: asShipVariant('eta2_obiwan'), faction: 'alliance', role: 'fighter', name: "Obi-Wan's Eta-2", hp: 80, spd: 124, turn: 4.05, radius: 5.6 },
             { variant: asShipVariant('eta2_ahsoka'), faction: 'alliance', role: 'fighter', name: "Ahsoka's Eta-2", hp: 76, spd: 127, turn: 4.15, radius: 5.6 },
+            { variant: asShipVariant('eta2_mustafar'), faction: 'alliance', role: 'fighter', name: "Anakin's Green Eta-2", hp: 78, spd: 128, turn: 4.15, radius: 5.6 },
+            { variant: asShipVariant('eta2_utapau'), faction: 'alliance', role: 'fighter', name: "Obi-Wan's Blue Eta-2", hp: 80, spd: 124, turn: 4.05, radius: 5.6 },
             { variant: asShipVariant('firespray'), faction: 'empire', role: 'bomber', name: "Jango Fett's Firespray", hp: 118, spd: 86, turn: 2.45, radius: 7.8 },
           ];
 
@@ -24567,9 +24628,12 @@ export class StarshipAssaultMode {
     }
   }
 
-  /** Put 2-3 allied fighters on the player's wing for the opening hyperspace jump. */
-  private assignArrivalWingmen(ship: Ship): void {
+  /** Put 2-3 allied fighters on the player's wing for hyperspace arrivals and respawns. */
+  private assignArrivalWingmen(ship: Ship, firstArrival = true): void {
     this.escortSfoilSoundPlayed = false;
+    for (let i = 0; i < this.fighters.length; i++) {
+      if (this.fighters[i].escortSlot >= 0) this.releaseEscort(this.fighters[i]);
+    }
     if (this.game.hyperspace?.shouldHoldSfoilsClosed()) {
       for (let i = 0; i < this.fighters.length; i++) {
         const allF = this.fighters[i];
@@ -24578,7 +24642,8 @@ export class StarshipAssaultMode {
         }
       }
     }
-    const want = this.game.isMobileGraphics ? 2 : 3;
+    const want = firstArrival ? (this.game.isMobileGraphics ? 2 : 3) : 2;
+    const holdBase = firstArrival ? ESCORT_HOLD_SEC : 5.8;
     const usable = (f: AssaultAIFighter): boolean =>
       f.slotActive &&
       f.alive &&
@@ -24586,10 +24651,12 @@ export class StarshipAssaultMode {
       f.variant !== 'snowspeeder' &&
       f.variant !== 'cloud_car' &&
       f.radius < 9;
+    const preferred = (f: AssaultAIFighter): boolean =>
+      usable(f) && (firstArrival || (f.hitByPlayerT <= 0 && f.aiState !== 'attack_run'));
     let best: number[] | null = null;
     let bestScore = 0;
     for (const squad of this.squads) {
-      const members = squad.filter((k) => usable(this.fighters[k]));
+      const members = squad.filter((k) => preferred(this.fighters[k]));
       if (members.length < 2) continue;
       // Prefer pilots flying the same craft as the player, then a full three-ship element
       const same = members.filter((k) => this.fighters[k].variant === ship.variant).length;
@@ -24599,14 +24666,28 @@ export class StarshipAssaultMode {
         best = members;
       }
     }
+    if (!best) {
+      const sameList: number[] = [];
+      const otherList: number[] = [];
+      for (let i = 0; i < this.fighters.length; i++) {
+        const cand = this.fighters[i];
+        if (!usable(cand)) continue;
+        if (cand.variant === ship.variant) sameList.push(i);
+        else otherList.push(i);
+      }
+      const combined = sameList.concat(otherList);
+      if (combined.length > 0) best = combined;
+    }
     if (!best) return;
     for (let n = 0; n < Math.min(want, best.length); n++) {
       const f = this.fighters[best[n]];
       f.escortSlot = n;
-      f.escortT = ESCORT_HOLD_SEC + n * 0.5;
+      f.escortT = holdBase + n * 0.9;
+      f.escortExitT = 0;
       f.escortRoll = 0;
       f.escortTargetPos = undefined;
       f.escortSmoothedFwd = undefined;
+      f.chasingPlayer = false;
       this.applyFighterSfoils(f, 0, 0);
       this.updateEscort(f, 0);
     }
@@ -24630,31 +24711,39 @@ export class StarshipAssaultMode {
   }
 
   /** Wingspan-aware formation positions around the player so wide craft (ARC-170) never touch wingtips. */
-  private escortOffset(f: AssaultAIFighter, ship: Ship, inTunnel: boolean, out: THREE.Vector3): THREE.Vector3 {
+  private escortOffset(
+    f: AssaultAIFighter,
+    ship: Ship,
+    inTunnel: boolean,
+    spread: number,
+    out: THREE.Vector3,
+  ): THREE.Vector3 {
     const minSpan = this.escortWingHalfSpan(ship.variant) + this.escortWingHalfSpan(f.variant);
+    const latT = clamp(minSpan * 0.56, 10.5, 13.5);
     if (inTunnel) {
-      const latT = clamp(minSpan * 0.56, 10.5, 13.2);
       switch (f.escortSlot) {
         case 0:
-          return out.set(-latT, 2.6, 13.0);
+          return out.set(-latT, 2.2, 13.5);
         case 1:
-          return out.set(latT, -2.2, 18.0);
+          return out.set(latT, -1.6, 18.0);
         default:
-          return out.set(-3.5, 6.0, 25.0);
+          return out.set(-4.2, 5.4, 24.5);
       }
     }
-    const lat = Math.max(22, minSpan * 1.38);
+    const latR = clamp(minSpan * 1.08, 15.0, 22.5);
+    const u = clamp(spread, 0, 1);
+    const s = u * u * (3 - 2 * u);
     switch (f.escortSlot) {
       case 0:
-        return out.set(-lat, 1.8, 5.5);
+        return out.set(lerp(-latT, -latR, s), lerp(2.2, 2.0, s), lerp(13.5, 14.5, s));
       case 1:
-        return out.set(lat, -1.0, 9.5);
+        return out.set(lerp(latT, latR, s), lerp(-1.6, -1.2, s), lerp(18.0, 19.5, s));
       default:
-        return out.set(-lat * 1.55, 5.0, 19.0);
+        return out.set(lerp(-4.2, -latR * 0.52, s), lerp(5.4, 6.2, s), lerp(24.5, 27.0, s));
     }
   }
 
-  /** Fly one arrival wingman with independent pilot reaction lag & turn-induced bank. */
+  /** Fly one arrival wingman with velocity-feedforward station keeping and smooth pilot lag. */
   private updateEscort(f: AssaultAIFighter, dt: number): boolean {
     const ship = this.game.activeShip;
     const hs = this.game.hyperspace;
@@ -24664,11 +24753,14 @@ export class StarshipAssaultMode {
       this.releaseEscort(f);
       return false;
     }
-    this.escortOffset(f, ship, inTunnel, _v5);
+    const exitT = inTunnel ? 0 : (f.escortExitT ?? 0) + dt;
+    const spread = clamp(exitT / 1.5, 0, 1);
+    this.escortOffset(f, ship, inTunnel, spread, _v5);
 
     if (inTunnel && hs) {
       // The assault map is masked inside the tunnel, so wingmen ride in the tunnel's own ship-locked group
       if (f.group.parent !== hs.group) hs.group.add(f.group);
+      f.escortExitT = 0;
       const sway = this.elapsed * (1.75 + f.escortSlot * 0.28) + f.escortSlot * 2.3;
       _v5.y += Math.sin(sway) * 0.36;
       _v5.x += Math.cos(sway * 0.72) * 0.28;
@@ -24690,44 +24782,59 @@ export class StarshipAssaultMode {
       return true;
     }
 
-    if (f.group.parent !== this.fighterGroup) {
-      this.fighterGroup.add(f.group);
-      f.streak.reset(f.pos.x, f.pos.y, f.pos.z);
-      f.streak.setVisible(!this.game.isMobileGraphics);
-    }
-    f.escortT -= dt;
     const shipFwd = _v6.set(0, 0, 1).applyQuaternion(ship.q).normalize();
     // Transform local station into world space and add gentle independent pilot weave
     _v5.applyQuaternion(ship.q).add(ship.pos);
     const driftT = this.elapsed;
-    _v5.x += Math.sin(driftT * (0.75 + f.escortSlot * 0.21) + f.escortSlot * 2.4) * 3.2;
-    _v5.y += Math.cos(driftT * (0.62 + f.escortSlot * 0.17) + f.escortSlot) * 1.8;
+    _v5.x += Math.sin(driftT * (0.75 + f.escortSlot * 0.21) + f.escortSlot * 2.4) * 2.4 * spread;
+    _v5.y += Math.cos(driftT * (0.62 + f.escortSlot * 0.17) + f.escortSlot) * 1.4 * spread;
+
+    if (f.group.parent !== this.fighterGroup) {
+      this.fighterGroup.add(f.group);
+      f.escortExitT = 0;
+      f.speed = ship.speed;
+      f.pos.copy(_v5);
+      f.quat.copy(ship.q);
+      f.vel.copy(shipFwd).multiplyScalar(f.speed);
+      if (!f.escortTargetPos) f.escortTargetPos = f.pos.clone();
+      else f.escortTargetPos.copy(f.pos);
+      if (!f.escortSmoothedFwd) f.escortSmoothedFwd = shipFwd.clone();
+      else f.escortSmoothedFwd.copy(shipFwd);
+      f.streak.reset(f.pos.x, f.pos.y, f.pos.z);
+      f.streak.setVisible(!this.game.isMobileGraphics);
+    }
+
+    f.escortExitT = exitT;
+    f.escortT -= dt;
 
     if (!f.escortTargetPos) f.escortTargetPos = f.pos.clone();
     if (!f.escortSmoothedFwd) f.escortSmoothedFwd = shipFwd.clone();
 
     _v3.set(0, 0, 1).applyQuaternion(f.quat).normalize();
-    const strayed = _v3.dot(shipFwd) < 0.15 || f.pos.distanceToSquared(_v5) > 195 * 195;
-    if (f.escortT <= 0 || strayed || (f.escortT < ESCORT_HOLD_SEC - 2.5 && this.hostileWithin(f, 210))) {
+    const strayed = exitT > 2.0 && (_v3.dot(shipFwd) < -0.25 || f.pos.distanceToSquared(_v5) > 280 * 280);
+    if (f.escortT <= 0 || strayed || (exitT > 4.8 && this.hostileWithin(f, 185))) {
       this.releaseEscort(f);
       return false;
     }
 
     if (dt > 0) {
-      // Human-like pilot reaction lag (~0.45-0.65s) instead of 1:1 mirrored ship attitude
-      const reactRate = 1.45 + (f.escortSlot % 3) * 0.22;
+      // Velocity feedforward prevents steady-state behind-player drift during fast hyperspace reversion flight
+      f.escortTargetPos.addScaledVector(shipFwd, ship.speed * dt);
+      const reactRate = 2.6 + (f.escortSlot % 3) * 0.25;
       f.escortTargetPos.lerp(_v5, 1 - Math.exp(-reactRate * dt));
-      f.escortSmoothedFwd.lerp(shipFwd, 1 - Math.exp(-1.25 * dt)).normalize();
+      f.escortSmoothedFwd.lerp(shipFwd, 1 - Math.exp(-2.2 * dt)).normalize();
 
       // Lead-pursuit toward delayed formation station
-      _v2.copy(f.escortTargetPos).addScaledVector(f.escortSmoothedFwd, 38).sub(f.pos);
+      _v2.copy(f.escortTargetPos).addScaledVector(f.escortSmoothedFwd, 52).sub(f.pos);
       if (_v2.lengthSq() > 1e-4) _v2.normalize();
       else _v2.copy(f.escortSmoothedFwd);
 
-      // Delayed throttle response to catch up or ease back
+      // Matched speed tracking so wingmen keep pace even on interceptors & boosted ships
       const alongErr = _v4.copy(f.escortTargetPos).sub(f.pos).dot(f.escortSmoothedFwd);
-      const desiredSpd = clamp(ship.speed + clamp(alongErr * 0.85, -24, 34), 62, 168);
-      f.speed = lerp(f.speed, desiredSpd, 1 - Math.exp(-1.9 * dt));
+      const minSpd = Math.max(48, ship.speed * 0.65);
+      const maxSpd = Math.max(240, ship.speed + 72);
+      const desiredSpd = clamp(ship.speed + clamp(alongErr * 1.45, -36, 68), minSpd, maxSpd);
+      f.speed = lerp(f.speed, desiredSpd, 1 - Math.exp(-4.6 * dt));
 
       // Natural turn-induced roll bank + only subtle ~25% delayed echo of player bank
       const turnBankSign = _wB.crossVectors(_v3, _v2).dot(_upAxis);
@@ -24737,7 +24844,7 @@ export class StarshipAssaultMode {
       const targetBank = clamp(-turnBankSign * 2.4 + playerRoll * 0.25, -0.88, 0.88);
       f.escortRoll = lerp(f.escortRoll ?? 0, targetBank, 1 - Math.exp(-2.0 * dt));
 
-      // Build banked orientation along wingman's own turn curve and slerp lazily
+      // Build banked orientation along wingman's own turn curve and slerp smoothly
       _wD.crossVectors(_v2, _upAxis);
       if (_wD.lengthSq() < 1e-4) _wD.set(1, 0, 0);
       else _wD.normalize();
@@ -24745,12 +24852,12 @@ export class StarshipAssaultMode {
       _wB.copy(_wC).multiplyScalar(Math.cos(f.escortRoll)).addScaledVector(_wD, -Math.sin(f.escortRoll)).normalize();
       _m4.makeBasis(_wD.crossVectors(_wB, _v2).normalize(), _wB, _v2);
       _q1.setFromRotationMatrix(_m4);
-      f.quat.slerp(_q1, 1 - Math.exp(-2.1 * dt));
+      f.quat.slerp(_q1, 1 - Math.exp(-3.4 * dt));
 
-      // Fly along wingman's own nose + soft station-keeping catchup
+      // Fly along wingman's own nose + crisp station-keeping catchup
       _v3.set(0, 0, 1).applyQuaternion(f.quat).normalize();
       f.pos.addScaledVector(_v3, f.speed * dt);
-      f.pos.lerp(f.escortTargetPos, 1 - Math.exp(-0.9 * dt));
+      f.pos.lerp(f.escortTargetPos, 1 - Math.exp(-2.8 * dt));
       f.pos.y = Math.max(f.pos.y, this.safeMinY(f.pos.x, f.pos.z) - 14);
     } else {
       f.pos.copy(_v5);
@@ -24784,6 +24891,7 @@ export class StarshipAssaultMode {
     if (f.group.parent !== this.fighterGroup) this.fighterGroup.add(f.group);
     f.escortSlot = -1;
     f.escortT = 0;
+    f.escortExitT = 0;
     f.formCD = 5 + this.rnd() * 4;
     f.speed = clamp(f.speed, 80, 132);
     f.group.position.copy(f.pos);
@@ -25351,7 +25459,13 @@ export class StarshipAssaultMode {
             : (chasePlayer ? 0.78 + this.rnd() * 0.45 : 0.52 + this.rnd() * 0.46);
 
           const isJediInterceptor =
-            f.variant === 'delta7' || f.variant === 'eta2_anakin' || f.variant === 'eta2_obiwan' || f.variant === 'eta2_ahsoka' || f.variant === 'eta2_mace';
+            f.variant === 'delta7' ||
+            f.variant === 'eta2_anakin' ||
+            f.variant === 'eta2_obiwan' ||
+            f.variant === 'eta2_ahsoka' ||
+            f.variant === 'eta2_mace' ||
+            f.variant === 'eta2_mustafar' ||
+            f.variant === 'eta2_utapau';
           const bCol = f.variant === 'eta2_mace'
             ? 0xb44fff
             : isJediInterceptor

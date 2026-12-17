@@ -177,6 +177,8 @@ const SFOIL_VARIANTS = new Set<ShipVariant>([
   'eta2_obiwan',
   'eta2_ahsoka',
   'eta2_mace',
+  'eta2_mustafar',
+  'eta2_utapau',
 ]);
 
 function shipFeatures(v: ShipVariant): ShowcaseFeatureId[] {
@@ -189,7 +191,9 @@ function shipFeatures(v: ShipVariant): ShowcaseFeatureId[] {
     v === 'eta2_anakin' ||
     v === 'eta2_obiwan' ||
     v === 'eta2_ahsoka' ||
-    v === 'eta2_mace'
+    v === 'eta2_mace' ||
+    v === 'eta2_mustafar' ||
+    v === 'eta2_utapau'
   ) {
     f.push('livery');
   }
@@ -232,6 +236,8 @@ const STARFIGHTER_DEFS: readonly {
   { variant: 'eta2_obiwan', name: 'Eta-2 Actis (Obi-Wan)', faction: 'Jedi Order', role: 'Jedi Interceptor (Crimson)', credit: '3D Model: "Eta-2" by Rowen Halpern (Sketchfab, CC BY 4.0) & FotG cockpit' },
   { variant: 'eta2_ahsoka', name: 'Eta-2 Actis (Ahsoka Tano)', faction: 'Jedi Order', role: 'Clone Wars Jedi Interceptor', credit: '3D Model: "Eta-2" by Rowen Halpern (CC BY 4.0), Ahsoka Clone Wars livery' },
   { variant: 'eta2_mace', name: 'Eta-2 Actis (Mace Windu)', faction: 'Jedi Order', role: 'Amethyst Jedi Master Interceptor', credit: '3D Model: "Eta-2" by Rowen Halpern (CC BY 4.0), Mace Windu Royal Amethyst livery' },
+  { variant: 'eta2_mustafar', name: 'Eta-2 Actis (Anakin Mustafar)', faction: 'Jedi Order', role: 'Mustafar Emerald-Green Interceptor', credit: '3D Model: "Eta-2" by Rowen Halpern (CC BY 4.0), Anakin Episode III Mustafar livery' },
+  { variant: 'eta2_utapau', name: 'Eta-2 Actis (Obi-Wan Utapau)', faction: 'Jedi Order', role: 'Utapau Cobalt-Blue Interceptor', credit: '3D Model: "Eta-2" by Rowen Halpern (CC BY 4.0), Obi-Wan Utapau Blue livery' },
   { variant: 'laat', name: 'LAAT/i Coruscant Guard Gunship', faction: 'Galactic Republic', role: 'Heavy Assault Gunship', credit: '3D Model: "Laat Coruscant Corps" by Just Ryk (sketchfab.com/dryk4085, CC BY 4.0)' },
   { variant: 'vulture', name: 'Vulture-Class Droid Fighter', faction: 'Separatist Alliance', role: 'Swarm Droid Starfighter', credit: FOTG_CREDIT },
   { variant: 'tridroid', name: 'Droid Tri-Fighter', faction: 'Separatist Alliance', role: 'Elite Buzz-Droid Interceptor', credit: FOTG_CREDIT },
@@ -672,17 +678,6 @@ export const SHOWCASE_ITEMS: readonly ShowcaseItem[] = [
     features: ['engines'],
   },
   {
-    id: 'cap_venator_republic',
-    category: 'capitals',
-    name: 'Venator (Republic HD)',
-    faction: 'Galactic Republic',
-    role: 'Open Circle Fleet Star Destroyer',
-    credit: '3D Model: "Venator Class Star Destroyer" by ForkyForklift (Sketchfab, CC BY 4.0)',
-    kind: 'fotg_model',
-    fotgKey: 'venator_republic',
-    features: ['engines'],
-  },
-  {
     id: 'cap_isd',
     category: 'capitals',
     name: 'Imperial-I Star Destroyer',
@@ -813,6 +808,17 @@ export const SHOWCASE_ITEMS: readonly ShowcaseItem[] = [
     kind: 'fotg_model',
     fotgKey: 'shield_gate',
     features: ['engines'],
+  },
+  {
+    id: 'station_death_star_ii',
+    category: 'capitals',
+    name: 'Death Star II (Endor Orbit)',
+    faction: 'Galactic Empire',
+    role: 'DS-2 Orbital Battle Station',
+    credit: '3D Model: Death Star II Orbital Station (Sketchfab, CC BY 4.0)',
+    kind: 'fotg_model',
+    fotgKey: 'death_star_ii',
+    features: [],
   },
 ];
 

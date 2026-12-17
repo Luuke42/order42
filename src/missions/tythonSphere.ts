@@ -403,7 +403,7 @@ function makePoi(
 }
 
 export const POI_HOME = makePoi('mace_home', "Mace's Cliffside Sanctuary", 'SANCTUARY HOME', 89.4, -35, 26, 28, 64, 'base');
-export const POI_REBEL_BASE = makePoi('rebel_base', 'Mace Sanctuary & Rebel Base', 'REBEL BASE', 86.2, 15, 26, 60, 124, 'base');
+export const POI_REBEL_BASE = makePoi('rebel_base', 'Mace Sanctuary & Rebel Base', 'REBEL BASE', 86.2, 15, 26, 74, 138, 'base');
 export const POI_FIRST_TEMPLE = makePoi('first_temple', 'Kaleth First Jedi Temple', 'JEDI TEMPLE', 65.0, -55, 42, 42, 92, 'temple');
 export const POI_SEEING_STONE = makePoi('seeing_stone', 'Tython Seeing Stone Summit', 'SEEING STONE', 62.5, 62, 132, 26, 68, 'temple');
 export const POI_PODRACE_START = makePoi('podrace_start', 'Podrace Canyon Start', 'PODRACE CANYON', 50.0, 10, 22, 32, 68, 'landmark');

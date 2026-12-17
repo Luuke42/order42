@@ -30,6 +30,8 @@ export type FotgModelKey =
   | 'eta2_obiwan'
   | 'eta2_ahsoka'
   | 'eta2_mace'
+  | 'eta2_mustafar'
+  | 'eta2_utapau'
   | 'firespray_jango'
   | 'vulture'
   | 'tridroid'
@@ -77,7 +79,8 @@ export type FotgModelKey =
   | 'munificent'
   | 'gozanti'
   | 'executor'
-  | 'venator_republic';
+  | 'venator_republic'
+  | 'death_star_ii';
 
 const MODEL_FILES: Record<FotgModelKey, string> = {
   starfighter: 'x-wing.glb',
@@ -101,9 +104,11 @@ const MODEL_FILES: Record<FotgModelKey, string> = {
   delta7_blue: 'delta7.glb',
   eta2_anakin: 'eta2_anakin.glb',
   eta2_obiwan: 'eta2_obiwan.glb',
-  // Ahsoka and Mace fly Anakin's Eta-2 airframe repainted at load time; Jango's Slave I shares Boba's hull geometry
-  eta2_ahsoka: 'eta2_anakin.glb',
+  // Ahsoka, Mustafar Green, Utapau Blue, and Mace fly canonical Eta-2 airframes repainted at load time; Jango shares Slave I hull
+  eta2_ahsoka: 'eta2_obiwan.glb',
   eta2_mace: 'eta2_anakin.glb',
+  eta2_mustafar: 'eta2_obiwan.glb',
+  eta2_utapau: 'eta2_obiwan.glb',
   firespray_jango: 'firespray.glb',
   vulture: 'vulture.glb',
   tridroid: 'tridroid.glb',
@@ -154,6 +159,7 @@ const MODEL_FILES: Record<FotgModelKey, string> = {
   gozanti: 'gozanti.glb',
   executor: 'executor.glb',
   venator_republic: 'venator_republic.glb',
+  death_star_ii: 'death_star_ii.glb',
 };
 
 /** Battle-specific GLBs excluded from initial boot preload so startup remains fast and RAM usage stays low. */
@@ -170,6 +176,7 @@ const LAZY_FOTG_MODELS: ReadonlySet<FotgModelKey> = new Set<FotgModelKey>([
   'gozanti',
   'executor',
   'venator_republic',
+  'death_star_ii',
 ]);
 
 /** Canonical reference dimensions (meters) for normalized lazy-loaded FotG GLBs. */
@@ -245,8 +252,10 @@ const COCKPIT_FILES: Partial<Record<ShipVariant, string>> = {
   delta7: 'delta7.glb',
   eta2_anakin: 'eta2_anakin.glb',
   eta2_obiwan: 'eta2_obiwan.glb',
-  eta2_ahsoka: 'eta2_anakin.glb',
+  eta2_ahsoka: 'eta2_obiwan.glb',
   eta2_mace: 'eta2_anakin.glb',
+  eta2_mustafar: 'eta2_obiwan.glb',
+  eta2_utapau: 'eta2_obiwan.glb',
   tie_fighter: 'tie_interceptor.glb',
   tie_interceptor: 'tie_interceptor.glb',
   tie_bomber: 'tie_bomber.glb',
@@ -924,6 +933,196 @@ export function attachAztecDetailShader(sm: THREE.MeshStandardMaterial, objTileF
   sm.needsUpdate = true;
 }
 
+/**
+ * Dedicated ILM Return-of-the-Jedi / Battlefront II procedural PBR hull shader for the 5.2 km Executor SSD:
+ * - Zero UV tiling distortion or blotchy JPEG artifacts across any viewing distance (10 m to 12 km).
+ * - Multi-tier beveled durasteel warship armor plating, recessed cityscape tiering, and subtle window/hangar glow.
+ */
+function attachExecutorHullShader(
+  sm: THREE.MeshStandardMaterial,
+  role: 'armor' | 'cityscape' | 'trench',
+): void {
+  if (_aztecHookedMats.has(sm)) return;
+  _aztecHookedMats.add(sm);
+  protectCustomShaderMaterial(sm);
+
+  sm.map = null;
+  sm.bumpMap = null;
+  sm.metalnessMap = null;
+  sm.roughnessMap = null;
+  sm.side = THREE.DoubleSide;
+  if (role === 'armor') {
+    sm.color.setHex(0xc4cedb);
+    sm.metalness = 0.34;
+    sm.roughness = 0.48;
+    sm.envMapIntensity = 1.08;
+  } else if (role === 'cityscape') {
+    // Faithful ILM studio model: cool light-medium warship steel-grey cityscape rather than flat black silhouettes
+    sm.color.setHex(0x9aa6b6);
+    sm.metalness = 0.32;
+    sm.roughness = 0.52;
+    sm.envMapIntensity = 0.96;
+  } else {
+    sm.color.setHex(0x4b5666);
+    sm.metalness = 0.40;
+    sm.roughness = 0.56;
+    sm.envMapIntensity = 0.88;
+  }
+
+  const roleCode = role === 'armor' ? '0.0' : role === 'cityscape' ? '1.0' : '2.0';
+  sm.customProgramCacheKey = () => `eo42-executor-ilm-pbr-v1-${role}`;
+  sm.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vExecObjPos;
+        varying vec3 vExecObjNorm;`,
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vExecObjPos = position;
+        vExecObjNorm = normal;`,
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vExecObjPos;
+        varying vec3 vExecObjNorm;
+
+        float execHash21(vec2 p) {
+          p = fract(p * vec2(234.34, 435.345));
+          p += dot(p, p + 34.23);
+          return fract(p.x * p.y);
+        }
+
+        // Returns vec3(toneVariation, bevelMask, wallSeamStrength) in raw object plate space
+        vec3 execPlateSample(vec2 uv, vec2 cellScale, float jitterAmp) {
+          vec2 q = uv / cellScale;
+          vec2 cid = floor(q);
+          vec2 f = fract(q);
+          float h0 = execHash21(cid);
+          float splitU = step(0.45, h0);
+          vec2 subCid = cid + vec2(splitU * step(0.5 + (h0 - 0.5) * 0.25, f.x), (1.0 - splitU) * step(0.5, f.y)) * 0.37;
+          float tone = execHash21(subCid);
+          vec2 edge = min(f, 1.0 - f);
+          float seam = 1.0 - smoothstep(0.015, 0.055, min(edge.x, edge.y));
+          float ridge = 1.0 - smoothstep(0.0, 0.14, min(edge.x, edge.y));
+          return vec3(0.5 + (tone - 0.5) * jitterAmp, clamp(1.0 - seam, 0.0, 1.0), ridge);
+        }
+
+        vec3 execTriSample(vec3 p, vec3 n, vec2 cellScale, float jitterAmp) {
+          vec3 w = pow(abs(n), vec3(4.0));
+          w /= max(w.x + w.y + w.z, 1e-4);
+          vec3 sx = execPlateSample(p.zy, cellScale, jitterAmp);
+          vec3 sy = execPlateSample(p.xz, cellScale, jitterAmp);
+          vec3 sz = execPlateSample(p.xy, cellScale, jitterAmp);
+          return sx * w.x + sy * w.y + sz * w.z;
+        }`,
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        vec3 execP = vExecObjPos;
+        vec3 execN = normalize(vExecObjNorm + vec3(1e-5));
+        float execFw = length(fwidth(execP));
+        float execRole = ${roleCode};
+
+        // 1. Macro warship hull armor plates (always sharp from orbital range to trench run)
+        vec3 execMacro = execTriSample(execP, execN, vec2(12.5, 31.0), 0.24);
+        // 2. Medium secondary armor deck plating (AA-attenuated cleanly with distance)
+        float execMedAA = 1.0 - smoothstep(0.55, 2.8, execFw);
+        vec3 execMed = execMedAA > 0.01 ? execTriSample(execP + vec3(4.1, 1.7, 7.3), execN, vec2(3.6, 8.8), 0.28) : vec3(0.5, 1.0, 0.0);
+        // 3. Fine hatch & greeble micro-plating (crisp during low-altitude trench runs)
+        float execFineAA = 1.0 - smoothstep(0.16, 0.85, execFw);
+        vec3 execFine = execFineAA > 0.01 ? execTriSample(execP * vec3(1.0, 1.35, 1.0) + vec3(9.2, 2.3, 5.1), execN, vec2(1.15, 2.4), 0.22) : vec3(0.5, 1.0, 0.0);
+
+        float macroTone = 0.88 + execMacro.x * 0.24;
+        float medTone = mix(1.0, 0.86 + execMed.x * 0.28, execMedAA * 0.88);
+        float fineTone = mix(1.0, 0.90 + execFine.x * 0.20, execFineAA * 0.65);
+        float seamDark = mix(0.80, 1.0, execMacro.y) * mix(1.0, mix(0.84, 1.0, execMed.y), execMedAA) * mix(1.0, mix(0.90, 1.0, execFine.y), execFineAA);
+        diffuseColor.rgb *= macroTone * medTone * fineTone * seamDark;
+
+        float execWallMask = 1.0 - smoothstep(0.45, 0.72, abs(execN.y));
+        if (execRole < 0.5) {
+          // Subtle bow/wingtip weathering streak & edge depth accent along outer wedge slopes
+          float ridgeAccent = smoothstep(0.0, 5.5, abs(execP.x)) * (0.94 + 0.06 * smoothstep(2.0, 9.0, execP.y));
+          diffuseColor.rgb *= ridgeAccent;
+        } else if (execRole < 1.5) {
+          // Cityscape horizontal floor deck tiers on skyscraper walls + top roof recess AO
+          float deckBands = mix(1.0, 0.82 + 0.28 * step(0.46, fract(execP.y * 1.45)), execWallMask * (1.0 - smoothstep(0.6, 3.2, execFw)));
+          float cityBasinAO = mix(0.80, 1.0, smoothstep(-3.0, 10.5, execP.y));
+          diffuseColor.rgb *= deckBands * cityBasinAO;
+        } else {
+          // Equatorial trench vertical rib bulkheads & recessed structural shadow
+          float rib = mix(1.0, 0.78 + 0.24 * step(0.55, fract((execP.z + execP.x) * 0.42)), execWallMask * execMedAA);
+          diffuseColor.rgb *= rib;
+        }`,
+      )
+      .replace(
+        '#include <metalnessmap_fragment>',
+        `#include <metalnessmap_fragment>
+        float panelVar = clamp((execMacro.x - 0.5) * 0.85 + (execMed.x - 0.5) * 0.65 * execMedAA, -0.35, 0.35);
+        metalnessFactor = clamp(metalnessFactor + panelVar * 0.18, 0.24, 0.56);
+        float baseR = execRole < 0.5 ? 0.47 : execRole < 1.5 ? 0.52 : 0.58;
+        roughnessFactor = clamp(baseR - panelVar * 0.18 + (1.0 - execMacro.y) * 0.16, 0.34, 0.78);`,
+      )
+      .replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+        if (execRole > 0.5 && execRole < 1.5) {
+          float winAA = 1.0 - smoothstep(1.1, 4.4, execFw);
+          if (execWallMask > 0.05 && winAA > 0.01) {
+            float uCoord = abs(execN.x) > abs(execN.z) ? execP.z : execP.x;
+            vec2 wCell = floor(vec2(uCoord * 1.15, execP.y * 1.85));
+            vec2 wFrac = fract(vec2(uCoord * 1.15, execP.y * 1.85));
+            float wSeed = execHash21(wCell + vec2(floor(execP.x * 0.15), floor(execP.z * 0.08)));
+            float wBox = step(0.24, wFrac.x) * step(wFrac.x, 0.76) * step(0.28, wFrac.y) * step(wFrac.y, 0.72);
+            float wOn = step(0.84, wSeed) * wBox * execWallMask * winAA;
+            vec3 winCol = mix(vec3(0.76, 0.90, 1.0), vec3(1.0, 0.85, 0.64), step(0.94, wSeed));
+            totalEmissiveRadiance += winCol * (wOn * 0.82);
+          }
+        } else if (execRole > 1.5) {
+          float trAA = 1.0 - smoothstep(1.0, 4.2, execFw);
+          if (execWallMask > 0.1 && trAA > 0.01 && execP.y > -10.8 && execP.y < -2.2) {
+            vec2 tCell = floor(vec2(execP.z * 0.48, execP.y * 1.1));
+            vec2 tFrac = fract(vec2(execP.z * 0.48, execP.y * 1.1));
+            float tSeed = execHash21(tCell);
+            float slit = step(0.18, tFrac.x) * step(tFrac.x, 0.82) * step(0.38, tFrac.y) * step(tFrac.y, 0.62);
+            float slitOn = step(0.91, tSeed) * slit * execWallMask * trAA;
+            totalEmissiveRadiance += vec3(0.68, 0.90, 1.0) * (slitOn * 0.75);
+          }
+        }`,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+        float bevelH = execMacro.z * 0.62 + execMed.z * 0.38 * execMedAA;
+        vec3 exDpdx = dFdx(vViewPosition);
+        vec3 exDpdy = dFdy(vViewPosition);
+        float exDhdx = clamp(dFdx(bevelH), -0.08, 0.08);
+        float exDhdy = clamp(dFdy(bevelH), -0.08, 0.08);
+        vec3 exR1 = cross(exDpdy, normal);
+        vec3 exR2 = cross(normal, exDpdx);
+        float exDet = dot(exDpdx, exR1);
+        vec3 exGrad = sign(exDet) * (exDhdx * exR1 + exDhdy * exR2);
+        normal = normalize(abs(exDet) * normal - exGrad * (0.14 + 0.06 * execMedAA));`,
+      )
+      .replace(
+        '#include <lights_fragment_end>',
+        `#include <lights_fragment_end>
+        float exNdv = clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0);
+        float exSmooth = clamp(1.0 - roughnessFactor, 0.0, 1.0);
+        float exRim = pow(1.0 - exNdv, 3.8) * (0.36 + 0.56 * exSmooth);
+        reflectedLight.indirectSpecular += diffuseColor.rgb * (exRim * 0.26) + vec3(0.76, 0.88, 1.0) * (exRim * 0.14);`,
+      );
+  };
+  sm.needsUpdate = true;
+}
+
 function getOrCreateMobilePhong(sm: THREE.MeshStandardMaterial): THREE.MeshPhongMaterial {
   const existing = _mobilePhongMap.get(sm);
   if (existing) return existing;
@@ -1285,83 +1484,212 @@ function paintFirespray(root: THREE.Object3D, map: THREE.Texture, livery: Firesp
 }
 
 /**
+ * Paint all 4 flat outer Eta-2 S-foil flap panels in true 3D local flap space `(z, absY)` mapped onto their
+ * non-overlapping `Eta2_Body` UV trapezoids (`u in [0.614..0.835], v in [0.642..0.996]`), preserving recessed panel shade.
+ */
+function paintOuterEta2Flaps(
+  root: THREE.Object3D,
+  px: Uint8ClampedArray,
+  origPx: Uint8ClampedArray,
+  w: number,
+  h: number,
+  sampler: (z: number, absY: number) => Rgb,
+): void {
+  const seen = new Uint8Array(w * h);
+  root.traverse((obj) => {
+    const m = obj as THREE.Mesh;
+    if (!m.isMesh || Array.isArray(m.material) || m.material?.name !== 'Eta2_Body') return;
+    const nodeName = m.name.startsWith('Wing') ? m.name : (m.parent?.name ?? '');
+    if (!nodeName.startsWith('Wing')) return;
+    const sideSign = nodeName.includes('Left') ? 1 : -1;
+    const pos = m.geometry.attributes.position;
+    const uv = m.geometry.attributes.uv;
+    if (!pos || !uv) return;
+    const idx = m.geometry.index;
+    const n = idx ? idx.count : pos.count;
+
+    for (let i = 0; i + 2 < n; i += 3) {
+      const i0 = idx ? idx.getX(i) : i;
+      const i1 = idx ? idx.getX(i + 1) : i + 1;
+      const i2 = idx ? idx.getX(i + 2) : i + 2;
+
+      const u0 = uv.getX(i0), v0 = uv.getY(i0);
+      const u1 = uv.getX(i1), v1 = uv.getY(i1);
+      const u2 = uv.getX(i2), v2 = uv.getY(i2);
+      const uc = (u0 + u1 + u2) / 3;
+      const vc = (v0 + v1 + v2) / 3;
+      if (uc < 0.612 || uc > 0.836 || vc < 0.640 || vc > 0.996) continue;
+
+      const ax0 = pos.getX(i0), ay0 = pos.getY(i0), az0 = pos.getZ(i0);
+      const ax1 = pos.getX(i1), ay1 = pos.getY(i1), az1 = pos.getZ(i1);
+      const ax2 = pos.getX(i2), ay2 = pos.getY(i2), az2 = pos.getZ(i2);
+
+      const nx = (ay1 - ay0) * (az2 - az0) - (az1 - az0) * (ay2 - ay0);
+      const ny = (az1 - az0) * (ax2 - ax0) - (ax1 - ax0) * (az2 - az0);
+      const nz = (ax1 - ax0) * (ay2 - ay0) - (ay1 - ay0) * (ax2 - ax0);
+      const nLen = Math.hypot(nx, ny, nz);
+      if (nLen < 1e-6 || (nx * sideSign) / nLen < 0.65) continue;
+
+      const x0 = u0 * w, y0 = v0 * h;
+      const x1 = u1 * w, y1 = v1 * h;
+      const x2 = u2 * w, y2 = v2 * h;
+      const den = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2);
+      if (Math.abs(den) < 1e-3) continue;
+
+      const bx0 = Math.max(0, Math.floor(Math.min(x0, x1, x2)) - 1);
+      const bx1 = Math.min(w - 1, Math.ceil(Math.max(x0, x1, x2)) + 1);
+      const by0 = Math.max(0, Math.floor(Math.min(y0, y1, y2)) - 1);
+      const by1 = Math.min(h - 1, Math.ceil(Math.max(y0, y1, y2)) + 1);
+
+      for (let py = by0; py <= by1; py++) {
+        const sy = py + 0.5;
+        for (let pxX = bx0; pxX <= bx1; pxX++) {
+          const sx = pxX + 0.5;
+          const w0 = ((y1 - y2) * (sx - x2) + (x2 - x1) * (sy - y2)) / den;
+          const w1 = ((y2 - y0) * (sx - x2) + (x0 - x2) * (sy - y2)) / den;
+          const w2 = 1 - w0 - w1;
+          if (w0 < -0.04 || w1 < -0.04 || w2 < -0.04) continue;
+
+          const pidx = py * w + pxX;
+          if (seen[pidx]) continue;
+          seen[pidx] = 1;
+
+          const j = pidx * 4;
+          const r0 = origPx[j] / 255, g0 = origPx[j + 1] / 255, b0 = origPx[j + 2] / 255;
+          const lum = r0 * 0.2126 + g0 * 0.7152 + b0 * 0.0722;
+          if (lum <= 0.12) continue;
+
+          const bw0 = Math.max(0, w0), bw1 = Math.max(0, w1), bw2 = Math.max(0, w2);
+          const bSum = Math.max(1e-5, bw0 + bw1 + bw2);
+          const zz = (az0 * bw0 + az1 * bw1 + az2 * bw2) / bSum;
+          const yy = Math.abs((ay0 * bw0 + ay1 * bw1 + ay2 * bw2) / bSum);
+
+          const c = sampler(zz, yy);
+          const k = Math.min(1.16, Math.max(0.45, lum / 0.46));
+          px[j] = Math.min(255, c[0] * k * 255);
+          px[j + 1] = Math.min(255, c[1] * k * 255);
+          px[j + 2] = Math.min(255, c[2] * k * 255);
+        }
+      }
+    }
+  });
+}
+
+const ETA2_WING_ROUNDELS: readonly [number, number, number][] = [
+  [0.1596, 0.0819, 0.036],
+  [0.2520, 0.0829, 0.036],
+  [0.5385, 0.4038, 0.036],
+  [0.3994, 0.5083, 0.036],
+];
+
+function isInsideEta2WingEmblem(u: number, v: number): boolean {
+  for (let i = 0; i < ETA2_WING_ROUNDELS.length; i++) {
+    const [ru, rv, rr] = ETA2_WING_ROUNDELS[i];
+    const du = u - ru;
+    const dv = v - rv;
+    if (du * du + dv * dv <= rr * rr) return true;
+  }
+  const cu = u - 0.197;
+  const cv = v - 0.608;
+  return cu * cu + cv * cv <= 0.025 * 0.025;
+}
+
+/** Anakin's Episode III Yellow Eta-2: paint the outer S-foil flap panels vibrant Anakin Sun-Gold Yellow (#d8a218). */
+function paintAnakinEta2(root: THREE.Object3D, map: THREE.Texture): void {
+  const anakinYellow: Rgb = [0.847, 0.635, 0.094];
+  repaintTexture(map, (px, w, h) => {
+    const origPx = px.slice();
+    paintOuterEta2Flaps(root, px, origPx, w, h, () => anakinYellow);
+  });
+}
+
+/**
  * Ahsoka Tano's Clone Wars Eta-2 Actis Livery (3D-space UV zone painting):
- * - Deep weathered burgundy-maroon wings & cockpit flanks (#7a2224 / #88282b)
- * - Crisp off-white / warm light-grey (#d6d2c8) sweeping curved wing crest, sharp inner-wing white
- *   triangular fangs, and light-grey upper canopy frame & rear cowling
- * - Subtle olive-yellow / chartreuse accent trim (#a8a034) along lower cockpit cheek seam
- * - Dark gunmetal-black inner nose prongs (#26292e)
+ * - Crisp off-white rear cockpit sphere & upper canopy arch (#e8e5dd)
+ * - Deep weathered burgundy-maroon wings, outer S-foil flaps & forward cheeks (#822026)
+ * - Crisp white 8-pointed Clone Wars starburst emblem & trim border on all 4 outer S-foil flaps
+ * - Bold white curved wing crests, white inner wing fangs & subtle olive-yellow cheek accent
  */
 function paintAhsokaEta2(root: THREE.Object3D, map: THREE.Texture, isWingMap: boolean): void {
-  const burgundyDark: Rgb = [0.478, 0.133, 0.141]; // #7a2224
-  const burgundyMid: Rgb = [0.533, 0.157, 0.169];  // #88282b
-  const offWhite: Rgb = [0.839, 0.824, 0.784];     // #d6d2c8
-  const oliveYellow: Rgb = [0.659, 0.627, 0.204];  // #a8a034
-  const gunmetal: Rgb = [0.149, 0.161, 0.180];     // #26292e
+  const burgundyDark: Rgb = [0.490, 0.118, 0.137];
+  const burgundyMid: Rgb = [0.556, 0.149, 0.169];
+  const crispWhite: Rgb = [0.910, 0.902, 0.878];
+  const oliveYellow: Rgb = [0.659, 0.627, 0.204];
+  const gunmetal: Rgb = [0.155, 0.168, 0.188];
 
   const matName = isWingMap ? 'Eta2_Wings' : 'Eta2_Body';
   repaintTexture(map, (px, w, h) => {
+    const origPx = px.slice();
     const zones = rasterizeUvZones(root, matName, w, h, (x, y, z) => {
       const ax = Math.abs(x);
       if (isWingMap) {
-        // Zone 1: Dark gunmetal-black inner nose prongs (forward inner fork walls)
         if (ax < 1.08 && z > 0.35) return 1;
-        // Zone 2: Bold off-white sweeping curved wing crest + sharp inner-wing white triangular fangs
         const crestCenter = 2.08 - 0.17 * (z + 0.35) + 0.14 * Math.sin((z + 1.2) * 0.65);
-        if (z > -2.35 && z < 2.28 && Math.abs(ax - crestCenter) < 0.34) return 2;
-        // Two crisp inner-wing triangular fangs jutting outward from the inner wing seam
+        if (z > -2.35 && z < 2.28 && Math.abs(ax - crestCenter) < 0.32) return 2;
         const fang1 = z > -1.85 && z < -0.55 && ax >= 0.96 && ax < 1.08 + 0.56 * (1 - Math.abs(z + 1.2) / 0.68);
         const fang2 = z > 0.45 && z < 1.85 && ax >= 0.96 && ax < 1.06 + 0.58 * (1 - Math.abs(z - 1.15) / 0.72);
         if (fang1 || fang2) return 2;
-        // Zone 3: Subtle olive-yellow/chartreuse trim along the lower wing/cockpit cheek root
         if (ax > 0.82 && ax < 1.26 && y < 0.05 && z > -2.2 && z < 0.48) return 3;
         return 0;
       } else {
-        // Eta2_Body: cockpit pod + rear cowling + S-foil radiator wings (|x| > 2.4)
-        // Zone 3: Subtle olive-yellow/chartreuse accent trim along lower cockpit cheek seam
-        if (ax > 0.52 && ax < 1.04 && y <= -0.02 && y > -0.26 && z > -2.4 && z < -0.52) return 3;
-        // Zone 4: Dark gunmetal underside/vent housing
-        if (ax < 1.05 && y <= -0.26) return 4;
-        // Zone 1: Warm light-grey upper canopy frame, rear cowling & radiator foil interiors
-        if ((ax < 1.05 && (y > 0.38 || z < -2.48)) || (ax > 2.3 && ax < 2.94)) return 1;
-        // Zone 2: Deep weathered burgundy-maroon cockpit flanks & outer foil trim
+        // Eta2_Body: Zone 3 = olive cheek trim, Zone 4 = dark underside, Zone 1 = crisp white rear cockpit & arch
+        if (ax > 0.46 && ax < 1.04 && y <= -0.02 && y > -0.22 && z > -1.78 && z < -0.52) return 3;
+        if (ax < 1.05 && y <= -0.24) return 4;
+        if (ax < 1.10 && (z < -1.36 || y > 0.32)) return 1;
         return 2;
       }
     });
 
     for (let i = 0, j = 0; i < zones.length; i++, j += 4) {
-      const r = px[j] / 255, g = px[j + 1] / 255, b = px[j + 2] / 255;
+      const r = origPx[j] / 255, g = origPx[j + 1] / 255, b = origPx[j + 2] / 255;
       const mx = Math.max(r, g, b);
       const sat = (mx - Math.min(r, g, b)) / Math.max(mx, 1e-3);
       const lum = r * 0.2126 + g * 0.7152 + b * 0.0722;
-      // Preserve dark recessed panel grooves and scorched vent pits
       if (lum <= 0.11) continue;
 
+      const u = (i % w) / w;
+      const v = Math.floor(i / w) / h;
       const zone = zones[i];
-      let c: Rgb;
-      let refLum = 0.46;
+      let c: Rgb | null = null;
+      let refLum = 0.48;
 
       if (isWingMap) {
+        if (isInsideEta2WingEmblem(u, v)) continue;
+        if (lum < 0.34 && sat < 0.14) continue;
         if (zone === 1) {
           c = gunmetal;
           refLum = 0.38;
         } else if (zone === 2) {
-          c = offWhite;
-          refLum = 0.56;
+          c = crispWhite;
+          refLum = 0.62;
         } else if (zone === 3) {
           c = oliveYellow;
           refLum = 0.50;
-        } else if (sat > 0.38 && r > b * 1.4 && mx > 0.28) {
-          // Repaint Anakin yellow markings into crisp warm off-white or deep burgundy contrast
-          c = lum > 0.48 ? offWhite : burgundyMid;
-          refLum = 0.56;
         } else {
-          c = lum > 0.48 ? burgundyMid : burgundyDark;
-          refLum = 0.46;
+          c = lum > 0.52 ? burgundyMid : burgundyDark;
+          refLum = 0.52;
         }
       } else {
-        if (zone === 1) {
-          c = offWhite;
+        // Keep dark radiator honeycomb grid & Open Circle cockpit emblems untouched
+        if (u >= 0.618 && u <= 0.768 && v <= 0.612) continue;
+        if (u >= 0.485 && u <= 0.565 && v >= 0.245 && v <= 0.395 && sat > 0.18) continue;
+
+        if (u >= 0.768 && v <= 0.642) {
+          c = burgundyDark;
+          refLum = 0.40;
+        } else if (u <= 0.61 && v >= 0.78) {
+          if (sat > 0.15 && r > b * 1.15) {
+            c = burgundyDark;
+            refLum = 0.40;
+          } else {
+            continue;
+          }
+        } else if (u >= 0.41 && u <= 0.59 && v >= 0.41 && v <= 0.57) {
+          // Circular rear cockpit bulkhead
+          c = crispWhite;
+          refLum = 0.58;
+        } else if (zone === 1) {
+          c = crispWhite;
           refLum = 0.58;
         } else if (zone === 3) {
           c = oliveYellow;
@@ -1370,16 +1698,153 @@ function paintAhsokaEta2(root: THREE.Object3D, map: THREE.Texture, isWingMap: bo
           c = gunmetal;
           refLum = 0.36;
         } else {
-          c = sat > 0.38 && r > b * 1.4 ? burgundyMid : burgundyDark;
-          refLum = 0.46;
+          c = sat > 0.18 && r > b * 1.18 ? burgundyMid : burgundyDark;
+          refLum = 0.50;
         }
       }
 
-      const k = Math.min(1.18, Math.max(0.32, lum / refLum));
-      px[j] = Math.min(255, c[0] * k * 255);
-      px[j + 1] = Math.min(255, c[1] * k * 255);
-      px[j + 2] = Math.min(255, c[2] * k * 255);
+      if (c) {
+        const k = Math.min(1.18, Math.max(0.36, lum / refLum));
+        px[j] = Math.min(255, c[0] * k * 255);
+        px[j + 1] = Math.min(255, c[1] * k * 255);
+        px[j + 2] = Math.min(255, c[2] * k * 255);
+      }
     }
+
+    if (!isWingMap) {
+      paintOuterEta2Flaps(root, px, origPx, w, h, (z, absY) => {
+        // Outer white frame along the perimeter of each S-foil flap
+        if (z > 0.88 || z < -0.94 || absY > 1.50 || absY < 0.15) {
+          return crispWhite;
+        }
+        // Symmetrical 8-pointed white Ahsoka starburst emblem centered on each outer flap
+        const dz = z + 0.04;
+        const dy = absY - 0.82;
+        const rr = Math.hypot(dz, dy);
+        if (rr < 0.13) return burgundyDark;
+        if (rr < 0.19) return crispWhite;
+        for (let ray = 0; ray < 8; ray++) {
+          const ang = ray * (Math.PI * 0.25);
+          const ca = Math.cos(ang);
+          const sa = Math.sin(ang);
+          const along = dz * ca + dy * sa;
+          const perp = Math.abs(-dz * sa + dy * ca);
+          const rayLen = ray % 2 === 0 ? 0.62 : 0.42;
+          const halfW = ray % 2 === 0 ? 0.125 : 0.095;
+          if (along > 0 && along < rayLen && perp < halfW * (1 - along / rayLen)) {
+            return crispWhite;
+          }
+        }
+        return burgundyMid;
+      });
+    }
+  });
+}
+
+/**
+ * Shared recolor helper for green Mustafar (`eta2_mustafar`) and blue Utapau (`eta2_utapau`)
+ * built cleanly on `eta2_obiwan.glb`'s maroon+light-grey UV layout.
+ */
+function paintRecoloredObiWanEta2(
+  root: THREE.Object3D,
+  map: THREE.Texture,
+  isWingMap: boolean,
+  primary: Rgb,
+  primaryHi: Rgb,
+  hullWhite: Rgb,
+  flapSampler: (z: number, absY: number) => Rgb,
+): void {
+  repaintTexture(map, (px, w, h) => {
+    const origPx = px.slice();
+    const total = w * h;
+    for (let i = 0, j = 0; i < total; i++, j += 4) {
+      const r = origPx[j] / 255, g = origPx[j + 1] / 255, b = origPx[j + 2] / 255;
+      const mx = Math.max(r, g, b);
+      const sat = (mx - Math.min(r, g, b)) / Math.max(mx, 1e-3);
+      const lum = r * 0.2126 + g * 0.7152 + b * 0.0722;
+      if (lum <= 0.12) continue;
+
+      const u = (i % w) / w;
+      const v = Math.floor(i / w) / h;
+
+      let c: Rgb | null = null;
+      let refLum = 0.50;
+
+      if (isWingMap) {
+        if (isInsideEta2WingEmblem(u, v)) continue;
+        if (sat > 0.15 && r > b * 1.15) {
+          c = lum > 0.44 ? primaryHi : primary;
+          refLum = 0.36;
+        } else if (lum > 0.54 && sat <= 0.15) {
+          c = hullWhite;
+          refLum = 0.64;
+        } else {
+          continue;
+        }
+      } else {
+        // Keep dotted solar radiator grid & Open Circle cockpit emblems intact
+        if (u >= 0.618 && u <= 0.768 && v <= 0.612) continue;
+        if (u >= 0.485 && u <= 0.565 && v >= 0.245 && v <= 0.395 && sat > 0.18) continue;
+
+        if (u >= 0.768 && v <= 0.642) {
+          // Outer flap rim bevels
+          c = primary;
+          refLum = 0.36;
+        } else if (sat > 0.15 && r > b * 1.15) {
+          // Maroon trim on inner flap borders / forward fuselage trim
+          c = primary;
+          refLum = 0.36;
+        } else if (u <= 0.618 && v <= 0.615 && lum > 0.36 && sat <= 0.15) {
+          // Bright crisp white/off-white cockpit pod & dorsal cowling
+          c = hullWhite;
+          refLum = 0.56;
+        } else {
+          continue;
+        }
+      }
+
+      if (c) {
+        const k = Math.min(1.18, Math.max(0.38, lum / refLum));
+        px[j] = Math.min(255, c[0] * k * 255);
+        px[j + 1] = Math.min(255, c[1] * k * 255);
+        px[j + 2] = Math.min(255, c[2] * k * 255);
+      }
+    }
+
+    if (!isWingMap) {
+      paintOuterEta2Flaps(root, px, origPx, w, h, flapSampler);
+    }
+  });
+}
+
+/** Anakin's Episode III Green Mustafar Eta-2: deep emerald wings, crisp white cockpit & flaps with 4 maroon stripes. */
+function paintMustafarEta2(root: THREE.Object3D, map: THREE.Texture, isWingMap: boolean): void {
+  const forestGreen: Rgb = [0.106, 0.416, 0.231];
+  const forestHi: Rgb = [0.137, 0.490, 0.282];
+  const offWhite: Rgb = [0.855, 0.875, 0.895];
+  const stripeCrimson: Rgb = [0.470, 0.125, 0.135];
+  const stripeYs = [0.40, 0.68, 0.96, 1.24];
+  paintRecoloredObiWanEta2(root, map, isWingMap, forestGreen, forestHi, offWhite, (z, absY) => {
+    if (z >= -0.94 && z <= 0.10) {
+      for (let s = 0; s < stripeYs.length; s++) {
+        if (Math.abs(absY - stripeYs[s]) < 0.046) return stripeCrimson;
+      }
+    }
+    return offWhite;
+  });
+}
+
+/** Obi-Wan's Blue/White Utapau Eta-2: vivid sapphire-blue hull & crisp white cockpit + twin blue flap bars. */
+function paintUtapauEta2(root: THREE.Object3D, map: THREE.Texture, isWingMap: boolean): void {
+  const cobaltBlue: Rgb = [0.118, 0.345, 0.710];
+  const cobaltHi: Rgb = [0.165, 0.435, 0.825];
+  const crispWhite: Rgb = [0.905, 0.922, 0.948];
+  paintRecoloredObiWanEta2(root, map, isWingMap, cobaltBlue, cobaltHi, crispWhite, (z, absY) => {
+    const diag = absY - 0.18 * z;
+    if ((z > -0.92 && z < 0.56) && (Math.abs(diag - 0.62) < 0.075 || Math.abs(diag - 1.04) < 0.075)) {
+      return cobaltBlue;
+    }
+    return crispWhite;
   });
 }
 
@@ -1470,8 +1935,11 @@ function paintCustomLivery(key: FotgModelKey, root: THREE.Object3D): void {
   if (
     key !== 'firespray' &&
     key !== 'firespray_jango' &&
+    key !== 'eta2_anakin' &&
     key !== 'eta2_ahsoka' &&
     key !== 'eta2_mace' &&
+    key !== 'eta2_mustafar' &&
+    key !== 'eta2_utapau' &&
     key !== 'delta7_yellow' &&
     key !== 'delta7_blue'
   ) {
@@ -1489,10 +1957,24 @@ function paintCustomLivery(key: FotgModelKey, root: THREE.Object3D): void {
         if (sm.map && (sm.name === 'Delta7_hull' || sm.name === 'Delta7_other' || sm.name === 'Astromech_VW')) {
           paintDelta7Color(sm.map, dCol, sm.name === 'Astromech_VW');
         }
+      } else if (key === 'eta2_anakin') {
+        if (sm.map && sm.name === 'Eta2_Body') {
+          paintAnakinEta2(root, sm.map);
+        }
       } else if (key === 'eta2_ahsoka') {
         if (sm.name === 'R2_Dome') sm.color.setRGB(0.60, 0.58, 0.54);
         else if (sm.map && (sm.name === 'Eta2_Body' || sm.name === 'Eta2_Wings')) {
           paintAhsokaEta2(root, sm.map, sm.name === 'Eta2_Wings');
+        }
+      } else if (key === 'eta2_mustafar') {
+        if (sm.name === 'R2_Dome') sm.color.setRGB(0.24, 0.44, 0.92);
+        else if (sm.map && (sm.name === 'Eta2_Body' || sm.name === 'Eta2_Wings')) {
+          paintMustafarEta2(root, sm.map, sm.name === 'Eta2_Wings');
+        }
+      } else if (key === 'eta2_utapau') {
+        if (sm.name === 'R2_Dome') sm.color.setRGB(0.76, 0.50, 0.24);
+        else if (sm.map && (sm.name === 'Eta2_Body' || sm.name === 'Eta2_Wings')) {
+          paintUtapauEta2(root, sm.map, sm.name === 'Eta2_Wings');
         }
       } else if (key === 'eta2_mace') {
         if (sm.name === 'R2_Dome') sm.color.setRGB(0.68, 0.54, 0.88);
@@ -2510,6 +2992,327 @@ function attachAWingCockpitCanopy(root: THREE.Group): void {
   root.add(fpGlassMesh);
 }
 
+function pushExecutorQuad(
+  arr: number[],
+  ax: number, ay: number, az: number,
+  bx: number, by: number, bz: number,
+  cx: number, cy: number, cz: number,
+  dx: number, dy: number, dz: number,
+  wx: number, wy: number, wz: number,
+): void {
+  const ux = bx - ax, uy = by - ay, uz = bz - az;
+  const vx = cx - ax, vy = cy - ay, vz = cz - az;
+  const nx = uy * vz - uz * vy;
+  const ny = uz * vx - ux * vz;
+  const nz = ux * vy - uy * vx;
+  if (nx * wx + ny * wy + nz * wz >= 0) {
+    arr.push(
+      ax, ay, az, bx, by, bz, cx, cy, cz,
+      ax, ay, az, cx, cy, cz, dx, dy, dz,
+    );
+  } else {
+    arr.push(
+      ax, ay, az, dx, dy, dz, cx, cy, cz,
+      ax, ay, az, cx, cy, cz, bx, by, bz,
+    );
+  }
+}
+
+function makeExecutorBufferMesh(pos: number[], mat: THREE.Material): THREE.Mesh {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.computeVertexNormals();
+  const cnt = pos.length / 3;
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(cnt * 2), 2));
+  const m = new THREE.Mesh(g, mat);
+  m.castShadow = false;
+  m.receiveShadow = true;
+  return m;
+}
+
+/**
+ * Watertight ILM hull plating shell calibrated strictly to measured executor.glb stations.
+ * Replaces the broken sparse outer primitives (which left 40% of the dagger deck missing and inverted)
+ * while keeping the molded rim ribs, 3D cityscape canyons, ventral structures, and all 13 stern bells 100% open.
+ */
+function buildExecutorWatertightHull(armorMat: THREE.Material, trenchMat: THREE.Material): THREE.Group {
+  const grp = new THREE.Group();
+  grp.name = 'executor-watertight-shell';
+  const armorPos: number[] = [];
+  const trenchPos: number[] = [];
+
+  // Full bow-to-stern outer dagger contour & rim coordinates calibrated to executor.glb prim 9/10/11
+  const outerRimX = (z: number): number => {
+    if (z >= 116) {
+      const t = Math.max(0, Math.min(1, (354.5 - z) / (354.5 - 116)));
+      return t * 42.6;
+    }
+    if (z >= -198) {
+      const t = Math.max(0, Math.min(1, (116 - z) / (116 + 198)));
+      return 42.6 + t * (89.8 - 42.6);
+    }
+    return 89.8;
+  };
+  const outerRimBotY = (z: number): number => {
+    const t = Math.max(0, Math.min(1, (354.5 - z) / (354.5 + 198)));
+    return -12.8 - t * 1.9;
+  };
+  const keelYAt = (z: number): number => {
+    if (z >= 210) {
+      const t = Math.max(0, Math.min(1, (354.5 - z) / (354.5 - 210)));
+      return -12.9 - t * 3.0;
+    }
+    if (z >= 10) {
+      const t = (210 - z) / 200;
+      return -15.9 - t * 4.5;
+    }
+    if (z >= -145) {
+      const t = (10 - z) / 155;
+      return -20.4 - t * 4.0;
+    }
+    const t = Math.max(0, Math.min(1, (-145 - z) / 40));
+    return -24.4 + t * 0.7;
+  };
+
+  // 1. Dorsal Bow Nose Dagger (z = 354.5 -> 116)
+  const bowStations: [number, number, number][] = [
+    [354.5, 0.0, -0.16],
+    [340, 4.2, 0.45],
+    [310, 9.6, 1.05],
+    [260, 17.8, 1.95],
+    [210, 26.2, 3.05],
+    [160, 34.4, 4.10],
+    [116, 42.6, 5.10],
+  ];
+  for (let i = 0; i < bowStations.length - 1; i++) {
+    const [z0, x0, ry0] = bowStations[i];
+    const [z1, x1, ry1] = bowStations[i + 1];
+    for (const s of [1, -1]) {
+      pushExecutorQuad(
+        armorPos,
+        0, ry0, z0,
+        s * x0, -0.16, z0,
+        s * x1, -0.16, z1,
+        0, ry1, z1,
+        0, 1, 0,
+      );
+    }
+  }
+  // Forward transition wedge bridging bow ridge (0, 5.10, 116) into mid-hull canyon lip (+/-27.5, 2.35, 116)
+  for (const s of [1, -1]) {
+    pushExecutorQuad(
+      trenchPos,
+      0, 5.10, 116,
+      s * 27.5, 2.35, 116,
+      s * 27.5, -4.4, 116,
+      0, -4.4, 116,
+      0, 0, -1,
+    );
+  }
+
+  // 2. Mid-Hull Dorsal Wings, Cityscape Canyon Walls & Floor + Stern Swept Armor Wings (z = 116 -> -356)
+  // Columns: [z, cityX, innerY, outerX, outerY, cityFloorY]
+  const hullStations: [number, number, number, number, number, number][] = [
+    [116, 27.5, 2.35, 42.6, -0.16, -4.4],
+    [80, 29.5, 2.15, 48.2, -0.16, -4.4],
+    [40, 32.5, 2.35, 55.0, -0.16, -4.2],
+    [0, 36.0, 3.20, 62.0, -0.16, -3.5],
+    [-40, 41.0, 3.80, 69.0, -0.16, -2.8],
+    [-80, 45.2, 3.90, 75.2, -0.16, -2.0],
+    [-120, 45.5, 4.55, 81.8, -0.16, -1.8],
+    [-160, 47.2, 5.55, 87.5, -0.16, -1.5],
+    [-198, 42.5, 7.60, 89.8, -0.16, -1.2],
+    [-222, 35.0, 9.20, 58.0, 5.60, 1.2],
+    [-250, 30.0, 10.50, 41.0, 8.50, 3.2],
+    [-285, 24.5, 12.20, 32.5, 10.90, 5.8],
+    [-320, 14.0, 14.80, 30.2, 12.60, 8.4],
+    [-346, 0.0, 16.80, 24.8, 13.70, 12.0],
+    [-356, 0.0, 17.40, 0.0, 17.40, 15.2],
+  ];
+  for (let i = 0; i < hullStations.length - 1; i++) {
+    const [z0, cx0, iy0, ox0, oy0, fy0] = hullStations[i];
+    const [z1, cx1, iy1, ox1, oy1, fy1] = hullStations[i + 1];
+
+    // Cityscape solid recessed floor (so gaps between cityscape buildings never expose stars!)
+    pushExecutorQuad(
+      trenchPos,
+      -cx0 - 2.0, fy0, z0,
+      cx0 + 2.0, fy0, z0,
+      cx1 + 2.0, fy1, z1,
+      -cx1 - 2.0, fy1, z1,
+      0, 1, 0,
+    );
+
+    for (const s of [1, -1]) {
+      // Sloped outer dorsal warship armor wing
+      pushExecutorQuad(
+        armorPos,
+        s * cx0, iy0, z0,
+        s * ox0, oy0, z0,
+        s * ox1, oy1, z1,
+        s * cx1, iy1, z1,
+        0, 1, 0,
+      );
+      // Inner armored cityscape canyon wall
+      pushExecutorQuad(
+        trenchPos,
+        s * cx0, iy0, z0,
+        s * cx0, fy0, z0,
+        s * cx1, fy1, z1,
+        s * cx1, iy1, z1,
+        -s, 0, 0,
+      );
+      // Underside plate on the aft swept tail wings (z <= -198)
+      if (z0 <= -198) {
+        pushExecutorQuad(
+          trenchPos,
+          s * ox0, oy0 - 0.35, z0,
+          s * cx0, Math.min(fy0, oy0 - 0.4), z0,
+          s * cx1, Math.min(fy1, oy1 - 0.4), z1,
+          s * ox1, oy1 - 0.35, z1,
+          0, -1, 0,
+        );
+      }
+    }
+  }
+
+  // 3. Equatorial Side-Trench Backing Wall & Lip Caps (z = 354.5 -> -198)
+  const trenchZ = [354.5, 310, 260, 210, 160, 116, 60, 0, -60, -120, -160, -198];
+  for (let i = 0; i < trenchZ.length - 1; i++) {
+    const z0 = trenchZ[i];
+    const z1 = trenchZ[i + 1];
+    const ox0 = outerRimX(z0);
+    const ox1 = outerRimX(z1);
+    const ix0 = Math.max(0.25, ox0 - 4.2);
+    const ix1 = Math.max(0.25, ox1 - 4.2);
+    const by0 = outerRimBotY(z0);
+    const by1 = outerRimBotY(z1);
+    for (const s of [1, -1]) {
+      // Recessed vertical equatorial trench inner wall
+      pushExecutorQuad(
+        trenchPos,
+        s * ix0, -0.16, z0,
+        s * ix0, by0, z0,
+        s * ix1, by1, z1,
+        s * ix1, -0.16, z1,
+        s, 0, 0,
+      );
+      // Upper trench overhang ceiling
+      pushExecutorQuad(
+        trenchPos,
+        s * ox0, -0.22, z0,
+        s * ix0, -0.22, z0,
+        s * ix1, -0.22, z1,
+        s * ox1, -0.22, z1,
+        0, -1, 0,
+      );
+      // Lower trench lip shelf
+      pushExecutorQuad(
+        trenchPos,
+        s * ix0, by0, z0,
+        s * ox0, by0, z0,
+        s * ox1, by1, z1,
+        s * ix1, by1, z1,
+        0, 1, 0,
+      );
+    }
+  }
+
+  // 4. Watertight Ventral Belly Dagger Armor (preserves protruding ventral cityscape z = 10..212 completely!)
+  const ventralZ = [354.5, 310, 260, 212, 160, 110, 60, 10, -40, -90, -145, -184];
+  for (let i = 0; i < ventralZ.length - 1; i++) {
+    const z0 = ventralZ[i];
+    const z1 = ventralZ[i + 1];
+    const ox0 = outerRimX(z0);
+    const ox1 = outerRimX(z1);
+    const by0 = outerRimBotY(z0);
+    const by1 = outerRimBotY(z1);
+    const ky0 = keelYAt(z0);
+    const ky1 = keelYAt(z1);
+    const inVentralCity = z0 <= 212 && z1 >= 10;
+    if (inVentralCity) {
+      // Flank ventral armor blades + recessed solid deck above the protruding ventral buildings (y = -9.6)
+      const vcX0 = Math.min(ox0 - 1.5, z0 > 120 ? 19.0 : 28.0);
+      const vcX1 = Math.min(ox1 - 1.5, z1 > 120 ? 19.0 : 28.0);
+      pushExecutorQuad(
+        trenchPos,
+        -vcX0 - 1.5, -9.6, z0,
+        vcX0 + 1.5, -9.6, z0,
+        vcX1 + 1.5, -9.6, z1,
+        -vcX1 - 1.5, -9.6, z1,
+        0, -1, 0,
+      );
+      for (const s of [1, -1]) {
+        pushExecutorQuad(
+          armorPos,
+          s * ox0, by0, z0,
+          s * vcX0, ky0 * 0.72, z0,
+          s * vcX1, ky1 * 0.72, z1,
+          s * ox1, by1, z1,
+          0, -1, 0,
+        );
+        pushExecutorQuad(
+          trenchPos,
+          s * vcX0, ky0 * 0.72, z0,
+          s * vcX0, -9.6, z0,
+          s * vcX1, -9.6, z1,
+          s * vcX1, ky1 * 0.72, z1,
+          -s, 0, 0,
+        );
+      }
+    } else {
+      for (const s of [1, -1]) {
+        pushExecutorQuad(
+          armorPos,
+          s * ox0, by0, z0,
+          0, ky0, z0,
+          0, ky1, z1,
+          s * ox1, by1, z1,
+          0, -1, 0,
+        );
+      }
+    }
+  }
+  // Forward & aft end bulkheads sealing the ventral city recess box cleanly
+  pushExecutorQuad(trenchPos, -19.5, -9.6, 212, 19.5, -9.6, 212, 19.5, -16.0, 212, -19.5, -16.0, 212, 0, 0, -1);
+  pushExecutorQuad(trenchPos, -29.0, -9.6, 10, 29.0, -9.6, 10, 0, -20.4, 10, -29.0, -14.2, 10, 0, 0, 1);
+
+  // 5. Aft Engine Bay Armored Bulkhead (forward of all 13 engine bells: z = -174..-269 stay 100% exposed!)
+  for (const s of [1, -1]) {
+    // Wing-trailing vertical fairing (-198, outerX=89.8) -> stepped rear engine bay corner
+    pushExecutorQuad(
+      trenchPos,
+      s * 89.8, -0.16, -198,
+      s * 89.8, -14.7, -198,
+      s * 58.0, -14.2, -172,
+      s * 58.0, 5.6, -222,
+      0, 0, -1,
+    );
+    // Mid-stern sloped bulkhead behind the lower/middle engines (-172..-212)
+    pushExecutorQuad(
+      trenchPos,
+      0, -23.7, -184,
+      s * 58.0, -14.2, -172,
+      s * 41.0, -3.5, -214,
+      0, -6.5, -214,
+      0, -0.4, -1,
+    );
+    // Upper stern bulkhead behind the innermost upper engine cluster (-214..-254)
+    pushExecutorQuad(
+      trenchPos,
+      0, -6.5, -214,
+      s * 41.0, -3.5, -214,
+      s * 30.0, 8.5, -254,
+      0, 8.5, -254,
+      0, -0.2, -1,
+    );
+  }
+
+  grp.add(makeExecutorBufferMesh(armorPos, armorMat));
+  grp.add(makeExecutorBufferMesh(trenchPos, trenchMat));
+  return grp;
+}
+
 function mergeStaticModelByMaterial(root: THREE.Group): void {
   root.updateMatrixWorld(true);
   const invRoot = root.matrixWorld.clone().invert();
@@ -2674,6 +3477,7 @@ export async function loadFotgModel(
         key === 'homing_spider' ||
         key === 'hailfire';
       const isTunnel = key === 'hyperspace_tunnel';
+      const isDs2 = key === 'death_star_ii';
 
       // Enforce canonical meter scale for newly packed normalized GLBs if ever out of range
       const canonSpec = FOTG_CANONICAL_SIZES[key];
@@ -2706,14 +3510,30 @@ export async function loadFotgModel(
       root.traverse((obj) => {
         if ((obj as THREE.Mesh).isMesh) {
           const m = obj as THREE.Mesh;
-          m.castShadow = !isTunnel && key !== 'executor';
-          m.receiveShadow = !isTunnel;
-          if (isTunnel) _skipTierObjects.add(m);
+          m.castShadow = !isTunnel && !isDs2 && key !== 'executor';
+          m.receiveShadow = !isTunnel && !isDs2;
+          if (isTunnel || isDs2) _skipTierObjects.add(m);
           const mats = Array.isArray(m.material) ? m.material : [m.material];
           for (const mat of mats) {
             if ((mat as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
               const sm = mat as THREE.MeshStandardMaterial;
-              if (isTunnel) {
+              if (isDs2) {
+                protectCustomShaderMaterial(sm);
+                sm.fog = false;
+                sm.side = THREE.DoubleSide;
+                sm.depthWrite = true;
+                sm.roughness = 0.72;
+                sm.metalness = 0.24;
+                sm.envMapIntensity = 0.55;
+                if (sm.transparent || sm.alphaTest > 0) {
+                  sm.alphaTest = Math.max(sm.alphaTest, 0.42);
+                  sm.transparent = false;
+                }
+                if (sm.emissiveMap) {
+                  sm.emissive.setHex(0xffe0a8);
+                  sm.emissiveIntensity = 2.4;
+                }
+              } else if (isTunnel) {
                 _skipTierMaterials.add(sm);
                 sm.transparent = true;
                 sm.opacity = 0.82;
@@ -2747,6 +3567,8 @@ export async function loadFotgModel(
                   key === 'eta2_obiwan' ||
                   key === 'eta2_ahsoka' ||
                   key === 'eta2_mace' ||
+                  key === 'eta2_mustafar' ||
+                  key === 'eta2_utapau' ||
                   key === 'vwing' ||
                   key === 'vulture' ||
                   key === 'vulture_walker' ||
@@ -2793,46 +3615,21 @@ export async function loadFotgModel(
                   sm.emissive.setHex(0xff3818);
                   sm.emissiveIntensity = 2.05;
                 } else if (key === 'executor') {
-                  // Fix executor.glb GLTF2 default metalness=1.0 chrome reflection, dark BaseColorFactors, & blotchy roughness map
                   if (matNameLower.includes('redengine')) {
                     sm.color.setHex(0xff5a32);
-                    sm.emissive.setHex(0xff4a24);
-                    sm.emissiveIntensity = 2.6;
+                    sm.emissive.setHex(0xff421c);
+                    sm.emissiveIntensity = 3.0;
                   } else if (matNameLower.includes('bluelight')) {
-                    sm.color.setHex(0x88d4ff);
-                    sm.emissive.setHex(0x9ce2ff);
-                    sm.emissiveIntensity = 1.7;
+                    sm.color.setHex(0x8ad8ff);
+                    sm.emissive.setHex(0xa2e8ff);
+                    sm.emissiveIntensity = 1.95;
                   } else if (matNameLower.includes('glass')) {
-                    sm.color.setHex(0x2c3f54);
-                    sm.emissive.setHex(0x78c4f4);
-                    sm.emissiveIntensity = 0.78;
-                    sm.roughness = 0.22;
-                    sm.metalness = 0.42;
-                    sm.envMapIntensity = 1.35;
-                  } else if (matNameLower.includes('scratchedmetaldark')) {
-                    sm.color.setHex(0x6d798b);
-                    sm.metalness = 0.28;
-                    sm.roughness = 0.56;
-                    sm.metalnessMap = null;
-                    sm.roughnessMap = null;
-                    sm.envMapIntensity = 0.92;
-                    sm.side = THREE.DoubleSide;
-                  } else if (matNameLower === 'dark') {
-                    sm.color.setHex(0x414c5b);
-                    sm.metalness = 0.25;
-                    sm.roughness = 0.62;
-                    sm.metalnessMap = null;
-                    sm.roughnessMap = null;
-                    sm.envMapIntensity = 0.85;
-                    sm.side = THREE.DoubleSide;
-                  } else {
-                    sm.color.setHex(0xbcc6d4);
-                    sm.metalness = 0.22;
-                    sm.roughness = 0.58;
-                    sm.metalnessMap = null;
-                    sm.roughnessMap = null;
-                    sm.envMapIntensity = 0.96;
-                    sm.side = THREE.DoubleSide;
+                    sm.color.setHex(0x24384e);
+                    sm.emissive.setHex(0x6ec4fa);
+                    sm.emissiveIntensity = 0.85;
+                    sm.roughness = 0.16;
+                    sm.metalness = 0.62;
+                    sm.envMapIntensity = 1.4;
                   }
                 } else if (key === 'venator_republic' && matNameLower.includes('emission')) {
                   sm.emissive.setHex(0x88e8ff);
@@ -2850,14 +3647,14 @@ export async function loadFotgModel(
                   sm.emissive.setHex(0x70d8ff);
                   sm.emissiveIntensity = 1.9;
                 }
-                // Capital Ships receive tiled ILM Aztec durasteel plating; Starfighters & Walkers receive tailored PBR metal profiles!
-                if (isCap) {
-                  const capTileScale = key === 'executor' ? 46.0 / maxSpan : 11.5 / maxSpan;
+                // Capital Ships receive tiled ILM Aztec durasteel plating (Executor gets dedicated ILM warship shader below)
+                if (isCap && key !== 'executor') {
+                  const capTileScale = 11.5 / maxSpan;
                   _capAztecScaleMap.set(sm, capTileScale);
                   if (!isMobileDevice) {
                     attachAztecDetailShader(sm, capTileScale);
                   }
-                } else if (!isMobileDevice && !isGlassMat) {
+                } else if (!isCap && !isMobileDevice && !isGlassMat) {
                   const shipGrainScale = (isWalker ? 16.0 : 11.0) / maxSpan;
                   attachStarshipMetalShader(sm, shipGrainScale, matNameLower.includes('r2') ? 'alloy' : shipProfile);
                 }
@@ -2868,6 +3665,48 @@ export async function loadFotgModel(
         }
       });
       paintCustomLivery(key, root);
+      if (key === 'executor') {
+        const armorMat = new THREE.MeshStandardMaterial({ color: 0xc4cedb, metalness: 0.34, roughness: 0.48 });
+        const cityMat = new THREE.MeshStandardMaterial({ color: 0x9aa6b6, metalness: 0.32, roughness: 0.52 });
+        const trenchMat = new THREE.MeshStandardMaterial({ color: 0x4b5666, metalness: 0.40, roughness: 0.56 });
+        attachExecutorHullShader(armorMat, 'armor');
+        attachExecutorHullShader(cityMat, 'cityscape');
+        attachExecutorHullShader(trenchMat, 'trench');
+
+        const toDrop: THREE.Mesh[] = [];
+        const tmpBox = new THREE.Box3();
+        const tmpSz = new THREE.Vector3();
+        root.traverse((obj) => {
+          if (!(obj as THREE.Mesh).isMesh) return;
+          const m = obj as THREE.Mesh;
+          if (Array.isArray(m.material) || !m.material || !m.geometry) return;
+          const mName = (m.material.name || '').toLowerCase();
+          if (mName.includes('redengine') || mName.includes('bluelight') || mName.includes('glass')) return;
+
+          const geo = m.geometry;
+          const triCount = geo.index ? geo.index.count / 3 : (geo.getAttribute('position')?.count ?? 0) / 3;
+          tmpBox.setFromBufferAttribute(geo.getAttribute('position') as THREE.BufferAttribute);
+          tmpBox.getSize(tmpSz);
+
+          // Remove broken coarse N-gon hull shells (prim 52 & 53) that caused holes, inverted faces & UVs -87..+100
+          if (
+            (mName === 'scratchedmetal' || mName === 'scratchedmetaldark') &&
+            triCount < 100 &&
+            tmpSz.x > 90 &&
+            tmpSz.z > 400
+          ) {
+            toDrop.push(m);
+            return;
+          }
+          if (mName === 'scratchedmetal') {
+            m.material = tmpSz.x > 150 && tmpSz.z > 650 && triCount > 500 ? armorMat : cityMat;
+          } else {
+            m.material = trenchMat;
+          }
+        });
+        for (const m of toDrop) m.parent?.remove(m);
+        root.add(buildExecutorWatertightHull(armorMat, trenchMat));
+      }
       if (key === 'executor' || key === 'gozanti') {
         mergeStaticModelByMaterial(root);
       }
@@ -2952,10 +3791,10 @@ export async function preloadFotgForMap(
 ): Promise<void> {
   const MAP_PRELOAD: Record<string, readonly FotgModelKey[]> = {
     geonosis: ['delta7_yellow', 'delta7_blue', 'aat', 'homing_spider', 'dwarf_spider', 'hailfire', 'core_ship', 'vulture_walker'],
-    coruscant: ['munificent', 'venator_republic'],
-    kamino: ['munificent', 'venator_republic'],
-    lucrehulk_dock: ['lucrehulk', 'munificent', 'venator_republic'],
-    endor_executor: ['executor', 'gozanti', 'sentinel_shuttle'],
+    coruscant: ['munificent'],
+    kamino: ['munificent'],
+    lucrehulk_dock: ['lucrehulk', 'munificent'],
+    endor_executor: ['executor', 'death_star_ii', 'gozanti', 'sentinel_shuttle'],
     hoth: isMobileDevice ? ['executor', 'gozanti'] : ['executor', 'gozanti', 'sentinel_shuttle'],
     bespin: ['executor', 'gozanti', 'sentinel_shuttle'],
     cloud_city: ['executor', 'gozanti', 'sentinel_shuttle'],
@@ -4329,6 +5168,8 @@ export const CANON_SHIP_GLB_SCALE: Record<ShipVariant, number> = {
   eta2_obiwan: 0.724, // Eta-2 Actis Interceptor: 7.56m GLB -> 5.47m canon length (4.60m width)
   eta2_ahsoka: 0.724,
   eta2_mace: 0.724,
+  eta2_mustafar: 0.724,
+  eta2_utapau: 0.724,
   vulture: 0.967, // CIS Navy Vulture Droid: 7.20m GLB -> 6.96m canon length
   tridroid: 0.794, // Droid Tri-Fighter: 6.80m GLB -> 5.40m canon length (3.30m width)
   hyena: 1.377, // CIS Hyena Droid Bomber: 9.06m GLB -> 12.48m canon length (9.21m width)
@@ -4365,6 +5206,8 @@ export const CANON_SHIP_HIT_RADIUS: Record<ShipVariant, number> = {
   eta2_obiwan: 4.5,
   eta2_ahsoka: 4.5,
   eta2_mace: 4.5,
+  eta2_mustafar: 4.5,
+  eta2_utapau: 4.5,
   vulture: 5.0,
   tridroid: 4.5,
   hyena: 7.2,
@@ -4954,7 +5797,7 @@ function augmentStarfighterCockpitForVR(root: THREE.Group, variant: ShipVariant)
 
   // Jedi Starfighters (Delta-7 Aethersprite & Eta-2 Actis): reparent visible Astromech dome meshes
   // around their vertical dome center so R2-D2 / R4-P17 can scan left & right live from the cockpit!
-  if (variant === 'delta7' || variant === 'eta2_anakin' || variant === 'eta2_obiwan' || variant === 'eta2_ahsoka' || variant === 'eta2_mace') {
+  if (variant === 'delta7' || variant === 'eta2_anakin' || variant === 'eta2_obiwan' || variant === 'eta2_ahsoka' || variant === 'eta2_mace' || variant === 'eta2_mustafar' || variant === 'eta2_utapau') {
     const domeMeshes: THREE.Mesh[] = [];
     root.traverse((o) => {
       const m = o as THREE.Mesh;
@@ -5474,6 +6317,8 @@ export function animateAstromechDome(dome: THREE.Object3D | null | undefined, dt
   dome.rotation.y = ud.astroYaw;
 }
 
+const landedGearHeightCache: Partial<Record<ShipVariant, number>> = {};
+
 /**
  * Wrap a Fate of the Galaxy PBR starfighter GLB into the exact BuiltShipMesh contract,
  * using millimeter-exact POF FUEL thruster nozzle coordinates and proper S-foil wing folding
@@ -5521,7 +6366,7 @@ export function buildFotgFighterMesh(
     variant === 'tie_avenger';
   const isVulture = variant === 'vulture' || variant === 'tridroid' || variant === 'hyena' || variant === 'nantex';
   const isArc170 = variant === 'arc170';
-  const isJediHero = variant === 'delta7' || variant === 'eta2_anakin' || variant === 'eta2_obiwan' || variant === 'eta2_ahsoka' || variant === 'eta2_mace';
+  const isJediHero = variant === 'delta7' || variant === 'eta2_anakin' || variant === 'eta2_obiwan' || variant === 'eta2_ahsoka' || variant === 'eta2_mace' || variant === 'eta2_mustafar' || variant === 'eta2_utapau';
   const isSnowspeeder = variant === 'snowspeeder';
   const isBlueIon = variant === 'ywing' || variant === 'vwing' || variant === 'v19' || variant === 'laat' || variant === 'firespray' || variant === 'n1' || variant === 'uwing' || variant === 'yt1300' || variant === 'lambda' || variant === 'cis_shuttle' || variant === 'ewing' || variant === 'cloud_car' || isJediHero;
   // Authentic Battlefront turbine palette:
@@ -5599,7 +6444,30 @@ export function buildFotgFighterMesh(
     const effR = isTie ? r * 0.72 : r;
     const effLen = Math.max(0.20, len * (isTie ? 0.14 : 0.28));
 
-    if (mobileAiLite) {
+    let measuredGearHeight = landedGearHeightCache[variant];
+  if (measuredGearHeight === undefined) {
+    const prevPlumeVis = plumes.map((p) => p.visible);
+    const prevFlashVis = muzzleFlashes.map((f) => f.visible);
+    for (const p of plumes) p.visible = false;
+    for (const f of muzzleFlashes) f.visible = false;
+    if (gearObj) gearObj.visible = true;
+    for (const fp of foilPivots) {
+      const ax = fp.axis ?? 'z';
+      fp.group.rotation[ax] = fp.closedAngle;
+    }
+    const landedBounds = computeParkedShipBounds(root);
+    for (const fp of foilPivots) {
+      const ax = fp.axis ?? 'z';
+      fp.group.rotation[ax] = fp.openAngle;
+    }
+    if (gearObj) gearObj.visible = false;
+    for (let i = 0; i < plumes.length; i++) plumes[i].visible = prevPlumeVis[i];
+    for (let i = 0; i < muzzleFlashes.length; i++) muzzleFlashes[i].visible = prevFlashVis[i];
+    measuredGearHeight = Math.max(0.42, -landedBounds.minY + 0.04);
+    landedGearHeightCache[variant] = measuredGearHeight;
+  }
+
+  if (mobileAiLite) {
       if (preserveSfoils && parent !== craft) {
         const tDisc = new THREE.Mesh(new THREE.CircleGeometry(effR * 1.15, 14).rotateY(Math.PI), turbineDiscMat);
         tDisc.castShadow = false;
@@ -5733,7 +6601,30 @@ export function buildFotgFighterMesh(
     faceCore.position.z = -0.01;
     pGroup.add(faceOuter, faceCore);
 
-    if (mobileAiLite) {
+    let measuredGearHeight = landedGearHeightCache[variant];
+  if (measuredGearHeight === undefined) {
+    const prevPlumeVis = plumes.map((p) => p.visible);
+    const prevFlashVis = muzzleFlashes.map((f) => f.visible);
+    for (const p of plumes) p.visible = false;
+    for (const f of muzzleFlashes) f.visible = false;
+    if (gearObj) gearObj.visible = true;
+    for (const fp of foilPivots) {
+      const ax = fp.axis ?? 'z';
+      fp.group.rotation[ax] = fp.closedAngle;
+    }
+    const landedBounds = computeParkedShipBounds(root);
+    for (const fp of foilPivots) {
+      const ax = fp.axis ?? 'z';
+      fp.group.rotation[ax] = fp.openAngle;
+    }
+    if (gearObj) gearObj.visible = false;
+    for (let i = 0; i < plumes.length; i++) plumes[i].visible = prevPlumeVis[i];
+    for (let i = 0; i < muzzleFlashes.length; i++) muzzleFlashes[i].visible = prevFlashVis[i];
+    measuredGearHeight = Math.max(0.42, -landedBounds.minY + 0.04);
+    landedGearHeightCache[variant] = measuredGearHeight;
+  }
+
+  if (mobileAiLite) {
       const sheet = new THREE.Mesh(
         new THREE.PlaneGeometry(width * 0.86, effLen).rotateX(-Math.PI / 2),
         plumeOuterMat,
@@ -6134,7 +7025,7 @@ export function buildFotgFighterMesh(
     muzzleOffsets = [new THREE.Vector3(-1.05, -0.05, 1.45), new THREE.Vector3(1.05, -0.05, 1.45)];
     contrailOffsets = [new THREE.Vector3(-2.45, -0.14, -1.9), new THREE.Vector3(2.45, -0.14, -1.9)];
     for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
-  } else if (variant === 'eta2_anakin' || variant === 'eta2_obiwan' || variant === 'eta2_ahsoka' || variant === 'eta2_mace') {
+  } else if (variant === 'eta2_anakin' || variant === 'eta2_obiwan' || variant === 'eta2_ahsoka' || variant === 'eta2_mace' || variant === 'eta2_mustafar' || variant === 'eta2_utapau') {
     gearHeight = 1.5;
     // Episode III Eta-2 Actis Jedi Interceptor: 4 articulated S-foil radiator wings + twin Kuat ion engines
     const wingSpecs = [
@@ -6396,6 +7287,29 @@ export function buildFotgFighterMesh(
     for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
   }
 
+  let measuredGearHeight = landedGearHeightCache[variant];
+  if (measuredGearHeight === undefined) {
+    const prevPlumeVis = plumes.map((p) => p.visible);
+    const prevFlashVis = muzzleFlashes.map((f) => f.visible);
+    for (const p of plumes) p.visible = false;
+    for (const f of muzzleFlashes) f.visible = false;
+    if (gearObj) gearObj.visible = true;
+    for (const fp of foilPivots) {
+      const ax = fp.axis ?? 'z';
+      fp.group.rotation[ax] = fp.closedAngle;
+    }
+    const landedBounds = computeParkedShipBounds(root);
+    for (const fp of foilPivots) {
+      const ax = fp.axis ?? 'z';
+      fp.group.rotation[ax] = fp.openAngle;
+    }
+    if (gearObj) gearObj.visible = false;
+    for (let i = 0; i < plumes.length; i++) plumes[i].visible = prevPlumeVis[i];
+    for (let i = 0; i < muzzleFlashes.length; i++) muzzleFlashes[i].visible = prevFlashVis[i];
+    measuredGearHeight = Math.max(0.42, -landedBounds.minY + 0.04);
+    landedGearHeightCache[variant] = measuredGearHeight;
+  }
+
   if (mobileAiLite) {
     // Collapse all static hull/wing submeshes & multi-engine nozzles of AI starfighters into 1 draw call per material
     craft.updateMatrixWorld(true);
@@ -6522,9 +7436,9 @@ export function buildFotgFighterMesh(
       radius: number;
       hideMatRe?: RegExp;
     } | null =
-      variant === 'eta2_anakin'
+      variant === 'eta2_anakin' || variant === 'eta2_mustafar'
         ? { style: 'r2d2', pos: [1.062, 0.14, -0.064], radius: 0.345 }
-        : variant === 'eta2_obiwan'
+        : variant === 'eta2_obiwan' || variant === 'eta2_utapau'
           ? { style: 'r4p17', pos: [1.062, 0.14, -0.064], radius: 0.345 }
           : variant === 'eta2_ahsoka'
             ? { style: 'r7a7', pos: [1.062, 0.14, -0.064], radius: 0.345 }
@@ -6569,8 +7483,11 @@ export function buildFotgFighterMesh(
   if (canonScale !== 1.0) {
     for (const m of muzzleOffsets) m.multiplyScalar(canonScale);
     for (const c of contrailOffsets) c.multiplyScalar(canonScale);
-    gearHeight *= canonScale;
   }
+  const scaledFallbackGear = gearHeight * canonScale;
+  gearHeight = variant === 'vulture'
+    ? Math.max(scaledFallbackGear, measuredGearHeight)
+    : measuredGearHeight;
 
   return {
     model: root,

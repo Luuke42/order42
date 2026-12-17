@@ -2950,9 +2950,18 @@ export class Game {
       cur.shipVariant === 'eta2_anakin' ||
       cur.shipVariant === 'eta2_obiwan' ||
       cur.shipVariant === 'eta2_ahsoka' ||
-      cur.shipVariant === 'eta2_mace'
+      cur.shipVariant === 'eta2_mace' ||
+      cur.shipVariant === 'eta2_mustafar' ||
+      cur.shipVariant === 'eta2_utapau'
     ) {
-      const order = ['ship_eta2_anakin', 'ship_eta2_obiwan', 'ship_eta2_ahsoka', 'ship_eta2_mace'];
+      const order = [
+        'ship_eta2_anakin',
+        'ship_eta2_obiwan',
+        'ship_eta2_ahsoka',
+        'ship_eta2_mace',
+        'ship_eta2_mustafar',
+        'ship_eta2_utapau',
+      ];
       const idx = order.indexOf(cur.id);
       nextId = order[(idx + 1) % order.length];
     }
@@ -3492,7 +3501,7 @@ export class Game {
       jetOn && dt > 0,
       hv ? hv.speed * 1.8 : this.ship.speed,
       hv ? hv.boosting : this.ship.boosting,
-      p.mode === 'ship' ? this.ship.variant : undefined,
+      p.mode === 'ship' ? this.ship.variant : hv instanceof SpeederBike ? 'speeder_bike' : undefined,
     );
     this.audio.speedForce(p.mode === 'foot' && dt > 0 ? p.flashIntensity : 0);
     if (p.mode !== 'skate' || dt === 0) {

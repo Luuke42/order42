@@ -753,9 +753,6 @@ export class EscapeOrderCampaign {
       const useDroid = this.phase === 'act3_tython' && (this.tythonWorld.progress.droidArmEquipped || this.freeRoamMode);
       this.game.player.avatar.setMaceWinduSkin(this.maceSkin, !useDroid);
       if (useDroid) this.maceSkin.setProstheticDroidArm(true);
-      if (this.phase === 'act3_tython' && (this.tythonWorld.progress.samuraiOutfitEquipped || this.freeRoamMode)) {
-        this.maceSkin.setSamuraiJediOutfit(true);
-      }
     }
     if (this.maceEta2) {
       await this.maceEta2.preloadCockpit();
@@ -768,7 +765,7 @@ export class EscapeOrderCampaign {
         loadCloneTrooperSource('clone_p2', this.game.input.isMobile),
         this.ensureCaptainSkin(),
         this.game.enemies.ensureTrooperSkinsReady(),
-        loadFotgModel('venator_republic', this.game.input.isMobile).then((venModel) => {
+        loadFotgModel('venator', this.game.input.isMobile).then((venModel) => {
           if (venModel && this.built && !this.venatorGlbAttached) {
             this.attachVenatorHull(venModel);
           }
@@ -1363,7 +1360,6 @@ export class EscapeOrderCampaign {
     if (this.maceSkin) {
       p.avatar.setMaceWinduSkin(this.maceSkin, false);
       this.maceSkin.setProstheticDroidArm(true);
-      this.maceSkin.setSamuraiJediOutfit(true);
     } else {
       void this.ensureAssetsReady();
     }
@@ -2107,9 +2103,9 @@ export class EscapeOrderCampaign {
       this.isdGroup.remove(c.group);
     }
 
-    const dorsalHangar = buildVenatorDorsalHangar(this.game.input.isMobile, 'venator_republic');
+    const dorsalHangar = buildVenatorDorsalHangar(this.game.input.isMobile, 'venator');
     venatorModel.add(dorsalHangar.group);
-    const engGlow = attachCapitalEngineGlows(venatorModel, 'venator_republic', {
+    const engGlow = attachCapitalEngineGlows(venatorModel, 'venator', {
       color: 0x52d4ff,
       lite: this.game.input.isMobile,
       plumeLen: 3.6,
@@ -2117,7 +2113,7 @@ export class EscapeOrderCampaign {
     });
     if (engGlow) venatorModel.add(engGlow);
 
-    const hullScale = 1.12;
+    const hullScale = 1.32;
     venatorModel.scale.setScalar(hullScale);
     venatorModel.rotation.set(0, 0, 0);
     venatorModel.userData.origScale = venatorModel.scale.clone();
@@ -2137,7 +2133,7 @@ export class EscapeOrderCampaign {
     const g = this.isdGroup;
     g.position.copy(ISD_POS);
 
-    const cachedVenator = cloneFotgModel('venator_republic');
+    const cachedVenator = cloneFotgModel('venator');
     if (cachedVenator) {
       this.attachVenatorHull(cachedVenator);
     } else {

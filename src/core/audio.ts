@@ -62,13 +62,29 @@ export const OPTIONAL_FOTG_SFX = [
   'aa_flak_burst',
   'saber_hum',
   'saber_ignite',
+  'saber_ignite2',
   'saber_retract',
+  'saber_retract2',
   'saber_swing',
+  'saber_swing2',
+  'saber_swing3',
+  'saber_swing4',
   'saber_clash',
+  'saber_clash2',
+  'saber_clash3',
   'saber_deflect',
+  'saber_deflect2',
   'force_push',
   'force_lightning',
   'atat_step',
+  'atst_step',
+  'speeder_bike',
+  'stormtrooper_blaster',
+  'falcon_laser',
+  'hyperdrive_jump',
+  'exp_heavy',
+  'exp_medium',
+  'exp_underwater',
   'pod_engine',
   'astromech_chirp',
   'thermal_detonator',
@@ -452,6 +468,9 @@ export class Audio {
   private shipLoopSrc: AudioBufferSourceNode | null = null;
   private shipLoopGain: GainNode | null = null;
   private shipLoopKey: string | null = null;
+  private saberHumSrc: AudioBufferSourceNode | null = null;
+  private saberHumFilter: BiquadFilterNode | null = null;
+  private saberHumGain: GainNode | null = null;
 
   // Flash Speed Force rushing slipstream + electric arc hum
   private flashGain!: GainNode;
@@ -2284,10 +2303,11 @@ export class Audio {
   // 1. MOVIE-AUTHENTIC STAR WARS LIGHTSABER SOUNDSCAPE
   // =========================================================================
 
-  /** Cinema-authentic lightsaber ignition: sample-first (saber_ignite) with procedural snap-hiss fallback. */
+  /** Cinema-authentic lightsaber ignition: sample-first (saber_ignite / saber_ignite2) with procedural snap-hiss fallback. */
   saberOn(at?: THREE.Vector3) {
     if (!this.ctx || !this.gate('saberOn', 0.035)) return;
-    if (this.playSampleFirst(['saber_ignite'], 0.62, 1.0, at, 45)) return;
+    const keys = Math.random() < 0.55 ? ['saber_ignite', 'saber_ignite2'] : ['saber_ignite2', 'saber_ignite'];
+    if (this.playSampleFirst(keys, 0.62, 0.98 + Math.random() * 0.04, at, 45)) return;
     const c = this.ctx;
     const t = c.currentTime;
 
@@ -2341,10 +2361,11 @@ export class Audio {
     this.tone('sine', 240, 384, 0.095, 0.34, at, 0.015);
   }
 
-  /** Cinema-authentic lightsaber retraction: sample-first (saber_retract) with procedural power-down fallback. */
+  /** Cinema-authentic lightsaber retraction: sample-first (saber_retract / saber_retract2) with procedural power-down fallback. */
   saberOff(at?: THREE.Vector3) {
     if (!this.ctx || !this.gate('saberOff', 0.035)) return;
-    if (this.playSampleFirst(['saber_retract'], 0.56, 1.0, at, 45)) return;
+    const keys = Math.random() < 0.55 ? ['saber_retract', 'saber_retract2'] : ['saber_retract2', 'saber_retract'];
+    if (this.playSampleFirst(keys, 0.56, 0.98 + Math.random() * 0.04, at, 45)) return;
     // 1) Crisp pitch-dropping magnetic power-down whine (~220 Hz -> 42 Hz)
     this.tone('sawtooth', 222, 42, 0.22, 0.30, at, 0.004, 0, this.warmCurve);
     this.tone('triangle', 228, 44, 0.20, 0.30, at, 0.004, 0, this.warmCurve);
@@ -2363,15 +2384,47 @@ export class Audio {
     else this.saberOff(at);
   }
 
-  /** Continuous movie-authentic twin-motor plasma hum: 92 Hz sawtooth + 95 Hz triangle beating pair + harmonic buzz modulated smoothly by swing velocity Doppler. */
+  /** Continuous movie-authentic twin-motor plasma hum: seamless looped `saber_hum` sample-first with synth Doppler fallback. */
   hum(ext: number, tipSpeed = 0) {
     if (!this.ctx || !this.humGain) return;
     const lvl = Math.max(0, Math.min(1.2, ext));
     const spd = Math.max(0, Math.min(1, tipSpeed / 18));
-    const key = lvl <= 0.001 ? '0' : `${Math.round(lvl * 200)}|${Math.round(spd * 200)}`;
-    if (key === this.lastHumState) return;
+    const humBuf = this.sfxBufs.get('saber_hum');
+    const needStart = lvl > 0.001 && !!humBuf && !this.saberHumSrc;
+    const key = lvl <= 0.001 ? '0' : `${Math.round(lvl * 200)}|${Math.round(spd * 200)}|${humBuf ? 1 : 0}`;
+    if (!needStart && key === this.lastHumState) return;
     this.lastHumState = key;
     const t = this.ctx.currentTime;
+    if (humBuf && lvl > 0.001) {
+      if (!this.saberHumSrc) {
+        const src = this.ctx.createBufferSource();
+        src.buffer = humBuf;
+        src.loop = true;
+        const flt = this.ctx.createBiquadFilter();
+        flt.type = 'lowpass';
+        flt.frequency.setValueAtTime(740, t);
+        flt.Q.value = 1.1;
+        const gn = this.ctx.createGain();
+        gn.gain.setValueAtTime(0.0001, t);
+        src.connect(flt);
+        flt.connect(gn);
+        gn.connect(this.bus);
+        src.start(t);
+        this.saberHumSrc = src;
+        this.saberHumFilter = flt;
+        this.saberHumGain = gn;
+      }
+      if (this.saberHumSrc && this.saberHumFilter && this.saberHumGain) {
+        this.saberHumSrc.playbackRate.setTargetAtTime(0.98 + spd * 0.18, t, 0.036);
+        this.saberHumFilter.frequency.setTargetAtTime(740 + spd * 2400, t, 0.04);
+        this.saberHumGain.gain.setTargetAtTime(lvl * (0.165 + spd * 0.125), t, 0.045);
+      }
+      this.humGain.gain.setTargetAtTime(0, t, 0.05);
+      return;
+    }
+    if (this.saberHumGain) {
+      this.saberHumGain.gain.setTargetAtTime(0, t, 0.045);
+    }
     const doppler = 1 + spd * 0.27;
     const beatSpread = 3.0 + spd * 3.8;
 
@@ -2399,7 +2452,22 @@ export class Audio {
    */
   swing(pitch = 1) {
     if (!this.ctx || !this.gate('swing', 0.035)) return;
-    if (this.playSampleFirst(['saber_swing'], 0.52, pitch)) return;
+    const rate = Math.max(0.78, Math.min(1.24, pitch * (0.96 + Math.random() * 0.08)));
+    if (pitch < 0.88) {
+      const keys = Math.random() < 0.55
+        ? ['saber_swing4', 'saber_swing', 'saber_swing3']
+        : ['saber_swing', 'saber_swing4', 'saber_swing3'];
+      if (this.playSampleFirst(keys, 0.58, rate)) return;
+    } else if (pitch > 1.08) {
+      const keys = Math.random() < 0.6
+        ? ['saber_swing2', 'saber_swing3', 'saber_swing']
+        : ['saber_swing3', 'saber_swing2', 'saber_swing'];
+      if (this.playSampleFirst(keys, 0.54, rate)) return;
+    } else {
+      const pool = ['saber_swing2', 'saber_swing3', 'saber_swing4', 'saber_swing'];
+      const pick = pool[Math.floor(Math.random() * pool.length)];
+      if (this.playSampleFirst([pick, 'saber_swing3', 'saber_swing'], 0.55, rate)) return;
+    }
     const c = this.ctx;
     const t = c.currentTime;
 
@@ -2471,7 +2539,9 @@ export class Audio {
   /** Blistering saber-on-saber metallic crackling spark-burst clash! */
   clash(at?: THREE.Vector3) {
     if (!this.ctx || !this.gate('clash', 0.025)) return;
-    if (this.playSampleFirst(['saber_clash'], 0.64, 1.0, at, 42)) return;
+    const clashPool = ['saber_clash', 'saber_clash2', 'saber_clash3'];
+    const first = clashPool[Math.floor(Math.random() * clashPool.length)];
+    if (this.playSampleFirst([first, 'saber_clash', 'saber_clash2', 'saber_clash3'], 0.66, 0.95 + Math.random() * 0.10, at, 42)) return;
     // 1) Sub-ms plasma arc transient + deep 98 -> 34 Hz chest shock punch
     this.noise(this.whiteBuf, 5400, 2100, 1.3, 0.54, 0.016, at, 'highpass', 0.0005, 0, this.crunchCurve);
     this.tone('sine', 98, 34, 0.50, 0.24, at, 0.0015);
@@ -2661,10 +2731,11 @@ export class Audio {
   /** Gritty hammered guy-wire FM laser bolt (1900 -> 140 Hz in 0.11s + spring dispersion bounce). */
   blaster(pos?: THREE.Vector3) {
     if (!this.ctx) return;
-    const sfxKey = Math.random() < 0.5 ? 'blaster1' : 'blaster2';
+    const useSt = this.sfxBufs.has('stormtrooper_blaster') && Math.random() < 0.58;
+    const sfxKey = useSt ? 'stormtrooper_blaster' : (Math.random() < 0.5 ? 'blaster1' : 'blaster2');
     if (this.sfxBufs.has(sfxKey)) {
       if (!this.gate('blaster', 0.04)) return;
-      if (this.playSample(sfxKey, 0.42, 1.0, pos, 32)) return;
+      if (this.playSample(sfxKey, useSt ? 0.44 : 0.42, 0.96 + Math.random() * 0.08, pos, 34)) return;
     }
     if (!this.gate('blaster', 0.018)) return;
     const c = this.ctx;
@@ -2995,9 +3066,9 @@ export class Audio {
   /** Authentic Millennium Falcon / Corellian YT-1300 CEC AG-2G Quad Laser Cannon blast. */
   yt1300Laser(at?: THREE.Vector3) {
     if (!this.ctx) return;
-    if (this.sfxBufs.has('yt1300_laser')) {
+    if (this.sfxBufs.has('falcon_laser') || this.sfxBufs.has('yt1300_laser')) {
       if (!this.gate('yt1300Laser', 0.045)) return;
-      if (this.playSample('yt1300_laser', 0.56, 1.0, at, 85)) return;
+      if (this.playSampleFirst(['falcon_laser', 'yt1300_laser'], 0.58, 0.97 + Math.random() * 0.06, at, 90)) return;
     }
     this.heavyLaser(at);
     // Secondary quad-barrel resonant echo snap (22 ms)
@@ -3125,7 +3196,8 @@ export class Audio {
   /** Iconic movie blaster deflection: sample-first (saber_deflect -> shield_hit + ricochet zing) with procedural fallback. */
   deflect(pos?: THREE.Vector3) {
     if (!this.ctx || !this.gate('deflect', 0.02)) return;
-    if (this.playSampleFirst(['saber_deflect'], 0.56, 1.0, pos, 40)) return;
+    const defKeys = Math.random() < 0.5 ? ['saber_deflect', 'saber_deflect2'] : ['saber_deflect2', 'saber_deflect'];
+    if (this.playSampleFirst(defKeys, 0.58, 0.94 + Math.random() * 0.12, pos, 40)) return;
     if (
       this.playSampleFirst(['shield_hit'], 0.38, 1.56, pos, 40, {
         filterType: 'highpass',
@@ -3179,13 +3251,21 @@ export class Audio {
   spaceExplosion(scale = 1, at?: THREE.Vector3) {
     if (!this.ctx || !this.gate('explosion', 0.035)) return;
     if (scale >= 2.0) {
-      const playedCap = this.playSample('exp_capital', 0.72, 1.0, at, 260);
-      const playedShock = this.playSample('exp_shockwave', 0.58, 1.0, at, 260);
+      const playedCap = this.playSampleFirst(['exp_heavy', 'exp_capital'], 0.76, 0.95 + Math.random() * 0.08, at, 260);
+      const playedShock = this.playSample('exp_shockwave', 0.54, 1.0, at, 260);
       if (playedCap || playedShock) return;
+    } else if (scale >= 1.35) {
+      const vol = 0.62 * Math.min(1.25, scale * 0.72);
+      const keys = Math.random() < 0.65
+        ? ['exp_heavy', 'exp_medium', 'exp_fighter1']
+        : ['exp_medium', 'exp_fighter2', 'exp_fighter1'];
+      if (this.playSampleFirst(keys, vol, 0.96 + Math.random() * 0.08, at, 190)) return;
     } else {
-      const k = Math.random() < 0.5 ? 'exp_fighter1' : 'exp_fighter2';
       const vol = 0.56 * Math.min(1.4, Math.max(0.6, scale));
-      if (this.playSample(k, vol, 1.0, at, 140)) return;
+      const keys = Math.random() < 0.55
+        ? ['exp_medium', 'exp_fighter1', 'exp_fighter2']
+        : ['exp_fighter1', 'exp_fighter2', 'exp_medium'];
+      if (this.playSampleFirst(keys, vol, 0.96 + Math.random() * 0.08, at, 140)) return;
     }
     const c = this.ctx;
     const t = c.currentTime;
@@ -3583,7 +3663,7 @@ export class Audio {
   /** Authentic FotG hyperspace tunnel roar on respawn / jump entry. */
   hyperspaceJump() {
     if (!this.ctx || !this.gate('hyperJump', 0.4)) return;
-    if (this.playSample('hyperspace_tunnel', 0.62, 1.0)) return;
+    if (this.playSampleFirst(['hyperdrive_jump', 'hyperspace_tunnel'], 0.68, 1.0)) return;
     this.tone('sawtooth', 90, 260, 0.25, 1.1, undefined, 0.08, 0, this.warmCurve);
   }
 
@@ -3613,46 +3693,188 @@ export class Audio {
     }
   }
 
-  /** Death Star II Mk II Superlaser charge turbine whine & punchy emerald planet-killer discharge. */
-  deathStarSuperlaser(stage: 'charge' | 'fire', majorCapitalKill = false): void {
+  /** Death Star II Mk II Superlaser menacing subterranean reactor charge & dark cavernous planet-killer discharge. */
+  deathStarSuperlaser(stage: 'charge' | 'fire', majorCapitalKill = false, chargeSec?: number): void {
     if (!this.ctx || this.muted || !this.gate(stage === 'charge' ? 'dsCharge' : 'dsFire', 0.35)) return;
     const c = this.ctx;
     const t0 = c.currentTime;
     if (stage === 'charge') {
+      const dur = Math.max(1.2, chargeSec ?? (majorCapitalKill ? 2.55 : 2.05));
+      const cutAt = dur - 0.075;
+      const boost = majorCapitalKill ? 1.24 : 1.0;
+
+      // 1) Subterranean reactor pressure swell + trembling instability LFO
+      const lp = c.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.Q.value = 2.4;
+      lp.frequency.setValueAtTime(95, t0);
+      lp.frequency.exponentialRampToValueAtTime(360, t0 + cutAt);
+
+      const reactorShaper = c.createWaveShaper();
+      reactorShaper.curve = this.warmCurve;
+      const reactorEnv = c.createGain();
+      reactorEnv.gain.setValueAtTime(0.0001, t0);
+      reactorEnv.gain.linearRampToValueAtTime(0.08 * boost, t0 + 0.16);
+      reactorEnv.gain.exponentialRampToValueAtTime(0.34 * boost, t0 + cutAt);
+      reactorEnv.gain.exponentialRampToValueAtTime(0.0001, t0 + dur - 0.012);
+      lp.connect(reactorShaper);
+      reactorShaper.connect(reactorEnv);
+      reactorEnv.connect(this.bus);
+
+      const subSaw = c.createOscillator();
+      subSaw.type = 'sawtooth';
+      subSaw.frequency.setValueAtTime(34, t0);
+      subSaw.frequency.exponentialRampToValueAtTime(76, t0 + cutAt);
+      subSaw.connect(lp);
+
+      const subSine = c.createOscillator();
+      subSine.type = 'sine';
+      subSine.frequency.setValueAtTime(28, t0);
+      subSine.frequency.exponentialRampToValueAtTime(58, t0 + cutAt);
+      subSine.connect(lp);
+
+      const lfo = c.createOscillator();
+      lfo.type = 'sine';
+      lfo.frequency.setValueAtTime(14, t0);
+      lfo.frequency.exponentialRampToValueAtTime(26, t0 + cutAt);
+      const lfoDepth = c.createGain();
+      lfoDepth.gain.value = 65;
+      lfo.connect(lfoDepth);
+      lfoDepth.connect(lp.frequency);
+
+      this.bindCleanup(subSaw, reactorEnv);
+      subSaw.start(t0);
+      subSine.start(t0);
+      lfo.start(t0);
+      subSaw.stop(t0 + dur);
+      subSine.stop(t0 + dur);
+      lfo.stop(t0 + dur);
+
+      // 2) Converging tributary dark resonant charge whine
       const bp = c.createBiquadFilter();
       bp.type = 'bandpass';
-      bp.Q.value = 4.2;
-      bp.frequency.setValueAtTime(160, t0);
-      bp.frequency.exponentialRampToValueAtTime(1320, t0 + 1.08);
-      const { end, out } = this.env(bp, majorCapitalKill ? 0.34 : 0.26, 0.14, 0.96, undefined, 0, this.warmCurve);
+      bp.Q.value = 4.6;
+      bp.frequency.setValueAtTime(120, t0);
+      bp.frequency.exponentialRampToValueAtTime(760, t0 + cutAt);
+
+      const bpShaper = c.createWaveShaper();
+      bpShaper.curve = this.warmCurve;
+      const bpEnv = c.createGain();
+      bpEnv.gain.setValueAtTime(0.0001, t0);
+      bpEnv.gain.linearRampToValueAtTime(0.04 * boost, t0 + 0.18);
+      bpEnv.gain.exponentialRampToValueAtTime(0.28 * boost, t0 + cutAt);
+      bpEnv.gain.exponentialRampToValueAtTime(0.0001, t0 + dur - 0.01);
+      bp.connect(bpShaper);
+      bpShaper.connect(bpEnv);
+      bpEnv.connect(this.bus);
 
       const oscA = c.createOscillator();
       oscA.type = 'sawtooth';
-      oscA.frequency.setValueAtTime(115, t0);
-      oscA.frequency.exponentialRampToValueAtTime(640, t0 + 1.08);
+      oscA.frequency.setValueAtTime(78, t0);
+      oscA.frequency.exponentialRampToValueAtTime(340, t0 + cutAt);
       oscA.connect(bp);
-      oscA.start(t0);
-      oscA.stop(end);
 
       const oscB = c.createOscillator();
       oscB.type = 'triangle';
-      oscB.frequency.setValueAtTime(230, t0);
-      oscB.frequency.exponentialRampToValueAtTime(1280, t0 + 1.08);
+      oscB.frequency.setValueAtTime(156, t0);
+      oscB.frequency.exponentialRampToValueAtTime(680, t0 + cutAt);
       oscB.connect(bp);
-      this.bindCleanup(oscB, out);
-      oscB.start(t0);
-      oscB.stop(end);
 
-      this.tone('sine', 56, 92, majorCapitalKill ? 0.24 : 0.16, 0.98, undefined, 0.12);
+      this.bindCleanup(oscA, bpEnv);
+      oscA.start(t0);
+      oscB.start(t0);
+      oscA.stop(t0 + dur);
+      oscB.stop(t0 + dur);
+
+      // 3) Late-stage capacitor lock-in tension + pre-ignition vacuum cut
+      const lockStart = t0 + cutAt * 0.55;
+      const lockOsc = c.createOscillator();
+      lockOsc.type = 'triangle';
+      lockOsc.frequency.setValueAtTime(240, lockStart);
+      lockOsc.frequency.exponentialRampToValueAtTime(920, t0 + cutAt);
+      const lockEnv = c.createGain();
+      lockEnv.gain.setValueAtTime(0.0001, lockStart);
+      lockEnv.gain.exponentialRampToValueAtTime(0.11 * boost, t0 + cutAt);
+      lockEnv.gain.exponentialRampToValueAtTime(0.0001, t0 + cutAt + 0.025);
+      lockOsc.connect(lockEnv);
+      lockEnv.connect(this.bus);
+      this.bindCleanup(lockOsc, lockEnv);
+      lockOsc.start(lockStart);
+      lockOsc.stop(t0 + dur);
+
+      this.noise(this.brownBuf, 280, 70, 1.4, 0.22 * boost, 0.072, undefined, 'lowpass', 0.018, cutAt, this.warmCurve);
       return;
     }
 
-    const boost = majorCapitalKill ? 1.25 : 1.0;
-    this.tone('sawtooth', 2400, 260, 0.36 * boost, 0.14, undefined, 0.002, 0, this.crunchCurve);
-    this.tone('sine', 94, 24, 0.48 * boost, 0.78, undefined, 0.004, 0, this.warmCurve);
-    this.tone('triangle', 460, 72, 0.30 * boost, 0.36, undefined, 0.003, 0, this.crunchCurve);
-    this.noise(this.whiteBuf, 1800, 380, 1.4, 0.34 * boost, 0.42, undefined, 'bandpass', 0.002, 0, this.crunchCurve);
-    this.noise(this.brownBuf, 260, 48, 0.9, 0.38 * boost, 0.92, undefined, 'lowpass', 0.015, 0.05, this.warmCurve);
+    const boost = majorCapitalKill ? 1.28 : 1.0;
+    const tailDur = majorCapitalKill ? 1.95 : 1.38;
+
+    // 1) Dark planet-killer ignition rip (low-mid filtered plasma tear, zero high-pitched pew)
+    const ripFilter = c.createBiquadFilter();
+    ripFilter.type = 'lowpass';
+    ripFilter.Q.value = 1.8;
+    ripFilter.frequency.setValueAtTime(1150, t0);
+    ripFilter.frequency.exponentialRampToValueAtTime(130, t0 + 0.42);
+    const ripShaper = c.createWaveShaper();
+    ripShaper.curve = this.crunchCurve;
+    const ripEnv = c.createGain();
+    ripEnv.gain.setValueAtTime(0.0001, t0);
+    ripEnv.gain.linearRampToValueAtTime(0.42 * boost, t0 + 0.004);
+    ripEnv.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.44);
+    ripFilter.connect(ripShaper);
+    ripShaper.connect(ripEnv);
+    ripEnv.connect(this.bus);
+
+    const ripSaw = c.createOscillator();
+    ripSaw.type = 'sawtooth';
+    ripSaw.frequency.setValueAtTime(460, t0);
+    ripSaw.frequency.exponentialRampToValueAtTime(44, t0 + 0.34);
+    ripSaw.connect(ripFilter);
+
+    const ripSq = c.createOscillator();
+    ripSq.type = 'square';
+    ripSq.frequency.setValueAtTime(260, t0);
+    ripSq.frequency.exponentialRampToValueAtTime(34, t0 + 0.42);
+    ripSq.connect(ripFilter);
+
+    this.bindCleanup(ripSq, ripEnv);
+    ripSaw.start(t0);
+    ripSq.start(t0);
+    ripSaw.stop(t0 + 0.46);
+    ripSq.stop(t0 + 0.46);
+
+    // 2) Colossal sub-bass planet-killer roar
+    this.tone('sine', 68, 20, 0.62 * boost, tailDur, undefined, 0.005, 0, this.warmCurve);
+    const subRoarFilter = c.createBiquadFilter();
+    subRoarFilter.type = 'lowpass';
+    subRoarFilter.Q.value = 1.4;
+    subRoarFilter.frequency.setValueAtTime(240, t0);
+    subRoarFilter.frequency.exponentialRampToValueAtTime(58, t0 + tailDur * 0.85);
+    const subRoarOsc = c.createOscillator();
+    subRoarOsc.type = 'sawtooth';
+    subRoarOsc.frequency.setValueAtTime(96, t0);
+    subRoarOsc.frequency.exponentialRampToValueAtTime(27, t0 + tailDur * 0.85);
+    subRoarOsc.connect(subRoarFilter);
+    const { end: subEnd, out: subOut } = this.env(
+      subRoarFilter,
+      0.38 * boost,
+      0.008,
+      tailDur * 0.85,
+      undefined,
+      0,
+      this.warmCurve,
+    );
+    this.bindCleanup(subRoarOsc, subOut);
+    subRoarOsc.start(t0);
+    subRoarOsc.stop(subEnd);
+
+    // 3) Sustained dark emerald beam growl
+    this.noise(this.brownBuf, 520, 72, 1.5, 0.52 * boost, tailDur * 0.92, undefined, 'lowpass', 0.006, 0, this.warmCurve);
+    this.noise(this.pinkBuf, 480, 96, 1.8, 0.32 * boost, tailDur * 0.72, undefined, 'bandpass', 0.008, 0, this.crunchCurve);
+
+    // 4) Cavernous space shockwave reverb tail
+    this.noise(this.brownBuf, 220, 38, 0.9, 0.40 * boost, tailDur * 1.15, undefined, 'lowpass', 0.025, 0.10, this.warmCurve);
+    this.tone('triangle', 132, 32, 0.18 * boost, tailDur, undefined, 0.02, 0.08, this.warmCurve);
   }
 
   /** R2-D2 / R4-P17 astromech droid expressive whistle/warble (repair & Jedi Starfighter cockpit). */
@@ -3868,6 +4090,27 @@ export class Audio {
     const lvl = Math.max(0, Math.min(1, intensity));
     this.surfFilter.frequency.setTargetAtTime(220 + lvl * 380, t, 0.16);
     this.surfGain.gain.setTargetAtTime(lvl > 0.03 ? lvl * 0.075 : 0, t, 0.16);
+  }
+
+  /** Heavy hydraulic AT-AT footfall thud (uses `atat_step.mp3` when decoded). */
+  atatStep(at?: THREE.Vector3) {
+    if (!this.ctx || !this.gate('atat_step', 0.42)) return;
+    if (this.playSampleFirst(['atat_step'], 0.62, 0.94 + Math.random() * 0.12, at, 180)) return;
+    this.tone('sine', 68, 28, 0.24, 0.28, at, 0.008, 0, this.warmCurve);
+  }
+
+  /** Snappy bipedal AT-ST servo-stride step (uses `atst_step.mp3` when decoded). */
+  atstStep(at?: THREE.Vector3) {
+    if (!this.ctx || !this.gate('atst_step', 0.26)) return;
+    if (this.playSampleFirst(['atst_step', 'atat_step'], 0.48, 0.96 + Math.random() * 0.10, at, 110)) return;
+    this.tone('triangle', 110, 48, 0.14, 0.14, at, 0.005);
+  }
+
+  /** Muffled sub-surface / water-impact detonation (uses `exp_underwater.mp3` when decoded). */
+  waterExplosion(at?: THREE.Vector3) {
+    if (!this.ctx || !this.gate('water_exp', 0.16)) return;
+    if (this.playSampleFirst(['exp_underwater', 'exp_medium'], 0.56, 0.94 + Math.random() * 0.12, at, 130)) return;
+    this.noise(this.brownBuf, 420, 90, 1.1, 0.24, 0.36, at, 'lowpass', 0.01);
   }
 
   /**
@@ -4619,13 +4862,15 @@ export class Audio {
               ? 'eng_tie'
               : v.includes('vulture') || v.includes('tridroid') || v.includes('hyena') || v.includes('nantex')
                 ? 'eng_vulture'
-                : v === 'n1'
-                  ? 'eng_n1'
-                  : v === 'yt1300'
-                    ? 'eng_falcon'
-                    : v === 'lambda' || v === 'cis_shuttle'
-                      ? 'eng_lambda'
-                      : 'eng_xwing',
+                : v === 'speeder_bike'
+                  ? (this.sfxBufs.has('speeder_bike') ? 'speeder_bike' : 'eng_n1')
+                  : v === 'n1'
+                    ? 'eng_n1'
+                    : v === 'yt1300'
+                      ? 'eng_falcon'
+                      : v === 'lambda' || v === 'cis_shuttle'
+                        ? 'eng_lambda'
+                        : 'eng_xwing',
           )
     );
     const key = !on
@@ -4681,13 +4926,15 @@ export class Audio {
       ? 'eng_tie'
       : v.includes('vulture') || v.includes('tridroid') || v.includes('hyena') || v.includes('nantex')
         ? 'eng_vulture'
-        : v === 'n1'
-          ? 'eng_n1'
-          : v === 'yt1300'
-            ? 'eng_falcon'
-            : v === 'lambda' || v === 'cis_shuttle'
-              ? 'eng_lambda'
-              : 'eng_xwing';
+        : v === 'speeder_bike'
+          ? (this.sfxBufs.has('speeder_bike') ? 'speeder_bike' : 'eng_n1')
+          : v === 'n1'
+            ? 'eng_n1'
+            : v === 'yt1300'
+              ? 'eng_falcon'
+              : v === 'lambda' || v === 'cis_shuttle'
+                ? 'eng_lambda'
+                : 'eng_xwing';
     const engBuf = this.sfxBufs.get(engKey);
 
     if (on && engBuf) {

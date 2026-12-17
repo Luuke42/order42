@@ -337,6 +337,14 @@ export const SHIP_ABILITY_LOADOUTS: Record<ShipVariant, ShipAbilityLoadout> = {
     slot1: slot('afterburner', 'Radiator Boost', 'Boost'),
     slot2: slot('force_lightning', 'Vaapad Force Arc', 'Force Arc'),
   },
+  eta2_mustafar: {
+    slot1: slot('afterburner', 'Radiator Boost', 'Boost'),
+    slot2: slot('force_lightning', 'Force Lightning', 'Force Arc'),
+  },
+  eta2_utapau: {
+    slot1: slot('afterburner', 'Radiator Boost', 'Boost'),
+    slot2: slot('astromech_repair', 'R4-G9 Repair', 'R4 Repair', 12.5),
+  },
 
   // --- Separatist Alliance / CIS (Clone Wars) ---
   vulture: {

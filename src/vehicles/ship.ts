@@ -85,6 +85,8 @@ export type ShipVariant =
   | 'eta2_obiwan'
   | 'eta2_ahsoka'
   | 'eta2_mace'
+  | 'eta2_mustafar'
+  | 'eta2_utapau'
   | 'vulture'
   | 'tridroid'
   | 'hyena'
@@ -263,6 +265,20 @@ export const SHIP_SPECS: Record<ShipVariant, ShipSpec> = {
     cruiseMin: 22, cruiseSpan: 170, boostSpeed: 300, agility: 1.92, rollSpeed: 4.95,
     maxShields: 120, shieldRegen: 21, maxHull: 118,
     fireCD: 0.068, heatPerShot: 0.033, laserColor: 0xb44fff, laserDmg: 14, missileCD: 1.9,
+    camDist: 7.5, camHeight: 2.05,
+  },
+  eta2_mustafar: {
+    name: "Anakin's Green Eta-2 (Mustafar)",
+    cruiseMin: 22, cruiseSpan: 169, boostSpeed: 298, agility: 1.88, rollSpeed: 4.88,
+    maxShields: 110, shieldRegen: 19, maxHull: 114,
+    fireCD: 0.069, heatPerShot: 0.034, laserColor: 0x48ff72, laserDmg: 13.5, missileCD: 1.95,
+    camDist: 7.5, camHeight: 2.05,
+  },
+  eta2_utapau: {
+    name: "Obi-Wan's Blue Eta-2 (Utapau)",
+    cruiseMin: 22, cruiseSpan: 165, boostSpeed: 294, agility: 1.82, rollSpeed: 4.70,
+    maxShields: 124, shieldRegen: 21, maxHull: 116,
+    fireCD: 0.073, heatPerShot: 0.034, laserColor: 0x48ff72, laserDmg: 13, missileCD: 2.0,
     camDist: 7.5, camHeight: 2.05,
   },
   vulture: {
@@ -854,7 +870,7 @@ export class Ship {
     const fotgBuilt = buildFotgFighterMesh(variant);
     const built =
       fotgBuilt ?? (
-        variant === 'awing' || variant === 'vwing' || variant === 'n1' || variant === 'ewing' || variant === 'cloud_car' || variant === 'snowspeeder' || variant === 'v19' || variant === 'delta7' || variant === 'eta2_anakin' || variant === 'eta2_obiwan' || variant === 'eta2_ahsoka' || variant === 'eta2_mace' ? buildAWingMesh() :
+        variant === 'awing' || variant === 'vwing' || variant === 'n1' || variant === 'ewing' || variant === 'cloud_car' || variant === 'snowspeeder' || variant === 'v19' || variant === 'delta7' || variant === 'eta2_anakin' || variant === 'eta2_obiwan' || variant === 'eta2_ahsoka' || variant === 'eta2_mace' || variant === 'eta2_mustafar' || variant === 'eta2_utapau' ? buildAWingMesh() :
         variant === 'tie_fighter' || variant === 'tie_interceptor' || variant === 'tie_phantom' || variant === 'vulture' || variant === 'tridroid' ? buildTieInterceptorMesh({ eliteStripe: false }) :
         variant === 'ywing' || variant === 'uwing' || variant === 'bwing' || variant === 'yt1300' || variant === 'firespray' || variant === 'laat' ? buildYWingMesh() :
         variant === 'tie_bomber' || variant === 'lambda' ? buildTieBomberMesh() :
@@ -1190,7 +1206,9 @@ export class Ship {
       this.variant === 'eta2_anakin' ||
       this.variant === 'eta2_obiwan' ||
       this.variant === 'eta2_ahsoka' ||
-      this.variant === 'eta2_mace'
+      this.variant === 'eta2_mace' ||
+      this.variant === 'eta2_mustafar' ||
+      this.variant === 'eta2_utapau'
     );
   }
 
@@ -2293,7 +2311,7 @@ export class Ship {
       this.game.audio.tieLaser();
     } else if (this.variant === 'ywing' || this.variant === 'uwing' || this.variant === 'bwing' || this.variant === 'yt1300' || this.variant === 'lambda' || this.variant === 'cis_shuttle' || this.variant === 'hyena' || this.variant === 'arc170' || this.variant === 'firespray' || this.variant === 'laat') {
       this.game.audio.heavyLaser();
-    } else if ((this.variant === 'awing' || this.variant === 'vwing' || this.variant === 'v19' || this.variant === 'n1' || this.variant === 'ewing' || this.variant === 'cloud_car' || this.variant === 'delta7' || this.variant === 'eta2_anakin' || this.variant === 'eta2_obiwan' || this.variant === 'eta2_ahsoka' || this.variant === 'eta2_mace') && extA.awingLaser) {
+    } else if ((this.variant === 'awing' || this.variant === 'vwing' || this.variant === 'v19' || this.variant === 'n1' || this.variant === 'ewing' || this.variant === 'cloud_car' || this.variant === 'delta7' || this.variant === 'eta2_anakin' || this.variant === 'eta2_obiwan' || this.variant === 'eta2_ahsoka' || this.variant === 'eta2_mace' || this.variant === 'eta2_mustafar' || this.variant === 'eta2_utapau') && extA.awingLaser) {
       extA.awingLaser();
     } else {
       this.game.audio.xwingLaser();
@@ -4099,7 +4117,7 @@ export class Ship {
         if (
           !this.isSecondaryPlayer &&
           this.state === 'flying' &&
-          (this.variant === 'delta7' || this.variant === 'eta2_anakin' || this.variant === 'eta2_obiwan' || this.variant === 'eta2_ahsoka' || this.variant === 'eta2_mace')
+          (this.variant === 'delta7' || this.variant === 'eta2_anakin' || this.variant === 'eta2_obiwan' || this.variant === 'eta2_ahsoka' || this.variant === 'eta2_mace' || this.variant === 'eta2_mustafar' || this.variant === 'eta2_utapau')
         ) {
           this.astromechChirpCD -= dt;
           if (this.astromechChirpCD <= 0) {

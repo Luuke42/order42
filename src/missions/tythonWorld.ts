@@ -5,7 +5,7 @@ import { PAD } from '../core/input';
 import type { MusicTrack } from '../core/audio';
 import { loadSaberConfig, saveSaberConfig } from '../core/saberConfig';
 import { assetUrl } from '../core/assetUrl';
-import { buildFotgFighterMesh, cloneFotgModel, loadFotgModel, protectCustomShaderMaterial } from '../entities/fotgModels';
+import { buildFotgFighterMesh, cloneFotgModel, computeParkedShipBounds, loadFotgModel, protectCustomShaderMaterial } from '../entities/fotgModels';
 import { createAtAtRig, type AtAtRigController } from '../entities/vehicleRig';
 import { buildRogueLiteFighterMesh } from '../entities/shipMeshes';
 import {
@@ -3027,6 +3027,8 @@ export class TythonWorld {
     }
 
     // 2. Growing Rebel Base Tiers (0..7) with landing pads, bunkers, radar dish, turrets & playable starfighters!
+    const baseGInvMat = new THREE.Matrix4().copy(baseG.matrixWorld).invert();
+    const baseGInvQuat = baseG.quaternion.clone().invert();
     for (let tier = 0; tier <= 7; tier++) {
       const tg = new THREE.Group();
       const spec = REBEL_BASE_FLEET[tier];
@@ -3035,16 +3037,21 @@ export class TythonWorld {
       const padDir = offsetDirOnSphere(TYTHON_SPHERE_BODY, POI_REBEL_BASE.dir, px, pz, new THREE.Vector3());
       const padWorldPos = surfacePos(TYTHON_SPHERE_BODY, padDir);
 
-      // Landing pad deck + subtle recessed perimeter ring (aligned cleanly to local base plateau)
-      const pad = new THREE.Mesh(new THREE.CylinderGeometry(8.5, 9.4, 0.45, 18), padMat);
-      pad.position.set(px, 0.22, pz);
+      // Align each landing pad flush with Tython's curved surface at padDir (top exact at +0.45m matching registerWalkableDisc)
+      const padHolder = new THREE.Group();
+      alignGroupToSphere(padHolder, TYTHON_SPHERE_CENTER, padWorldPos, 0);
+      padHolder.position.applyMatrix4(baseGInvMat);
+      padHolder.quaternion.premultiply(baseGInvQuat);
+      const pad = new THREE.Mesh(new THREE.CylinderGeometry(8.5, 9.6, 1.35, 18), padMat);
+      pad.position.set(0, -0.225, 0);
       pad.receiveShadow = true;
       const padGlow = new THREE.Mesh(
         new THREE.RingGeometry(7.2, 7.8, 28).rotateX(-Math.PI * 0.5),
         tier === 0 ? cyanGlow : goldGlow,
       );
-      padGlow.position.set(px, 0.48, pz);
-      tg.add(pad, padGlow);
+      padGlow.position.set(0, 0.47, 0);
+      padHolder.add(pad, padGlow);
+      tg.add(padHolder);
 
       // Progressive Rebel Outpost structures unlocked at each tier!
       if (tier === 1) {
@@ -3147,9 +3154,9 @@ export class TythonWorld {
       } else if (tier === 7) {
         // Tier 7: Grand Outpost Stone & Durasteel Beacon Arch
         const arch = new THREE.Mesh(new THREE.TorusGeometry(14, 0.68, 8, 28, Math.PI), metalMat);
-        arch.position.set(0, 0, -54);
+        arch.position.set(0, -0.58, -54);
         const archGlow = new THREE.Mesh(new THREE.TorusGeometry(13.2, 0.16, 6, 28, Math.PI), goldGlow);
-        archGlow.position.set(0, 0, -54);
+        archGlow.position.set(0, -0.58, -54);
         tg.add(arch, archGlow);
       }
 
@@ -3930,16 +3937,30 @@ export class TythonWorld {
       sg.updateMatrixWorld(true);
       this.group.add(sg);
 
-      // Twin elevated durasteel landing pads + markings
+      const sgInvMat = new THREE.Matrix4().copy(sg.matrixWorld).invert();
+      const sgInvQuat = sg.quaternion.clone().invert();
+      const padHolders: THREE.Group[] = [];
+
+      // Twin elevated durasteel landing pads aligned strictly to Tython's curved surface (top at +1.10m)
       for (const [px, pz, rad] of [[-24, 0, 18], [26, 8, 15]] as [number, number, number][]) {
-        const pad = new THREE.Mesh(new THREE.CylinderGeometry(rad, rad + 2.2, 1.2, 24), padMat);
-        pad.position.set(px, 0.5, pz);
+        const padDir = offsetDirOnSphere(TYTHON_SPHERE_BODY, spec.dir, px, pz, new THREE.Vector3());
+        const padWorldPos = surfacePos(TYTHON_SPHERE_BODY, padDir);
+        const padHolder = new THREE.Group();
+        alignGroupToSphere(padHolder, TYTHON_SPHERE_CENTER, padWorldPos, 0);
+        padHolder.position.applyMatrix4(sgInvMat);
+        padHolder.quaternion.premultiply(sgInvQuat);
+
+        const pad = new THREE.Mesh(new THREE.CylinderGeometry(rad, rad + 2.2, 2.0, 24), padMat);
+        pad.position.set(0, 0.1, 0);
+        pad.receiveShadow = true;
         const rim = new THREE.Mesh(
           new THREE.RingGeometry(rad - 1.4, rad - 0.5, 28).rotateX(-Math.PI * 0.5),
           glowCyan,
         );
-        rim.position.set(px, 1.15, pz);
-        sg.add(pad, rim);
+        rim.position.set(0, 1.13, 0);
+        padHolder.add(pad, rim);
+        sg.add(padHolder);
+        padHolders.push(padHolder);
       }
 
       // Imperial flight control tower
@@ -3966,12 +3987,12 @@ export class TythonWorld {
         const sz = box.getSize(new THREE.Vector3());
         const sc = 18 / Math.max(1, sz.z);
         sentinel.scale.setScalar(sc);
-        sentinel.position.set(-24, 1.1 - box.min.y * sc, 0);
+        sentinel.position.set(0, 1.12 - box.min.y * sc, 0);
         sentinel.rotation.y = Math.PI * 0.35;
-        sg.add(sentinel);
+        padHolders[0].add(sentinel);
       }
 
-      // Parked AT-PT Walker + 2 TIE Fighter pad guards
+      // Parked AT-PT Walker + 2 TIE Fighter / V-Wing pad guards cleanly grounded on secondary pad
       const atpt = cloneFotgModel('atpt');
       if (atpt) {
         const box = new THREE.Box3().setFromObject(atpt);
@@ -3984,19 +4005,29 @@ export class TythonWorld {
       }
       const parkedVwingGroup = new THREE.Group();
       const parkedTieGroup = new THREE.Group();
-      for (const [tx, tz] of [[22, 4], [30, 12]] as [number, number][]) {
+      for (const [lx, lz] of [[-4, -4], [4, 4]] as [number, number][]) {
         const builtVw = buildFotgFighterMesh('vwing', true) ?? buildRogueLiteFighterMesh('vwing');
-        builtVw.model.position.set(tx, 2.6, tz);
+        for (const p of builtVw.plumes) p.visible = false;
+        for (const f of builtVw.muzzleFlashes) f.visible = false;
+        for (const fp of builtVw.foilPivots ?? []) {
+          const ax = fp.axis ?? 'z';
+          fp.group.rotation[ax] = fp.closedAngle;
+        }
+        const vwBounds = computeParkedShipBounds(builtVw.model);
+        builtVw.model.position.set(lx, 1.14 - vwBounds.minY, lz);
         builtVw.model.rotation.y = -Math.PI * 0.25;
         parkedVwingGroup.add(builtVw.model);
 
         const builtTie = buildFotgFighterMesh('tie_fighter', true) ?? buildRogueLiteFighterMesh('tie_fighter');
-        builtTie.model.position.set(tx, 3.2, tz);
+        for (const p of builtTie.plumes) p.visible = false;
+        for (const f of builtTie.muzzleFlashes) f.visible = false;
+        const tieBounds = computeParkedShipBounds(builtTie.model);
+        builtTie.model.position.set(lx, 1.14 - tieBounds.minY, lz);
         builtTie.model.rotation.y = -Math.PI * 0.25;
         parkedTieGroup.add(builtTie.model);
       }
       parkedTieGroup.visible = false;
-      sg.add(parkedVwingGroup, parkedTieGroup);
+      padHolders[1].add(parkedVwingGroup, parkedTieGroup);
 
       // Orbiting Imperial Gozanti-class cruiser patrolling overhead in the spaceport's local spherical sky (GCW era)
       let gozanti: THREE.Object3D | null = null;
@@ -4978,7 +5009,7 @@ export class TythonWorld {
       if (this.firstTempleStage === 'salvage') {
         const b1World = TYTHON_FIRST_TEMPLE_POS.clone().add(new THREE.Vector3(0, 1.4, 6.2));
         if (p.pos.distanceTo(b1World) < 6.2) {
-          return `Press <b>${btn}</b> - Salvage B1 Battle Droid Arm &amp; Don Samurai-Jedi Armor`;
+          return `Press <b>${btn}</b> - Salvage B1 Battle Droid Arm`;
         }
       }
       // Ancient Sith Temple Thrawn Hologram
@@ -5180,7 +5211,7 @@ export class TythonWorld {
       return {
         stageTag: `ACT III // TYTHON (BASE TIER ${tier}/7)`,
         title: 'Visit the First Temple of Tython',
-        detail: 'Walk, ride or fly from Mace Cliffside Sanctuary to the First Temple to forge your Battle-Droid arm & Samurai-Jedi armor.',
+        detail: 'Walk, ride or fly from Mace Cliffside Sanctuary to the First Temple to salvage your Battle-Droid arm.',
         waypoint: TYTHON_FIRST_TEMPLE_POS.clone().addScaledVector(POI_FIRST_TEMPLE.dir, 10),
         waypointLabel: `FIRST TEMPLE ${fmtArc(TYTHON_FIRST_TEMPLE_POS)}`,
         completed: false,
@@ -5258,7 +5289,7 @@ export class TythonWorld {
           id: 'salvage',
           speaker: 'MACE WINDU',
           title: 'Forged in Exile',
-          text: 'Kneeling beside a weathered Clone Wars B1 Battle Droid slumped against the mossy altar, Mace channels the Force through the severed durasteel forearm. Servos click alive, bronze pistons lock into his charred left sleeve, and he binds worn Samurai-Jedi robes and Clone General pauldrons over his shoulders.',
+          text: 'Kneeling beside a weathered Clone Wars B1 Battle Droid slumped against the mossy altar, Mace channels the Force through the severed durasteel forearm. Servos click alive and bronze pistons lock into his charred left sleeve.',
           choices: [
             {
               tone: 'light',
@@ -5292,13 +5323,12 @@ export class TythonWorld {
         },
       },
       onComplete: () => {
-        // Equip Battle-Droid prosthetic left arm + Samurai-Jedi + Clone Armor outfit + White Staff!
+        // Equip Battle-Droid prosthetic left arm & ignite White Lightsaber Staff
         this.progress.droidArmEquipped = true;
-        this.progress.samuraiOutfitEquipped = true;
+        this.progress.samuraiOutfitEquipped = false;
         const mSkin = this.game.player.avatar.maceWinduSkin;
         if (mSkin) {
           mSkin.setProstheticDroidArm(true);
-          mSkin.setSamuraiJediOutfit(true);
         }
         this.game.player.avatar.maceWinduMissingArm = false;
         const cfg = loadSaberConfig();
