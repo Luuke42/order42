@@ -15,12 +15,14 @@ import { loadSaberConfig, type SaberConfig } from '../core/saberConfig';
 import { GlowingBolt } from '../fx/lightning';
 import { WATER_LEVEL } from '../world/terrain';
 import type { ForceProp } from '../world/builders';
-import type { GroundEnemy } from '../ai/enemies';
+import type { GroundEnemy, SaberHitInfo } from '../ai/enemies';
+import type { MaceFootGroundInfo } from '../entities/maceWindu';
 import {
   parallelTransportBasis,
   quatFromUpForward,
   resolveDominantSphericalBody,
   surfaceBasis,
+  walkableNormalAt,
   walkablePos,
   type DominantSphericalResult,
   type SphericalBody,
@@ -54,6 +56,7 @@ export const FORCE_POWERS: ForcePowerDef[] = [
 
 const _g = { h: 0, normal: new THREE.Vector3(), structure: false };
 const _gVault = { h: 0, normal: new THREE.Vector3(), structure: false };
+const _gFoot = { h: 0, normal: new THREE.Vector3(), structure: false };
 const _h = new THREE.Vector3(), _d = new THREE.Vector3();
 const _a = new THREE.Vector3(), _b = new THREE.Vector3();
 const _pCamF = new THREE.Vector3(), _pCamR = new THREE.Vector3();
@@ -71,7 +74,51 @@ const _pPole = new THREE.Vector3();
 const _pSpinDir = new THREE.Vector3();
 const _pLeftVec = new THREE.Vector3();
 const _pAimTmp = new THREE.Vector3();
+const _pFootWL = new THREE.Vector3(), _pFootWR = new THREE.Vector3();
+const _pSoleL = new THREE.Vector3(), _pSoleR = new THREE.Vector3();
+const _pKneeDir = new THREE.Vector3(), _pFootLocal = new THREE.Vector3();
+const _pTipVel = new THREE.Vector3(), _pRearVel = new THREE.Vector3();
+const _pHitFrom = new THREE.Vector3(), _pHitSweep = new THREE.Vector3(), _pHitImpact = new THREE.Vector3();
+const _pRearTip = new THREE.Vector3();
+const _pHitInfo: SaberHitInfo = {
+  from: _pHitFrom,
+  sweepDir: _pHitSweep,
+  impactPos: _pHitImpact,
+  hitZone: 'torso',
+  arc: 'slash',
+  heavy: false,
+  forceMag: 1,
+};
 const _worldUp = new THREE.Vector3(0, 1, 0);
+
+/** Zero-allocation closest point on segment B (p2->q2) to segment A (p1->q1). */
+function closestPointOnSegB(
+  p1: THREE.Vector3,
+  q1: THREE.Vector3,
+  p2: THREE.Vector3,
+  q2: THREE.Vector3,
+  out: THREE.Vector3,
+): THREE.Vector3 {
+  const d1x = q1.x - p1.x, d1y = q1.y - p1.y, d1z = q1.z - p1.z;
+  const d2x = q2.x - p2.x, d2y = q2.y - p2.y, d2z = q2.z - p2.z;
+  const rx = p1.x - p2.x, ry = p1.y - p2.y, rz = p1.z - p2.z;
+  const a = d1x * d1x + d1y * d1y + d1z * d1z;
+  const e = d2x * d2x + d2y * d2y + d2z * d2z;
+  const f = d2x * rx + d2y * ry + d2z * rz;
+  let t = 0.5;
+  if (e > 1e-8) {
+    if (a <= 1e-8) {
+      t = clamp(f / e, 0, 1);
+    } else {
+      const c = d1x * rx + d1y * ry + d1z * rz;
+      const b = d1x * d2x + d1y * d2y + d1z * d2z;
+      const denom = a * e - b * b;
+      const s = denom > 1e-8 ? clamp((b * f - c * e) / denom, 0, 1) : 0;
+      t = clamp((b * s + f) / e, 0, 1);
+    }
+  }
+  return out.set(p2.x + d2x * t, p2.y + d2y * t, p2.z + d2z * t);
+}
 const _pDomRes: DominantSphericalResult = {
   body: null as unknown as SphericalBody,
   up: new THREE.Vector3(0, 1, 0),
@@ -246,9 +293,18 @@ export class Player {
   private scorchAudioCD = 0;
   // Smooth full-body pose damping, landing squash absorption, turn banking, head look & Force push depth
   private smoothBodyY = 0;
+  private smoothSlopeDrop = 0;
   private smoothBodyRx = 0;
   private smoothBodyRy = 0;
   private smoothBodyRz = 0;
+  private footGroundInfo: MaceFootGroundInfo = {
+    leftNormal: new THREE.Vector3(0, 1, 0),
+    rightNormal: new THREE.Vector3(0, 1, 0),
+    leftGroundH: 0,
+    rightGroundH: 0,
+    worldUp: new THREE.Vector3(0, 1, 0),
+    grounded: false,
+  };
   private wasGroundedAnim = true;
   private prevAirVertVel = 0;
   private landCompress = 0;
@@ -1380,7 +1436,14 @@ export class Player {
     const toE = _d.copy(enemy.pos).sub(this.pos);
     if (toE.lengthSq() > 0.04) this.faceTangentDir(toE);
     this.startSwing('dash_strike');
-    enemy.damage(68, this.pos);
+    _pHitFrom.copy(this.pos);
+    _pHitSweep.copy(this.forward);
+    _pHitImpact.copy(enemy.pos).addScaledVector(up, 1.15);
+    _pHitInfo.hitZone = 'torso';
+    _pHitInfo.arc = 'thrust';
+    _pHitInfo.heavy = true;
+    _pHitInfo.forceMag = 1.35;
+    enemy.damage(68, this.pos, _pHitInfo);
     this.lastSaberHitT = this.game.time;
     const hitMid = enemy.pos.clone().addScaledVector(up, 1.15);
     this.game.fx.burst(hitMid, 0x70f0ff, 34, 8, { life: 0.4 });
@@ -2358,7 +2421,14 @@ export class Player {
       const midE = _a.clone().lerp(_b, 0.5);
       if (midE.distanceTo(st.pos) < hitR + e.radius) {
         hitSet.add(e);
-        e.damage(48, st.pos);
+        _pHitFrom.copy(st.pos);
+        _pHitSweep.copy(st.dir).normalize();
+        _pHitImpact.copy(midE);
+        _pHitInfo.hitZone = 'torso';
+        _pHitInfo.arc = 'whirlwind';
+        _pHitInfo.heavy = false;
+        _pHitInfo.forceMag = 1.15;
+        e.damage(48, st.pos, _pHitInfo);
         const kb = st.dir.clone();
         kb.addScaledVector(up, -kb.dot(up));
         if (kb.lengthSq() > 1e-6) kb.normalize(); else kb.copy(this.forward);
@@ -2706,12 +2776,12 @@ export class Player {
 
     const oldX = this.pos.x, oldZ = this.pos.z, oldY = this.pos.y;
     this.pos.addScaledVector(this.vel, h);
-    phys.pushOut(this.pos, 0.35, 1.7, 0.55);
+    phys.pushOut(this.pos, 0.35, 1.7, 0.95);
     const spaceHangarPush = game.space as unknown as { hangarPushOut?: (p: THREE.Vector3, r: number, ht: number) => boolean };
     spaceHangarPush?.hangarPushOut?.(this.pos, 0.38, 1.7);
 
-    const g = phys.ground(this.pos.x, this.pos.z, oldY + 0.65, _g);
-    const stepCap = this.flashCharge > 0.25 ? 1.15 : 0.6;
+    const g = phys.ground(this.pos.x, this.pos.z, oldY + 1.05, _g);
+    const stepCap = this.flashCharge > 0.25 ? 1.25 : 0.95;
     const mvVault = inp.move();
     const wantVault =
       this.vaultCD <= 0 &&
@@ -2726,11 +2796,11 @@ export class Player {
       const probeDist = 0.88;
       const gAhead = phys.ground(oldX + fDirX * probeDist, oldZ + fDirZ * probeDist, oldY + 2.35, _gVault);
       const rise = gAhead.h - oldY;
-      const blockedByStep = (this.grounded && g.h > oldY + stepCap) || (!this.grounded && rise >= 0.55 && rise <= 2.1);
+      const blockedByStep = (this.grounded && g.h > oldY + stepCap) || (!this.grounded && rise >= 0.96 && rise <= 2.15);
       if (
         blockedByStep &&
-        rise >= 0.55 &&
-        rise <= 2.1 &&
+        rise >= 0.96 &&
+        rise <= 2.15 &&
         gAhead.normal.y > 0.65 &&
         !phys.insideOBB(_pTmp.set(oldX + fDirX * probeDist, gAhead.h + 0.9, oldZ + fDirZ * probeDist), 0.30)
       ) {
@@ -2756,8 +2826,8 @@ export class Player {
         this.pos.x = oldX; this.pos.z = oldZ;
       }
     }
-    const g2 = phys.ground(this.pos.x, this.pos.z, Math.max(oldY, this.pos.y) + 0.85, _g);
-    const snap = this.grounded ? (this.flashCharge > 0.25 ? 0.65 : 0.35) : 0;
+    const g2 = phys.ground(this.pos.x, this.pos.z, Math.max(oldY, this.pos.y) + 1.05, _g);
+    const snap = this.grounded ? (this.flashCharge > 0.25 ? 0.72 : 0.48) : 0;
     if (this.pos.y <= g2.h + snap && this.vel.y <= 0.01) {
       if (!this.grounded && this.swing?.kind === 'dfa') this.dfaImpact();
       this.pos.y = g2.h; this.vel.y = 0; this.grounded = true;
@@ -3030,7 +3100,7 @@ export class Player {
       _pProbeUp.subVectors(_pProbePos, dom.body.center).normalize();
       const aheadWalkR = dom.body.walkableRadiusAt(_pProbeUp);
       const rise = aheadWalkR - oldSphDist;
-      if (rise >= 0.55 && rise <= 2.1) {
+      if (rise >= 0.98 && rise <= 2.2) {
         this.vaultStart.copy(this.pos);
         walkablePos(dom.body, _pProbeUp, 0, this.vaultEnd);
         this.vaultUp.copy(this.surfUp);
@@ -3102,7 +3172,7 @@ export class Player {
 
     const walkR = dom.body.walkableRadiusAt(newUp);
     const surfR = dom.body.surfaceRadiusAt(newUp);
-    const snap = this.grounded ? (this.flashCharge > 0.25 ? 0.72 : 0.42) : 0;
+    const snap = this.grounded ? (this.flashCharge > 0.25 ? 0.78 : 0.52) : 0;
 
     if (newDist <= walkR + snap && vRad <= 0.01) {
       if (!this.grounded && this.swing?.kind === 'dfa') this.dfaImpact();
@@ -3193,11 +3263,18 @@ export class Player {
       if (!e.alive) continue;
       const d = e.pos.distanceTo(p);
       if (d < 4.2) {
-        e.damage(68, this.pos);
         _d.copy(e.pos).sub(p);
         _d.addScaledVector(up, -_d.dot(up));
         if (_d.lengthSq() > 1e-6) _d.normalize(); else _d.copy(this.forward);
-        e.knockback(_d.clone().multiplyScalar(10).addScaledVector(up, 4.5));
+        _pHitFrom.copy(this.pos);
+        _pHitSweep.copy(_d).multiplyScalar(0.35).addScaledVector(up, -0.94).normalize();
+        _pHitImpact.copy(e.pos).addScaledVector(up, 1.35);
+        _pHitInfo.hitZone = 'head';
+        _pHitInfo.arc = 'dfa';
+        _pHitInfo.heavy = true;
+        _pHitInfo.forceMag = 1.4;
+        e.damage(68, this.pos, _pHitInfo);
+        e.knockback(_d.clone().multiplyScalar(8.5).addScaledVector(up, -1.5));
       }
     }
   }
@@ -3213,25 +3290,36 @@ export class Player {
     this.lastTwistYaw = this.avatar.maceWinduMissingArm ? -pose.twistYaw : pose.twistYaw;
     this.lastTwistPitch = pose.twistPitch;
 
-    if (this.game.isInSphericalMode() && this.sphInit) {
+    const isSphNow = this.game.isInSphericalMode() && this.sphInit;
+    let rearTip: THREE.Vector3 | null = null;
+    if (isSphNow) {
       quatFromUpForward(this.surfUp, this.surfFwd, _pQuat);
       this.bladeA.copy(_h).applyQuaternion(_pQuat).add(this.pos);
       const worldDir = _a.copy(_d).applyQuaternion(_pQuat);
       this.bladeB.copy(this.bladeA).addScaledVector(worldDir, sab.length);
-      var rearTip = sab.staffMode
-        ? this.bladeA.clone().addScaledVector(worldDir, -(sab.length + 0.42))
-        : null;
+      if (sab.staffMode) {
+        rearTip = _pRearTip.copy(this.bladeA).addScaledVector(worldDir, -(sab.length + 0.42));
+      }
     } else {
       const c = Math.cos(this.yaw), s = Math.sin(this.yaw);
       this.bladeA.set(this.pos.x + _h.x * c + _h.z * s, this.pos.y + _h.y, this.pos.z - _h.x * s + _h.z * c);
       const dx = _d.x * c + _d.z * s, dz = -_d.x * s + _d.z * c;
       this.bladeB.set(this.bladeA.x + dx * sab.length, this.bladeA.y + _d.y * sab.length, this.bladeA.z + dz * sab.length);
-      var rearTip = sab.staffMode
-        ? new THREE.Vector3(this.bladeA.x - dx * (sab.length + 0.42), this.bladeA.y - _d.y * (sab.length + 0.42), this.bladeA.z - dz * (sab.length + 0.42))
-        : null;
+      if (sab.staffMode) {
+        rearTip = _pRearTip.set(
+          this.bladeA.x - dx * (sab.length + 0.42),
+          this.bladeA.y - _d.y * (sab.length + 0.42),
+          this.bladeA.z - dz * (sab.length + 0.42),
+        );
+      }
     }
 
     if (!sab.on) return;
+
+    // Capture true blade-tip sweep velocity BEFORE tryScorch updates prevTipW / prevRearW!
+    _pTipVel.subVectors(this.bladeB, this.prevTipW);
+    if (rearTip) _pRearVel.subVectors(rearTip, this.prevRearW);
+    else _pRearVel.set(0, 0, 0);
 
     // Glowing fading lightsaber scorch skidmarks whenever front OR rear blade grazes ground, walls, or cover!
     const tryScorch = (tip: THREE.Vector3, prev: THREE.Vector3) => {
@@ -3326,7 +3414,17 @@ export class Player {
 
       if (hitByBlade || hitByKick || hitByAoe) {
         this.swing.hit.add(e);
-        const mid = _a.clone().lerp(_b, 0.55);
+        // Exact impact point along enemy capsule (zero heap allocations)
+        if (hitByBlade) {
+          if (rearTip && dRear < dFront) {
+            closestPointOnSegB(this.bladeA, rearTip, _a, _b, _pHitImpact);
+          } else {
+            closestPointOnSegB(this.bladeA, this.bladeB, _a, _b, _pHitImpact);
+          }
+        } else {
+          _pHitImpact.lerpVectors(_a, _b, 0.55);
+        }
+        const mid = _pHitImpact;
         const unblockable = !!this.swing.unblockable || this.inAbyssEdge;
         const blk = e.tryBlock(this.pos, this.swing.staggerDmg, this.stance, isHeavy, unblockable);
 
@@ -3354,8 +3452,48 @@ export class Player {
           continue;
         }
 
+        // Compute real directional blade sweep velocity & hit zone for authentic directional hit/ragdoll physics
+        const arcStr = this.swing.arc ?? this.swing.kind;
+        const relH = _pTmp.subVectors(_pHitImpact, e.pos).dot(up);
+        let hitZone: 'head' | 'torso' | 'legs' = relH > 1.38 ? 'head' : relH < 0.72 ? 'legs' : 'torso';
+        if ((arcStr === 'overhead' || arcStr === 'dfa') && relH > 1.18) hitZone = 'head';
+        else if (arcStr === 'lowsweep' && relH < 0.92) hitZone = 'legs';
+
+        const useRearVel = !!(rearTip && dRear < dFront);
+        const rawTipV = useRearVel ? _pRearVel : _pTipVel;
+        if (arcStr === 'thrust' || this.swing.kind === 'heavenly_strike' || isKick) {
+          _pHitSweep.copy(e.pos).sub(this.pos);
+          _pHitSweep.addScaledVector(up, -_pHitSweep.dot(up));
+          if (_pHitSweep.lengthSq() > 1e-4) _pHitSweep.normalize();
+          else _pHitSweep.copy(fwdNow);
+          if (isKick) _pHitSweep.addScaledVector(up, 0.22).normalize();
+        } else if (this.swing.kind === 'dfa') {
+          _pHitSweep.copy(fwdNow).multiplyScalar(0.35).addScaledVector(up, -0.94).normalize();
+        } else if (rawTipV.lengthSq() > 0.0004) {
+          _pHitSweep.copy(rawTipV).normalize();
+        } else if (this.swing.u.lengthSq() > 1e-4) {
+          const ux = this.avatar.maceWinduMissingArm ? -this.swing.u.x : this.swing.u.x;
+          const uy = this.swing.u.y;
+          const uz = this.swing.u.z;
+          if (isSphNow) {
+            _pHitSweep.set(ux, uy, uz).applyQuaternion(_pQuat).normalize();
+          } else {
+            const c = Math.cos(this.yaw), s = Math.sin(this.yaw);
+            _pHitSweep.set(ux * c + uz * s, uy, -ux * s + uz * c).normalize();
+          }
+        } else {
+          _pHitSweep.copy(fwdNow);
+        }
+
+        const isSpecial = this.swing.kind === 'heavenly_strike' || this.swing.kind === 'riposte' || this.swing.kind === 'dodge_counter';
+        _pHitFrom.copy(this.pos);
+        _pHitInfo.hitZone = hitZone;
+        _pHitInfo.arc = arcStr;
+        _pHitInfo.heavy = isHeavy || isSpecial;
+        _pHitInfo.forceMag = isSpecial ? 1.48 : isHeavy ? 1.24 : 0.92;
+
         // Direct strike or stagger break!
-        e.damage(this.swing.dmg, this.pos);
+        e.damage(this.swing.dmg, this.pos, _pHitInfo);
         if (isKick) {
           const push = _d.copy(e.pos).sub(this.pos);
           push.addScaledVector(up, -push.dot(up));
@@ -3367,8 +3505,13 @@ export class Player {
         if (this.isVaapad) {
           this.vaapadResonance = Math.min(100, this.vaapadResonance + (isHeavy ? 18 : 14));
         }
-        const isSpecial = this.swing.kind === 'heavenly_strike' || this.swing.kind === 'riposte' || this.swing.kind === 'dodge_counter';
-        this.game.fx.burst(mid, isSpecial ? 0xffe878 : 0xffa060, isSpecial || isHeavy ? 42 : 26, isSpecial ? 9.0 : isHeavy ? 7.5 : 6, { life: 0.44 });
+        // Directional cauterized saber sparks spraying along sweepDir from exact impactPos!
+        this.game.fx.burst(mid, isSpecial ? 0xffe878 : 0xffa858, isSpecial || isHeavy ? 38 : 24, isSpecial ? 9.5 : isHeavy ? 8.0 : 6.5, {
+          life: 0.42,
+          gravity: 9.2,
+          dir: _pHitSweep,
+          spread: 0.46,
+        });
         this.game.fx.flash(mid, isSpecial ? 0xffffff : STANCES[this.stance].hex, isSpecial || isHeavy ? 1.05 : 0.65, 0.14);
         this.game.audio.hit(mid);
         this.game.hitStop(isSpecial ? 0.064 : isHeavy ? 0.052 : 0.032);
@@ -3600,8 +3743,15 @@ export class Player {
       this.smoothBodyRy = wantBodyRy;
       this.smoothBodyRz = wantBodyRz;
     }
-    av.body.position.set(0, this.smoothBodyY, 0);
-    av.body.rotation.set(this.smoothBodyRx, this.smoothBodyRy, this.smoothBodyRz);
+    const canGroundFeet = this.grounded && !this.swimming && !this.isRolling && this.doubleJumpT <= 0;
+    // NEVER shove grounded boots into the floor via av.body.position.y!
+    // Apply combat dip / landing crouch / slope drop through hips crouch + Two-Foot Grounding IK instead.
+    av.body.position.set(0, 0, 0);
+    if (canGroundFeet) {
+      av.body.rotation.set(0, this.smoothBodyRy, 0);
+    } else {
+      av.body.rotation.set(this.smoothBodyRx, this.smoothBodyRy, this.smoothBodyRz);
+    }
 
     av.update(dt);
 
@@ -3615,6 +3765,59 @@ export class Player {
     const frameLeft = isSph
       ? _pLeftVec.copy(this.surfRight).negate()
       : _pLeftVec.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+
+    // Pre-sample foot lift & surface heights BEFORE hips crouch so pelvis drop lowers shoulders & saber naturally
+    let preLiftL = 0;
+    let preLiftR = 0;
+    let totalPelvisDrop = 0;
+    const domSph = isSph ? resolveDominantSphericalBody(this.pos, this.game.activeSphericalBodies, _pDomRes) : null;
+    const centerGroundH = this.pos.dot(frameUp);
+
+    const sampleFootGround = (
+      footWorld: THREE.Vector3,
+      outSoleWorld: THREE.Vector3,
+      outNorm: THREE.Vector3,
+    ): number => {
+      if (domSph) {
+        _pProbeUp.subVectors(footWorld, domSph.body.center);
+        const len = _pProbeUp.length();
+        if (len > 1e-4) _pProbeUp.divideScalar(len);
+        else _pProbeUp.copy(frameUp);
+        const wR = domSph.body.walkableRadiusAt(_pProbeUp);
+        outSoleWorld.copy(_pProbeUp).multiplyScalar(wR).add(domSph.body.center);
+        walkableNormalAt(domSph.body, _pProbeUp, outNorm);
+        return outSoleWorld.dot(frameUp);
+      }
+      const gf = this.game.phys.ground(footWorld.x, footWorld.z, this.pos.y + 1.05, _gFoot);
+      outSoleWorld.set(footWorld.x, gf.h, footWorld.z);
+      if (gf.normal.y > 0.62) outNorm.copy(gf.normal);
+      else outNorm.set(0, 1, 0);
+      return gf.h;
+    };
+
+    if (canGroundFeet) {
+      av.leg.L[2].getWorldPosition(_pFootWL);
+      av.leg.R[2].getWorldPosition(_pFootWR);
+      preLiftL = Math.max(0, av.root.worldToLocal(_pFootLocal.copy(_pFootWL)).y - 0.09);
+      preLiftR = Math.max(0, av.root.worldToLocal(_pFootLocal.copy(_pFootWR)).y - 0.09);
+
+      const hL0 = sampleFootGround(_pFootWL, _pSoleL, this.footGroundInfo.leftNormal);
+      const hR0 = sampleFootGround(_pFootWR, _pSoleR, this.footGroundInfo.rightNormal);
+      const dL0 = clamp(hL0 - centerGroundH, -0.52, 0.52);
+      const dR0 = clamp(hR0 - centerGroundH, -0.52, 0.52);
+      const wantSlopeDrop = clamp(Math.min(0, Math.min(dL0, dR0)), -0.42, 0);
+      this.smoothSlopeDrop = dt > 0 ? damp(this.smoothSlopeDrop, wantSlopeDrop, 18, dt) : wantSlopeDrop;
+      totalPelvisDrop = clamp(this.smoothSlopeDrop + this.smoothBodyY, -0.44, 0.04);
+
+      if (Math.abs(totalPelvisDrop) > 0.001) {
+        av.applyHipsVerticalOffset(totalPelvisDrop);
+      }
+      if (Math.abs(this.smoothBodyRx) + Math.abs(this.smoothBodyRz) > 0.002) {
+        av.twist(0, this.smoothBodyRx * 0.68, this.smoothBodyRz * 0.68);
+      }
+    } else {
+      this.smoothSlopeDrop = dt > 0 ? damp(this.smoothSlopeDrop, 0, 14, dt) : 0;
+    }
 
     if (this.saberThrow) {
       // Spin the real lightsaber in the local tangent plane like a glowing buzzsaw in world space!
@@ -3630,8 +3833,8 @@ export class Player {
       // Extend Jedi Force-control / catch arm forward with hip/shoulder follow-through!
       const throwSide: 'L' | 'R' = av.maceWinduMissingArm ? 'L' : 'R';
       av.twist(throwSide === 'L' ? -0.22 : 0.22, 0.08, 0);
-      _pHandTgt.copy(this.pos).addScaledVector(frameUp, 1.34).addScaledVector(frameFwd, 0.72);
-      _pPole.copy(this.pos).addScaledVector(frameUp, 1.02).addScaledVector(frameFwd, -0.25);
+      _pHandTgt.copy(this.pos).addScaledVector(frameUp, 1.34 + totalPelvisDrop).addScaledVector(frameFwd, 0.72);
+      _pPole.copy(this.pos).addScaledVector(frameUp, 1.02 + totalPelvisDrop).addScaledVector(frameFwd, -0.25);
       av.reachWorld(throwSide, _pHandTgt, _pPole, 0.95);
     } else if (swingPose) {
       // Mirror saber hilt & blade direction across sagittal X plane for single-arm left-handed Mace!
@@ -3640,6 +3843,8 @@ export class Player {
         _d.x = -_d.x;
         _d.normalize();
       }
+      // Shift target hilt vertically with pelvis crouch/slope drop so arms remain comfortably bent
+      _h.y = Math.max(0.42, _h.y + totalPelvisDrop);
       // Smoothly damp hilt & blade direction so Staff and directional transitions feel silky, never snappy!
       if (!this.hasSmoothSaber || dt <= 0) {
         this.smoothHilt.copy(_h);
@@ -3669,8 +3874,8 @@ export class Player {
     if (pushPalmW > 0.02 && !this.isRolling && !castingLeft) {
       av.twist(pushTwistYaw, pushTwistPitch, 0);
       if (!av.maceWinduMissingArm || !swingPose) {
-        _pHandTgt.copy(this.pos).addScaledVector(frameUp, 1.32).addScaledVector(frameFwd, pushPalmZ).addScaledVector(frameLeft, 0.18);
-        _pPole.copy(this.pos).addScaledVector(frameUp, 1.00).addScaledVector(frameFwd, -0.32).addScaledVector(frameLeft, 0.42);
+        _pHandTgt.copy(this.pos).addScaledVector(frameUp, 1.32 + totalPelvisDrop).addScaledVector(frameFwd, pushPalmZ).addScaledVector(frameLeft, 0.18);
+        _pPole.copy(this.pos).addScaledVector(frameUp, 1.00 + totalPelvisDrop).addScaledVector(frameFwd, -0.32).addScaledVector(frameLeft, 0.42);
         av.reachWorld('L', _pHandTgt, _pPole, pushPalmW);
       }
     }
@@ -3687,10 +3892,10 @@ export class Player {
       }
       _pHandTgt
         .copy(this.pos)
-        .addScaledVector(frameUp, 1.38 + boltTremor)
+        .addScaledVector(frameUp, 1.38 + totalPelvisDrop + boltTremor)
         .addScaledVector(frameFwd, this.forceLightningActive ? 0.74 : 0.68)
         .addScaledVector(frameLeft, 0.20 - boltTremor * 0.5);
-      _pPole.copy(this.pos).addScaledVector(frameUp, 1.05).addScaledVector(frameFwd, -0.30).addScaledVector(frameLeft, 0.36);
+      _pPole.copy(this.pos).addScaledVector(frameUp, 1.05 + totalPelvisDrop).addScaledVector(frameFwd, -0.30).addScaledVector(frameLeft, 0.36);
       av.reachWorld('L', _pHandTgt, _pPole, 1);
 
       if (this.gripTarget) {
@@ -3801,7 +4006,72 @@ export class Player {
       av.look(this.lookYaw, this.lookPitch);
     }
 
-    av.syncMaceWinduSkin();
+    // Two-Foot Slope & Stair Grounding IK: pin BOTH grounded feet cleanly onto exact hL / hR surface planes!
+    this.footGroundInfo.worldUp.copy(frameUp);
+    this.footGroundInfo.grounded = canGroundFeet;
+    if (canGroundFeet) {
+      av.root.updateMatrixWorld(true);
+      const kickSide = (swingPose && (swingPose.kickAmt ?? 0) > 0.04) ? swingPose.kickSide : null;
+      const inLunge = !!(swingPose && (swingPose.lungeStride ?? 0) > 0.08);
+
+      av.leg.L[2].getWorldPosition(_pFootWL);
+      av.leg.R[2].getWorldPosition(_pFootWR);
+
+      const hL = sampleFootGround(_pFootWL, _pSoleL, this.footGroundInfo.leftNormal);
+      const hR = sampleFootGround(_pFootWR, _pSoleR, this.footGroundInfo.rightNormal);
+      const clampedDL = clamp(hL - centerGroundH, -0.52, 0.52);
+      const clampedDR = clamp(hR - centerGroundH, -0.52, 0.52);
+      // Store clamped ground height along frameUp & clamp sole world targets so sheer cliffs never over-stretch legs
+      this.footGroundInfo.leftGroundH = centerGroundH + clampedDL;
+      this.footGroundInfo.rightGroundH = centerGroundH + clampedDR;
+      _pSoleL.addScaledVector(frameUp, this.footGroundInfo.leftGroundH - hL);
+      _pSoleR.addScaledVector(frameUp, this.footGroundInfo.rightGroundH - hR);
+
+      // Knee pole faces character forward (+frameFwd) rotated by any body spin yaw
+      const spinC = Math.cos(this.smoothBodyRy);
+      const spinS = Math.sin(this.smoothBodyRy);
+      _pKneeDir
+        .copy(frameFwd)
+        .multiplyScalar(spinC)
+        .addScaledVector(frameLeft, spinS)
+        .addScaledVector(frameUp, 0.16)
+        .normalize();
+
+      // Plant Left Foot unless actively kicking with left leg
+      if (kickSide !== 'L') {
+        const effLiftL = inLunge ? 0 : preLiftL;
+        const groundWeightL = 1 - clamp((effLiftL - 0.06) / 0.16, 0, 1);
+        if (groundWeightL > 0.02) {
+          _pSoleL.addScaledVector(frameUp, effLiftL * 0.65);
+          av.plantFoot('L', _pSoleL, _pKneeDir, groundWeightL);
+        } else {
+          // Even during walk swing, prevent foot from passing underground on uphill slopes/stairs
+          const curSoleHL = _pFootWL.dot(frameUp) - 0.085;
+          if (curSoleHL < this.footGroundInfo.leftGroundH + 0.02) {
+            _pSoleL.addScaledVector(frameUp, 0.02);
+            av.plantFoot('L', _pSoleL, _pKneeDir, 0.85);
+          }
+        }
+      }
+
+      // Plant Right Foot unless actively kicking with right leg
+      if (kickSide !== 'R') {
+        const effLiftR = inLunge ? 0 : preLiftR;
+        const groundWeightR = 1 - clamp((effLiftR - 0.06) / 0.16, 0, 1);
+        if (groundWeightR > 0.02) {
+          _pSoleR.addScaledVector(frameUp, effLiftR * 0.65);
+          av.plantFoot('R', _pSoleR, _pKneeDir, groundWeightR);
+        } else {
+          const curSoleHR = _pFootWR.dot(frameUp) - 0.085;
+          if (curSoleHR < this.footGroundInfo.rightGroundH + 0.02) {
+            _pSoleR.addScaledVector(frameUp, 0.02);
+            av.plantFoot('R', _pSoleR, _pKneeDir, 0.85);
+          }
+        }
+      }
+    }
+
+    av.syncMaceWinduSkin(this.footGroundInfo);
     if (av.maceWinduSkin && !this.saberThrow && swingPose && !this.saberLocked) {
       // Lock Mace Windu's purple saber hilt precisely onto his animated Mixamo hand (or prosthetic claw / left hand)
       if (av.maceWinduMissingArm) {

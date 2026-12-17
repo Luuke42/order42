@@ -47,21 +47,48 @@ export class Physics {
       out.h = th;
       out.structure = true;
       out.normal.set(0, 1, 0);
-      if (this.extraWalkables.length && fromY > th) {
-        _o.set(x, fromY, z);
+      let meshNormalSet = false;
+      if (this.extraWalkables.length && fromY > th - 0.15) {
+        _o.set(x, Math.max(fromY, th + 0.25), z);
         _ray.set(_o, _dn);
-        _ray.far = fromY - th + 0.05;
+        _ray.far = Math.max(0.5, _o.y - th + 0.25);
         const hits = _ray.intersectObjects(this.extraWalkables, false);
         if (hits.length) {
           const hit = hits[0];
-          if (hit.point.y > th && hit.face) {
-            out.h = hit.point.y;
+          if (hit.point.y >= th - 0.12 && hit.face) {
+            if (hit.point.y > th) out.h = hit.point.y;
             out.structure = true;
             _nm.getNormalMatrix(hit.object.matrixWorld);
             out.normal.copy(hit.face.normal).applyMatrix3(_nm).normalize();
             if (out.normal.y < 0) out.normal.negate();
+            meshNormalSet = true;
           }
         }
+      }
+      if (!meshNormalSet) {
+        // Compute accurate finite-difference slope normal on ramps, stairs & spherical ice moon floors
+        const eps = 0.25;
+        const hXp = this.floorOverride(x + eps, z, fromY);
+        const hXm = this.floorOverride(x - eps, z, fromY);
+        const hZp = this.floorOverride(x, z + eps, fromY);
+        const hZm = this.floorOverride(x, z - eps, fromY);
+        let sx = 0;
+        let sz = 0;
+        if (hXp !== null && hXm !== null && Math.abs(hXp - th) < 0.6 && Math.abs(hXm - th) < 0.6) {
+          sx = (hXp - hXm) / (2 * eps);
+        } else if (hXp !== null && Math.abs(hXp - th) < 0.6) {
+          sx = (hXp - th) / eps;
+        } else if (hXm !== null && Math.abs(hXm - th) < 0.6) {
+          sx = (th - hXm) / eps;
+        }
+        if (hZp !== null && hZm !== null && Math.abs(hZp - th) < 0.6 && Math.abs(hZm - th) < 0.6) {
+          sz = (hZp - hZm) / (2 * eps);
+        } else if (hZp !== null && Math.abs(hZp - th) < 0.6) {
+          sz = (hZp - th) / eps;
+        } else if (hZm !== null && Math.abs(hZm - th) < 0.6) {
+          sz = (th - hZm) / eps;
+        }
+        out.normal.set(-sx, 1, -sz).normalize();
       }
       return out;
     }

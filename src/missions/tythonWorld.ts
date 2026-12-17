@@ -24,7 +24,7 @@ import {
   type TythonFishBaySpec,
 } from '../entities/campaignChars';
 import type { MaceWinduSkin } from '../entities/maceWindu';
-import type { EnemyAttackTelegraph, GroundEnemy, TryBlockResult } from '../ai/enemies';
+import type { EnemyAttackTelegraph, GroundEnemy, SaberHitInfo, TryBlockResult } from '../ai/enemies';
 import { makeGlintSprite, syncEnemyGlintSprites } from '../combat/glintFx';
 import type { Bolt } from '../fx/bolts';
 import { GlowingBolt } from '../fx/lightning';
@@ -73,6 +73,7 @@ import {
   surfacePos,
   tythonSphereElev,
   tythonSphereWalkableElev,
+  walkableNormalAt,
   walkablePos,
   type DominantSphericalResult,
   type SphericalBody,
@@ -256,6 +257,11 @@ const _vUp = new THREE.Vector3(0, 1, 0);
 const _vEast = new THREE.Vector3(1, 0, 0);
 const _vNorth = new THREE.Vector3(0, 0, -1);
 const _vTang = new THREE.Vector3();
+const _vSlopeN = new THREE.Vector3(0, 1, 0);
+const _vLocalLeft = new THREE.Vector3(1, 0, 0);
+const _vLocalFwd = new THREE.Vector3(0, 0, 1);
+const _vImpact = new THREE.Vector3();
+const _vSweepN = new THREE.Vector3();
 const _up = new THREE.Vector3(0, 1, 0);
 const _m1 = new THREE.Matrix4();
 const _q1 = new THREE.Quaternion();
@@ -283,6 +289,26 @@ function sphereTangentYaw(up: THREE.Vector3, vec: THREE.Vector3): number {
   const e = vec.dot(_vEast);
   const s = -vec.dot(_vNorth);
   return Math.atan2(e, s);
+}
+
+/** Zero-allocation projection of a world sweep vector into a Tython unit's local (+X left, +Y up, +Z fwd) frame. */
+function projectSweepToSphereLocal(
+  pos: THREE.Vector3,
+  yaw: number,
+  sweepDir: THREE.Vector3,
+  out: THREE.Vector3,
+): THREE.Vector3 {
+  _vUp.subVectors(pos, TYTHON_SPHERE_CENTER).normalize();
+  surfaceBasis(_vUp, _vEast, _vNorth);
+  const cy = Math.cos(yaw);
+  const sy = Math.sin(yaw);
+  _vLocalFwd.set(
+    -_vNorth.x * cy + _vEast.x * sy,
+    -_vNorth.y * cy + _vEast.y * sy,
+    -_vNorth.z * cy + _vEast.z * sy,
+  ).normalize();
+  _vLocalLeft.crossVectors(_vUp, _vLocalFwd).normalize();
+  return out.set(sweepDir.dot(_vLocalLeft), sweepDir.dot(_vUp), sweepDir.dot(_vLocalFwd));
 }
 const _skyZen = new THREE.Color();
 const _skyHor = new THREE.Color();
@@ -341,6 +367,9 @@ class TythonGroundUnit implements TythonAgent {
   private glintSoundPlayed = false;
   private strikeApplied = false;
   private grabbed = false;
+  private deathYawV = 0;
+  private deathAge = 0;
+  private settledNormal = new THREE.Vector3(0, 1, 0);
   private hpBarSpr: THREE.Sprite | null = null;
   private hpBarCtx: CanvasRenderingContext2D | null = null;
   private hpBarTex: THREE.CanvasTexture | null = null;
@@ -391,6 +420,7 @@ class TythonGroundUnit implements TythonAgent {
     this.pos.copy(spawnPos);
     snapPosToTythonWalkable(this.pos);
     this.home.copy(this.pos);
+    this.settledNormal.subVectors(this.pos, TYTHON_SPHERE_CENTER).normalize();
     alignGroupToSphere(this.group, TYTHON_SPHERE_CENTER, this.pos, this.yaw);
 
     if (role === 'eleventh_sister') {
@@ -465,6 +495,9 @@ class TythonGroundUnit implements TythonAgent {
     this.blueGlintSpr.visible = false;
     this.redGlintSpr.visible = false;
     this.grabbed = false;
+    this.deathYawV = 0;
+    this.deathAge = 0;
+    this.settledNormal.subVectors(this.pos, TYTHON_SPHERE_CENTER).normalize();
     this.group.visible = this.enabled;
     alignGroupToSphere(this.group, TYTHON_SPHERE_CENTER, this.pos, this.yaw);
     if (this.hpBarSpr) this.hpBarSpr.visible = false;
@@ -612,7 +645,7 @@ class TythonGroundUnit implements TythonAgent {
     }
   }
 
-  damage(n: number, from?: THREE.Vector3): void {
+  damage(n: number, from?: THREE.Vector3, hitInfo?: SaberHitInfo): void {
     if (!this.alive || !this.enabled) return;
     const wasStaggered = this.guardBrokenT > 0;
     const mult = wasStaggered ? 2.2 : 1.0;
@@ -623,29 +656,137 @@ class TythonGroundUnit implements TythonAgent {
     if (wasStaggered && !this.tutorialHoldBack && this.hp > 0 && this.hp / this.maxHp < 0.45) {
       this.hp = 0;
     }
-    this.hitFlashT = 0.26;
+    const arc = hitInfo?.arc ?? '';
+    const heavy = !!hitInfo?.heavy;
+    const forceMag = clamp(hitInfo?.forceMag ?? (heavy ? 1.35 : 1.0), 0.7, 1.9);
+    this.hitFlashT = Math.max(this.hitFlashT, heavy ? 0.34 : 0.24);
     this.updateHpBar();
     if (this.hpBarSpr) this.hpBarSpr.visible = true;
+
     _vUp.subVectors(this.pos, TYTHON_SPHERE_CENTER).normalize();
+    // Away-from-attacker tangent vector in _v1
     if (from) {
       _v1.copy(this.pos).sub(from);
       _v1.addScaledVector(_vUp, -_v1.dot(_vUp));
-      if (_v1.lengthSq() > 0.01) {
-        _v1.normalize();
-        this.vel.addScaledVector(_v1, this.kind === 'duelist' ? 2.4 : 4.2);
+      if (_v1.lengthSq() > 1e-4) _v1.normalize();
+      else _v1.set(0, 0, 0);
+    } else {
+      _v1.set(0, 0, 0);
+    }
+
+    // Real blade sweep unit vector in _vSweepN (falls back to away vector for blasters/Force)
+    if (hitInfo && hitInfo.sweepDir.lengthSq() > 1e-4) {
+      _vSweepN.copy(hitInfo.sweepDir).normalize();
+    } else if (_v1.lengthSq() > 1e-4) {
+      _vSweepN.copy(_v1);
+    } else {
+      surfaceBasis(_vUp, _vEast, _vNorth);
+      _vSweepN.copy(_vNorth);
+    }
+
+    // Project sweep into unit's local (+X left, +Y up, +Z fwd) frame
+    projectSweepToSphereLocal(this.pos, this.yaw, _vSweepN, _v2);
+    const sx = _v2.x;
+    const sy = _v2.y;
+    const sz = _v2.z;
+
+    // Tangent sweep direction in _vTang
+    _vTang.copy(_vSweepN).addScaledVector(_vUp, -_vSweepN.dot(_vUp));
+    if (_vTang.lengthSq() > 1e-4) _vTang.normalize();
+    else _vTang.copy(_v1);
+
+    // Exact impact world position for directional sparks
+    if (hitInfo) {
+      _vImpact.copy(hitInfo.impactPos);
+    } else {
+      _vImpact.copy(this.pos).addScaledVector(_vUp, 1.15);
+    }
+
+    const isOver = arc === 'overhead' || arc === 'dfa' || sy < -0.52;
+    const isUpper = arc === 'uppercut' || sy > 0.52;
+    const isLow = arc === 'lowsweep';
+    const isThrust = arc === 'thrust' || arc === 'riposte' || arc === 'heavenly' || arc === 'kick';
+
+    if (this.hp > 0) {
+      this.skin.triggerDirectionalHit(sx, sy, sz, arc);
+      const pushBase = (this.kind === 'duelist' ? 2.4 : 4.2) * forceMag;
+      if (isOver) {
+        // Overhead slam drives enemy down into the deck instead of popping them upward
+        if (_v1.lengthSq() > 1e-4) this.vel.addScaledVector(_v1, pushBase * 0.45);
+        this.game.fx.burst(this.pos, 0xcabaa0, 10, 3.6, { life: 0.36, gravity: 4, up: 1.2 });
+      } else if (isUpper) {
+        this.vel.addScaledVector(_vTang, pushBase * 0.55);
+        if (_v1.lengthSq() > 1e-4) this.vel.addScaledVector(_v1, pushBase * 0.35);
+        this.vel.addScaledVector(_vUp, (this.kind === 'duelist' ? 1.4 : 2.2) * forceMag);
+      } else if (isThrust) {
+        if (_v1.lengthSq() > 1e-4) this.vel.addScaledVector(_v1, pushBase * 1.15);
+        else this.vel.addScaledVector(_vTang, pushBase * 1.05);
+      } else {
+        this.vel.addScaledVector(_vTang, pushBase * 0.70);
+        if (_v1.lengthSq() > 1e-4) this.vel.addScaledVector(_v1, pushBase * 0.45);
       }
+      if (hitInfo) {
+        this.game.fx.burst(_vImpact, 0xffd288, heavy ? 22 : 14, heavy ? 8.2 : 6.0, {
+          life: 0.28,
+          dir: _vSweepN,
+          spread: 0.42,
+        });
+      }
+      return;
     }
-    if (this.hp <= 0) {
-      this.hp = 0;
-      this.alive = false;
-      this.attackTelegraph = null;
-      this.blueGlintSpr.visible = false;
-      this.redGlintSpr.visible = false;
-      if (this.hpBarSpr) this.hpBarSpr.visible = false;
-      this.game.fx.burst(this.pos.clone().addScaledVector(_vUp, 1.1), this.kind === 'duelist' ? 0xff4862 : 0xffaa48, 28, 7.5, { life: 0.45 });
-      this.game.player.onEnemyDefeated(this.pos);
-      this.onDefeated?.();
+
+    // Lethal blow -> directional death velocity, spin, and terrain-normal settling
+    this.hp = 0;
+    this.alive = false;
+    this.attackTelegraph = null;
+    this.blueGlintSpr.visible = false;
+    this.redGlintSpr.visible = false;
+    if (this.hpBarSpr) this.hpBarSpr.visible = false;
+    this.deathAge = 0;
+    this.settledNormal.copy(_vUp);
+    this.skin.triggerDirectionalDeath(sx, sy, sz, arc);
+
+    const kMult = (this.kind === 'duelist' ? 0.80 : 1.15) * forceMag;
+    this.vel.set(0, 0, 0);
+    if (isOver) {
+      // Overhead / DFA slam: crumple downward with low skid and dust puff (zero upward pop!)
+      if (_v1.lengthSq() > 1e-4) this.vel.addScaledVector(_v1, 2.6 * kMult);
+      this.vel.addScaledVector(_vTang, 1.4 * kMult);
+      this.deathYawV = sx * 2.4;
+      this.game.fx.burst(this.pos, 0xcabaa0, 16, 4.8, { life: 0.44, gravity: 5, up: 1.6 });
+    } else if (isUpper) {
+      // Rising uppercut: launch radially upward & backward
+      this.vel.addScaledVector(_vUp, 6.8 * kMult);
+      this.vel.addScaledVector(_vTang, 3.8 * kMult);
+      if (_v1.lengthSq() > 1e-4) this.vel.addScaledVector(_v1, 3.0 * kMult);
+      this.deathYawV = sx * 4.4;
+    } else if (isLow) {
+      // Low sweep: yank legs sideways out from under the unit
+      this.vel.addScaledVector(_vTang, 6.4 * kMult);
+      if (_v1.lengthSq() > 1e-4) this.vel.addScaledVector(_v1, 2.0 * kMult);
+      this.vel.addScaledVector(_vUp, 2.4 * kMult);
+      this.deathYawV = (sx >= 0 ? 1 : -1) * 6.4;
+    } else if (isThrust) {
+      // Piercing thrust / Riposte / Heavenly Strike / Kick: drive hard backward
+      const dirVec = _v1.lengthSq() > 1e-4 ? _v1 : _vTang;
+      this.vel.addScaledVector(dirVec, (heavy ? 9.4 : 6.8) * kMult);
+      this.vel.addScaledVector(_vUp, 2.6 * kMult);
+      this.deathYawV = sx * 3.6;
+    } else {
+      // Lateral / diagonal lightsaber slash: skid & spin along cut direction
+      this.vel.addScaledVector(_vTang, (heavy ? 7.8 : 5.6) * kMult);
+      if (_v1.lengthSq() > 1e-4) this.vel.addScaledVector(_v1, 2.2 * kMult);
+      this.vel.addScaledVector(_vUp, 2.1 * kMult);
+      this.deathYawV = sx * 5.8;
     }
+
+    this.game.fx.burst(_vImpact, this.kind === 'duelist' ? 0xff4862 : 0xffaa48, 28, 7.8, {
+      life: 0.45,
+      dir: _vSweepN,
+      spread: 0.52,
+    });
+    this.game.player.onEnemyDefeated(this.pos);
+    this.onDefeated?.();
   }
 
   isAttacking(): boolean {
@@ -659,6 +800,58 @@ class TythonGroundUnit implements TythonAgent {
     if (!this.alive) {
       this.blueGlintSpr.visible = false;
       this.redGlintSpr.visible = false;
+      this.deathAge += dt;
+
+      // Spherical death velocity slide, radial gravity, low bounce, spin decay & slope-normal corpse settling
+      _vUp.subVectors(this.pos, TYTHON_SPHERE_CENTER);
+      const dCur = _vUp.length();
+      if (dCur > 1e-4) _vUp.divideScalar(dCur);
+      else _vUp.set(0, 1, 0);
+
+      const walkR0 = TYTHON_SPHERE_BODY.walkableRadiusAt(_vUp);
+      const moving = this.vel.lengthSq() > 0.0025 || Math.abs(this.deathYawV) > 0.02 || dCur > walkR0 + 0.02;
+      if (moving && this.deathAge < 5.0) {
+        this.vel.addScaledVector(_vUp, -22 * dt);
+        this.pos.addScaledVector(this.vel, dt);
+        _vUp.subVectors(this.pos, TYTHON_SPHERE_CENTER);
+        const dNext = _vUp.length();
+        if (dNext > 1e-4) _vUp.divideScalar(dNext);
+        else _vUp.set(0, 1, 0);
+        const walkR = TYTHON_SPHERE_BODY.walkableRadiusAt(_vUp);
+        let onGround = false;
+        if (dNext <= walkR) {
+          this.pos.copy(_vUp).multiplyScalar(walkR).add(TYTHON_SPHERE_CENTER);
+          const vn = this.vel.dot(_vUp);
+          if (vn < -3.2) {
+            this.vel.addScaledVector(_vUp, -vn * 1.16);
+            this.vel.multiplyScalar(0.62);
+          } else {
+            if (vn < 0) this.vel.addScaledVector(_vUp, -vn);
+            onGround = true;
+          }
+        }
+        const linDamp = Math.exp(-(onGround ? 6.2 : 0.7) * dt);
+        this.vel.multiplyScalar(linDamp);
+        this.yaw += this.deathYawV * dt;
+        this.deathYawV *= Math.exp(-(onGround ? 6.8 : 1.4) * dt);
+      } else {
+        this.vel.set(0, 0, 0);
+        this.deathYawV = 0;
+      }
+
+      // Align settled corpse smoothly to local terrain / stair / ramp walkable surface normal
+      walkableNormalAt(TYTHON_SPHERE_BODY, _vUp, _vSlopeN);
+      this.settledNormal.lerp(_vSlopeN, clamp(dt * 8, 0, 1)).normalize();
+      surfaceBasis(_vUp, _vEast, _vNorth);
+      const cy = Math.cos(this.yaw);
+      const sy = Math.sin(this.yaw);
+      _vLocalFwd.set(
+        -_vNorth.x * cy + _vEast.x * sy,
+        -_vNorth.y * cy + _vEast.y * sy,
+        -_vNorth.z * cy + _vEast.z * sy,
+      ).normalize();
+      this.group.position.copy(this.pos);
+      quatFromUpForward(this.settledNormal, _vLocalFwd, this.group.quaternion);
       this.skin.syncPose(t, 'dead', dt);
       return;
     }
@@ -1235,7 +1428,7 @@ class DarthJarJarBossUnit implements TythonAgent {
     }
   }
 
-  damage(n: number, from?: THREE.Vector3): void {
+  damage(n: number, from?: THREE.Vector3, hitInfo?: SaberHitInfo): void {
     if (!this.alive || !this.enabled) return;
     if (this.barrierActive) {
       if (this.barrierToastCD <= 0) {
@@ -1246,17 +1439,51 @@ class DarthJarJarBossUnit implements TythonAgent {
     }
     const mult = this.guardBrokenT > 0 ? 2.2 : this.staggerT > 0.2 ? 1.4 : 1.0;
     this.hp = Math.max(0, this.hp - n * mult);
-    this.hitFlashT = 0.22;
+    const arc = hitInfo?.arc ?? '';
+    const heavy = !!hitInfo?.heavy;
+    const forceMag = clamp(hitInfo?.forceMag ?? (heavy ? 1.3 : 1.0), 0.7, 1.75);
+    this.hitFlashT = Math.max(this.hitFlashT, heavy ? 0.28 : 0.22);
     this.hpBarSpr.visible = true;
     this.updateHpBar();
     _vUp.subVectors(this.pos, TYTHON_SPHERE_CENTER).normalize();
     if (from) {
       _v1.copy(this.pos).sub(from);
       _v1.addScaledVector(_vUp, -_v1.dot(_vUp));
-      if (_v1.lengthSq() > 0.01) {
-        _v1.normalize();
-        this.vel.addScaledVector(_v1, 1.8);
-      }
+      if (_v1.lengthSq() > 1e-4) _v1.normalize();
+      else _v1.set(0, 0, 0);
+    } else {
+      _v1.set(0, 0, 0);
+    }
+    if (hitInfo && hitInfo.sweepDir.lengthSq() > 1e-4) {
+      _vSweepN.copy(hitInfo.sweepDir).normalize();
+    } else if (_v1.lengthSq() > 1e-4) {
+      _vSweepN.copy(_v1);
+    } else {
+      surfaceBasis(_vUp, _vEast, _vNorth);
+      _vSweepN.copy(_vNorth);
+    }
+    projectSweepToSphereLocal(this.pos, this.yaw, _vSweepN, _v2);
+    _vTang.copy(_vSweepN).addScaledVector(_vUp, -_vSweepN.dot(_vUp));
+    if (_vTang.lengthSq() > 1e-4) _vTang.normalize();
+    else _vTang.copy(_v1);
+
+    if (hitInfo) {
+      _vImpact.copy(hitInfo.impactPos);
+    } else {
+      _vImpact.copy(this.pos).addScaledVector(_vUp, 1.3);
+    }
+
+    this.skin.triggerDirectionalHit(_v2.x, _v2.y, _v2.z, arc);
+    this.vel.addScaledVector(_vTang, 1.15 * forceMag);
+    if (_v1.lengthSq() > 1e-4) {
+      this.vel.addScaledVector(_v1, 1.2 * forceMag);
+    }
+    if (hitInfo && this.hp > 0) {
+      this.game.fx.burst(_vImpact, 0xffd288, heavy ? 24 : 15, heavy ? 8.8 : 6.4, {
+        life: 0.28,
+        dir: _vSweepN,
+        spread: 0.44,
+      });
     }
     if (this.hp <= 0) {
       this.hp = 0;
@@ -1267,9 +1494,10 @@ class DarthJarJarBossUnit implements TythonAgent {
       this.barrierRing.visible = false;
       this.attackTelegraph = null;
       this.hpBarSpr.visible = false;
+      this.skin.triggerDirectionalDeath(_v2.x, _v2.y, _v2.z, arc);
       this.skin.setSaberIgnited(false);
       this.skin.setKneeling(true);
-      this.game.fx.burst(this.pos.clone().addScaledVector(_vUp, 1.3), 0xff4058, 55, 12, { life: 0.72 });
+      this.game.fx.burst(_vImpact, 0xff4058, 55, 12, { life: 0.72, dir: _vSweepN, spread: 0.58 });
       this.game.audio.saberOff(this.pos);
       this.onDefeated?.();
       return;

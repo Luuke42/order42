@@ -115,6 +115,15 @@ export class RigidMotion {
   private phase = 0;
   private recoil = 0;
   private kick = 0;
+  private hitSweepX = 0;
+  private hitSweepY = 0;
+  private hitSweepZ = -1;
+  private hitArc = '';
+  private deathDirSet = false;
+  private deathSweepX = 0;
+  private deathSweepY = 0;
+  private deathSweepZ = -1;
+  private deathArc = '';
   private lastState: CharPoseState = 'idle';
   constructor(
     private stride = 8.6,
@@ -123,11 +132,49 @@ export class RigidMotion {
     private lean = 0.07,
   ) {}
 
+  triggerDirectionalHit(localSweepX: number, localSweepY: number, localSweepZ: number, arc = ''): void {
+    this.recoil = 1;
+    this.hitSweepX = clamp(localSweepX, -1, 1);
+    this.hitSweepY = clamp(localSweepY, -1, 1);
+    this.hitSweepZ = clamp(localSweepZ, -1, 1);
+    this.hitArc = arc;
+  }
+
+  triggerDirectionalDeath(localSweepX: number, localSweepY: number, localSweepZ: number, arc = ''): void {
+    this.deathDirSet = true;
+    this.deathSweepX = clamp(localSweepX, -1, 1);
+    this.deathSweepY = clamp(localSweepY, -1, 1);
+    this.deathSweepZ = clamp(localSweepZ, -1, 1);
+    this.deathArc = arc;
+  }
+
   update(pivot: THREE.Object3D, time: number, state: CharPoseState, dt: number): void {
     const k = clamp(dt * 7, 0, 1);
     if (state === 'dead') {
-      pivot.rotation.x = lerp(pivot.rotation.x, -Math.PI * 0.47, k);
-      pivot.rotation.z = lerp(pivot.rotation.z, 0.12, k);
+      const sx = this.deathDirSet ? this.deathSweepX : 0;
+      const sy = this.deathDirSet ? this.deathSweepY : 0;
+      const sz = this.deathDirSet ? this.deathSweepZ : -1;
+      const isOver = this.deathDirSet && (this.deathArc === 'overhead' || this.deathArc === 'dfa' || sy < -0.52);
+      const isSide =
+        this.deathDirSet &&
+        !isOver &&
+        (this.deathArc === 'lowsweep' || (Math.abs(sx) > 0.42 && Math.abs(sz) < 0.80));
+      let dstRx = -Math.PI * 0.47;
+      let dstRy = this.deathDirSet ? sx * 0.42 : 0;
+      let dstRz = this.deathDirSet ? -sx * 0.30 : 0.12;
+      if (isOver) {
+        dstRx = Math.PI * 0.46;
+        dstRy = sx * 0.25;
+        dstRz = -sx * 0.22;
+      } else if (isSide) {
+        const dirSign = sx >= 0 ? 1 : -1;
+        dstRx = -0.22 + sz * 0.22;
+        dstRy = dirSign * 0.48;
+        dstRz = -dirSign * Math.PI * 0.46;
+      }
+      pivot.rotation.x = lerp(pivot.rotation.x, dstRx, k);
+      pivot.rotation.y = lerp(pivot.rotation.y, dstRy, k);
+      pivot.rotation.z = lerp(pivot.rotation.z, dstRz, k);
       pivot.position.y = lerp(pivot.position.y, 0.14, k);
       this.lastState = state;
       return;
@@ -144,12 +191,17 @@ export class RigidMotion {
     const w = this.walkW;
     const breathe = Math.sin(time * 2.4) * 0.008;
     const rc = this.recoil * this.recoil;
+    const hitOver = this.hitArc === 'overhead' || this.hitArc === 'dfa' || this.hitSweepY < -0.52;
+    const hitUpper = this.hitArc === 'uppercut' || this.hitSweepY > 0.52;
+    const hitDrop = hitOver ? -0.16 * rc : hitUpper ? 0.05 * rc : -0.03 * rc;
+    const hitPitch = hitOver ? 0.36 * rc : hitUpper ? -0.36 * rc : clamp(this.hitSweepZ * 0.30 - 0.12, -0.36, 0.26) * rc;
 
-    pivot.position.y = (0.5 - 0.5 * Math.cos(this.phase * 2)) * this.bob * w + breathe * (1 - w) - rc * 0.03;
-    pivot.position.z = -rc * 0.12;
-    pivot.rotation.z = Math.sin(this.phase) * this.sway * w + rc * 0.1 * Math.sin(time * 17);
-    pivot.rotation.y = Math.sin(this.phase) * 0.045 * w;
-    pivot.rotation.x = this.lean * w - rc * 0.3 - this.kick * 0.045 + Math.sin(time * 2.4 + 0.6) * 0.006;
+    pivot.position.x = this.hitSweepX * 0.07 * rc;
+    pivot.position.y = (0.5 - 0.5 * Math.cos(this.phase * 2)) * this.bob * w + breathe * (1 - w) + hitDrop;
+    pivot.position.z = clamp(this.hitSweepZ * 0.12 - 0.04, -0.14, 0.10) * rc;
+    pivot.rotation.z = Math.sin(this.phase) * this.sway * w - this.hitSweepX * 0.24 * rc;
+    pivot.rotation.y = Math.sin(this.phase) * 0.045 * w + this.hitSweepX * 0.38 * rc;
+    pivot.rotation.x = this.lean * w + hitPitch - this.kick * 0.045 + Math.sin(time * 2.4 + 0.6) * 0.006;
   }
 }
 
@@ -699,6 +751,32 @@ export class InquisitorSkin {
     this.ready = true;
   }
 
+  triggerDirectionalHit(localSweepX: number, localSweepY: number, localSweepZ: number, arc = ''): void {
+    this.recoil = 1;
+    this.hitSweepX = clamp(localSweepX, -1, 1);
+    this.hitSweepY = clamp(localSweepY, -1, 1);
+    this.hitSweepZ = clamp(localSweepZ, -1, 1);
+    this.hitArc = arc;
+    if (this.hasPoseSnap) {
+      for (let i = 0; i < this.controlledBones.length; i++) {
+        const b = this.controlledBones[i];
+        const dst = this.prevQuats.get(b);
+        const src = this.lastOutQuats.get(b);
+        if (dst && src) dst.copy(src);
+      }
+      this.blendDur = 0.07;
+      this.blendT = 0.07;
+    }
+  }
+
+  triggerDirectionalDeath(localSweepX: number, localSweepY: number, localSweepZ: number, arc = ''): void {
+    this.deathDirSet = true;
+    this.deathSweepX = clamp(localSweepX, -1, 1);
+    this.deathSweepY = clamp(localSweepY, -1, 1);
+    this.deathSweepZ = clamp(localSweepZ, -1, 1);
+    this.deathArc = arc;
+  }
+
   syncPose(time: number, state: CharPoseState, dt = 0.016): void {
     if (state !== this.lastState) {
       if (this.hasPoseSnap) {
@@ -712,6 +790,10 @@ export class InquisitorSkin {
         this.blendT = this.blendDur;
       }
       if (state === 'hit') this.recoil = 1;
+      if (state !== 'dead' && this.lastState === 'dead') {
+        this.deathDirSet = false;
+        this.deadW = 0;
+      }
       this.stateT = 0;
       this.lastState = state;
     }
@@ -733,24 +815,85 @@ export class InquisitorSkin {
     this.saberGroup.visible = state !== 'dead';
 
     if (state === 'dead') {
-      this.bodyPivot.rotation.x = lerp(this.bodyPivot.rotation.x, -Math.PI * 0.47, clamp(dt * 7, 0, 1));
-      this.bodyPivot.position.y = lerp(this.bodyPivot.position.y, 0.16, clamp(dt * 7, 0, 1));
+      const k = clamp(dt * 7, 0, 1);
+      this.deadW = lerp(this.deadW, 1, k);
+      const d = this.deadW;
+      const sx = this.deathDirSet ? this.deathSweepX : 0;
+      const sy = this.deathDirSet ? this.deathSweepY : 0;
+      const sz = this.deathDirSet ? this.deathSweepZ : -1;
+      const isOver = this.deathDirSet && (this.deathArc === 'overhead' || this.deathArc === 'dfa' || sy < -0.52);
+      const isSide =
+        this.deathDirSet &&
+        !isOver &&
+        (this.deathArc === 'lowsweep' || (Math.abs(sx) > 0.42 && Math.abs(sz) < 0.80));
+      const isUpper = this.deathDirSet && (this.deathArc === 'uppercut' || sy > 0.52);
+      const dirSign = sx >= 0 ? 1 : -1;
+
+      let dstRx = -Math.PI * 0.47;
+      let dstRy = this.deathDirSet ? sx * 0.44 : 0;
+      let dstRz = this.deathDirSet ? -sx * 0.30 : 0.10;
+      let dstY = 0.16;
+      if (isOver) {
+        dstRx = Math.PI * 0.46;
+        dstRy = sx * 0.26;
+        dstRz = -sx * 0.22;
+        dstY = 0.14;
+      } else if (isSide) {
+        dstRx = -0.24 + sz * 0.22;
+        dstRy = dirSign * 0.50;
+        dstRz = -dirSign * Math.PI * 0.45;
+        dstY = 0.15;
+      }
+      this.bodyPivot.rotation.x = lerp(this.bodyPivot.rotation.x, dstRx, k);
+      this.bodyPivot.rotation.y = lerp(this.bodyPivot.rotation.y, dstRy, k);
+      this.bodyPivot.rotation.z = lerp(this.bodyPivot.rotation.z, dstRz, k);
+      this.bodyPivot.position.y = lerp(this.bodyPivot.position.y, dstY, k);
+
+      // Articulated limp death sprawl on Frostbite bones (no rigid plank!)
+      if (this.ready && this.model) {
+        for (let i = 0; i < this.controlledBones.length; i++) {
+          const b = this.controlledBones[i];
+          const rq = this.restQuats.get(b);
+          if (rq) b.quaternion.copy(rq);
+        }
+        this.bodyPivot.updateMatrixWorld(true);
+        applyBoneBodyEuler(this.spineA, this.restQuats.get(this.spineA!), this.bodyPivot, (isOver ? -0.14 : isUpper ? -0.18 : 0.16) * d, sx * 0.22 * d, -sx * 0.18 * d);
+        applyBoneBodyEuler(this.spineB, this.restQuats.get(this.spineB!), this.bodyPivot, (isOver ? -0.14 : isUpper ? -0.16 : 0.14) * d, sx * 0.18 * d, 0);
+        applyBoneBodyEuler(this.headBone, this.restQuats.get(this.headBone!), this.bodyPivot, (isOver ? -0.28 : isUpper ? -0.35 : 0.28) * d, dirSign * 0.48 * d, -dirSign * 0.24 * d);
+        aimBoneBodyDir(this.lThigh, this.lKnee, this.bodyPivot, _poseDir.set(0.22 * dirSign, -0.78, 0.58), d);
+        aimBoneBodyDir(this.lKnee, this.lAnkle, this.bodyPivot, _poseDir.set(0.16, -0.82, isOver ? -0.54 : -0.38), d);
+        aimBoneBodyDir(this.rThigh, this.rKnee, this.bodyPivot, _poseDir.set(-0.20 * dirSign, -0.86, 0.44), d);
+        aimBoneBodyDir(this.rKnee, this.rAnkle, this.bodyPivot, _poseDir.set(-0.14, -0.88, isOver ? -0.46 : -0.28), d);
+        aimBoneBodyDir(this.rShoulder, this.rElbow, this.bodyPivot, _poseDir.set(-0.74, isOver ? -0.28 : -0.58, isOver ? 0.62 : 0.34), d);
+        aimBoneBodyDir(this.rElbow, this.rWrist, this.bodyPivot, _poseDir.set(-0.48, -0.35, 0.80), d);
+        aimBoneBodyDir(this.lShoulder, this.lElbow, this.bodyPivot, _poseDir.set(0.72, isOver ? -0.32 : -0.54, isOver ? 0.60 : 0.38), d);
+        aimBoneBodyDir(this.lElbow, this.lWrist, this.bodyPivot, _poseDir.set(0.42, -0.32, 0.84), d);
+      }
       return;
     }
 
     const w = this.walkW;
     const rc = this.recoil * this.recoil;
+    const hitOver = this.hitArc === 'overhead' || this.hitArc === 'dfa' || this.hitSweepY < -0.52;
+    const hitUpper = this.hitArc === 'uppercut' || this.hitSweepY > 0.52;
+    const hitLow = this.hitArc === 'lowsweep';
+    const hitDrop = hitOver ? -0.18 * rc : hitUpper ? 0.055 * rc : hitLow ? -0.11 * rc : -0.03 * rc;
+    const hitPitch = hitOver ? 0.36 * rc : hitUpper ? -0.38 * rc : hitLow ? 0.20 * rc : clamp(this.hitSweepZ * 0.30 - 0.14, -0.34, 0.24) * rc;
+    const hitYaw = this.hitSweepX * 0.54 * rc;
+    const hitRoll = -this.hitSweepX * 0.26 * rc;
+
     const stride = Math.sin(this.phase) * w;
     const cosPh = Math.cos(this.phase);
-    this.bodyPivot.rotation.x = lerp(this.bodyPivot.rotation.x, 0.05 * w - rc * 0.28, clamp(dt * 8, 0, 1));
-    this.bodyPivot.rotation.z = lerp(this.bodyPivot.rotation.z, stride * 0.04 + rc * 0.08 * Math.sin(time * 16), clamp(dt * 8, 0, 1));
-    this.bodyPivot.position.x = lerp(this.bodyPivot.position.x, cosPh * 0.032 * w, clamp(dt * 10, 0, 1));
+    this.bodyPivot.rotation.x = lerp(this.bodyPivot.rotation.x, 0.05 * w + hitPitch * 0.72, clamp(dt * 10, 0, 1));
+    this.bodyPivot.rotation.y = lerp(this.bodyPivot.rotation.y, hitYaw * 0.35, clamp(dt * 10, 0, 1));
+    this.bodyPivot.rotation.z = lerp(this.bodyPivot.rotation.z, stride * 0.04 + hitRoll * 0.65, clamp(dt * 10, 0, 1));
+    this.bodyPivot.position.x = lerp(this.bodyPivot.position.x, cosPh * 0.032 * w + this.hitSweepX * 0.08 * rc, clamp(dt * 12, 0, 1));
     this.bodyPivot.position.y = lerp(
       this.bodyPivot.position.y,
-      (0.5 - 0.5 * Math.cos(this.phase * 2)) * 0.068 * w + Math.sin(time * 2.5) * 0.012 * (1 - w) - rc * 0.03,
-      clamp(dt * 10, 0, 1),
+      (0.5 - 0.5 * Math.cos(this.phase * 2)) * 0.068 * w + Math.sin(time * 2.5) * 0.012 * (1 - w) + hitDrop,
+      clamp(dt * 12, 0, 1),
     );
-    this.bodyPivot.position.z = lerp(this.bodyPivot.position.z, -rc * 0.14, clamp(dt * 10, 0, 1));
+    this.bodyPivot.position.z = lerp(this.bodyPivot.position.z, clamp(this.hitSweepZ * 0.12 - 0.05, -0.16, 0.10) * rc, clamp(dt * 12, 0, 1));
 
     if (!this.ready || !this.model) {
       this.saberGroup.rotation.x = state.startsWith('attack') ? 0.35 + swingCurve(this.stateT, 0.9, 0.62) * 1.1 : 0.35;
@@ -788,23 +931,29 @@ export class InquisitorSkin {
       spinePitch = -0.06 * snap;
       spineYaw = 0.28 * snap;
     } else if (state === 'hit') {
-      spinePitch = -0.34 * (0.4 + 0.6 * rc);
-      spineYaw = 0.24;
-      spineRoll = -0.14;
+      const hScale = 0.35 + 0.65 * rc;
+      spinePitch = hitOver ? 0.42 * hScale : hitUpper ? -0.44 * hScale : hitLow ? 0.26 * hScale : clamp(this.hitSweepZ * 0.36 - 0.16, -0.42, 0.32) * hScale;
+      spineYaw = this.hitSweepX * 0.64 * hScale;
+      spineRoll = -this.hitSweepX * 0.30 * hScale;
+    }
+    if (state !== 'hit' && rc > 0.01) {
+      spinePitch += hitPitch * 0.85;
+      spineYaw += hitYaw * 0.78;
+      spineRoll += hitRoll * 0.75;
     }
 
-    applyBoneBodyEuler(this.hipBone, this.restQuats.get(this.hipBone!), this.bodyPivot, 0, stride * 0.14, -counter * 0.04);
+    applyBoneBodyEuler(this.hipBone, this.restQuats.get(this.hipBone!), this.bodyPivot, hitLow ? 0.18 * rc : 0, stride * 0.14 + hitYaw * 0.25, -counter * 0.04 + hitRoll * 0.35);
     applyBoneBodyEuler(this.spineA, this.restQuats.get(this.spineA!), this.bodyPivot, spinePitch * 0.35, spineYaw * 0.35, spineRoll * 0.35);
     applyBoneBodyEuler(this.spineB, this.restQuats.get(this.spineB!), this.bodyPivot, spinePitch * 0.45, spineYaw * 0.45, spineRoll * 0.45);
     applyBoneBodyEuler(this.spineC, this.restQuats.get(this.spineC!), this.bodyPivot, spinePitch * 0.2, spineYaw * 0.2, 0);
-    applyBoneBodyEuler(this.neckB, this.restQuats.get(this.neckB!), this.bodyPivot, 0, stride * 0.04, 0);
+    applyBoneBodyEuler(this.neckB, this.restQuats.get(this.neckB!), this.bodyPivot, (hitOver ? 0.18 : hitUpper ? -0.22 : 0) * rc, stride * 0.04 + hitYaw * 0.35, hitRoll * 0.25);
     applyBoneBodyEuler(
       this.headBone,
       this.restQuats.get(this.headBone!),
       this.bodyPivot,
-      state === 'hit' ? 0.20 * rc : Math.sin(time * 1.9) * 0.03,
-      state === 'hit' ? -0.18 : stride * 0.06 + Math.sin(time * 1.1) * 0.08,
-      state === 'hit' ? 0.08 : 0,
+      (state === 'hit' || rc > 0.01) ? (hitOver ? 0.34 : hitUpper ? -0.42 : -hitPitch * 0.4) * rc : Math.sin(time * 1.9) * 0.03,
+      (state === 'hit' || rc > 0.01) ? hitYaw * 0.85 : stride * 0.06 + Math.sin(time * 1.1) * 0.08,
+      (state === 'hit' || rc > 0.01) ? hitRoll * 0.45 : 0,
     );
 
     // Legs + natural ankle heel-strike / toe-off roll
@@ -908,6 +1057,16 @@ export class InquisitorSkin {
   private stateT = 0;
   private lastState: CharPoseState = 'idle';
   private recoil = 0;
+  private hitSweepX = 0;
+  private hitSweepY = 0;
+  private hitSweepZ = -1;
+  private hitArc = '';
+  private deathDirSet = false;
+  private deathSweepX = 0;
+  private deathSweepY = 0;
+  private deathSweepZ = -1;
+  private deathArc = '';
+  private deadW = 0;
   private walkW = 0;
   private phase = 0;
   private spinVel = 3.2;
@@ -1030,6 +1189,16 @@ export class ThrawnSkin {
     }
     protectCustomShaderObject(model);
     this.bodyPivot.add(model);
+  }
+
+  triggerDirectionalHit(localSweepX: number, localSweepY: number, localSweepZ: number, arc = ''): void {
+    this.autoRig?.triggerDirectionalHit(localSweepX, localSweepY, localSweepZ, arc);
+    this.motion.triggerDirectionalHit(localSweepX, localSweepY, localSweepZ, arc);
+  }
+
+  triggerDirectionalDeath(localSweepX: number, localSweepY: number, localSweepZ: number, arc = ''): void {
+    this.autoRig?.triggerDirectionalDeath(localSweepX, localSweepY, localSweepZ, arc);
+    this.motion.triggerDirectionalDeath(localSweepX, localSweepY, localSweepZ, arc);
   }
 
   syncPose(time: number, state: CharPoseState, dt = 0.016): void {
@@ -1155,6 +1324,16 @@ export class ScoutTrooperSkin {
     return this.muzzleAnchor.getWorldPosition(out);
   }
 
+  triggerDirectionalHit(localSweepX: number, localSweepY: number, localSweepZ: number, arc = ''): void {
+    this.autoRig?.triggerDirectionalHit(localSweepX, localSweepY, localSweepZ, arc);
+    this.motion.triggerDirectionalHit(localSweepX, localSweepY, localSweepZ, arc);
+  }
+
+  triggerDirectionalDeath(localSweepX: number, localSweepY: number, localSweepZ: number, arc = ''): void {
+    this.autoRig?.triggerDirectionalDeath(localSweepX, localSweepY, localSweepZ, arc);
+    this.motion.triggerDirectionalDeath(localSweepX, localSweepY, localSweepZ, arc);
+  }
+
   syncPose(time: number, state: CharPoseState, dt = 0.016): void {
     if (this.autoRig) {
       this.autoRig.update(time, mapCharPoseToAutoRig(state), dt, { rifleStyle: 'commando' });
@@ -1239,6 +1418,20 @@ export class DroidEnemySkin {
     if (this.b1Rig) return this.b1Rig.getRightHandWorldPos(out);
     if (this.b2Rig) return this.b2Rig.getRightHandWorldPos(out);
     return this.muzzleAnchor.getWorldPosition(out);
+  }
+
+  triggerDirectionalHit(localSweepX: number, localSweepY: number, localSweepZ: number, arc = ''): void {
+    if (this.slumped) return;
+    this.b1Rig?.triggerDirectionalHit(localSweepX, localSweepY, localSweepZ, arc);
+    this.b2Rig?.triggerDirectionalHit(localSweepX, localSweepY, localSweepZ, arc);
+    this.motion.triggerDirectionalHit(localSweepX, localSweepY, localSweepZ, arc);
+  }
+
+  triggerDirectionalDeath(localSweepX: number, localSweepY: number, localSweepZ: number, arc = ''): void {
+    if (this.slumped) return;
+    this.b1Rig?.triggerDirectionalDeath(localSweepX, localSweepY, localSweepZ, arc);
+    this.b2Rig?.triggerDirectionalDeath(localSweepX, localSweepY, localSweepZ, arc);
+    this.motion.triggerDirectionalDeath(localSweepX, localSweepY, localSweepZ, arc);
   }
 
   syncPose(time: number, state: CharPoseState, dt = 0.016): void {
@@ -2807,6 +3000,16 @@ export class DarthJarJarSkin {
   private leftHandAnchor = new THREE.Object3D();
   private eyeHolder = new THREE.Group();
   private hitRecoil = 0;
+  private hitSweepX = 0;
+  private hitSweepY = 0;
+  private hitSweepZ = -1;
+  private hitArc = '';
+  private deathDirSet = false;
+  private deathSweepX = 0;
+  private deathSweepY = 0;
+  private deathSweepZ = -1;
+  private deathArc = '';
+  private deadW = 0;
   private lastState: CharPoseState = 'idle';
   private stateT = 0;
   private walkW = 0;
@@ -3149,10 +3352,31 @@ export class DarthJarJarSkin {
     this.hasPoseSnap = true;
   }
 
+  triggerDirectionalHit(localSweepX: number, localSweepY: number, localSweepZ: number, arc = ''): void {
+    this.hitRecoil = 1;
+    this.hitSweepX = clamp(localSweepX, -1, 1);
+    this.hitSweepY = clamp(localSweepY, -1, 1);
+    this.hitSweepZ = clamp(localSweepZ, -1, 1);
+    this.hitArc = arc;
+    this.beginPoseCrossfade(0.07);
+  }
+
+  triggerDirectionalDeath(localSweepX: number, localSweepY: number, localSweepZ: number, arc = ''): void {
+    this.deathDirSet = true;
+    this.deathSweepX = clamp(localSweepX, -1, 1);
+    this.deathSweepY = clamp(localSweepY, -1, 1);
+    this.deathSweepZ = clamp(localSweepZ, -1, 1);
+    this.deathArc = arc;
+  }
+
   syncPose(time: number, state: CharPoseState, dt = 0.016): void {
     if (state !== this.lastState || this.kneeling !== this.lastKneeling) {
       this.beginPoseCrossfade(state === 'hit' || state === 'parry' ? 0.09 : 0.15);
       if (state === 'hit') this.hitRecoil = 1;
+      if (state !== 'dead' && this.lastState === 'dead') {
+        this.deathDirSet = false;
+        this.deadW = 0;
+      }
       this.stateT = 0;
       this.lastState = state;
       this.lastKneeling = this.kneeling;
@@ -3175,14 +3399,40 @@ export class DarthJarJarSkin {
     this.saberBlades.scale.set(1, Math.max(0.01, this.bladeExt), 1);
 
     if (state === 'dead') {
-      this.bodyPivot.rotation.x = lerp(this.bodyPivot.rotation.x, -Math.PI * 0.46, clamp(dt * 6, 0, 1));
-      this.bodyPivot.position.y = lerp(this.bodyPivot.position.y, 0.18, clamp(dt * 6, 0, 1));
+      const k = clamp(dt * 6, 0, 1);
+      this.deadW = lerp(this.deadW, 1, k);
+      const sx = this.deathDirSet ? this.deathSweepX : 0;
+      const sy = this.deathDirSet ? this.deathSweepY : 0;
+      const sz = this.deathDirSet ? this.deathSweepZ : -1;
+      const isOver = this.deathDirSet && (this.deathArc === 'overhead' || this.deathArc === 'dfa' || sy < -0.52);
+      const isSide =
+        this.deathDirSet &&
+        !isOver &&
+        (this.deathArc === 'lowsweep' || (Math.abs(sx) > 0.42 && Math.abs(sz) < 0.80));
+      const dirSign = sx >= 0 ? 1 : -1;
+      let dstRx = -Math.PI * 0.46;
+      let dstRy = this.deathDirSet ? sx * 0.40 : 0;
+      let dstRz = this.deathDirSet ? -sx * 0.28 : 0.08;
+      if (isOver) {
+        dstRx = Math.PI * 0.45;
+        dstRy = sx * 0.24;
+        dstRz = -sx * 0.20;
+      } else if (isSide) {
+        dstRx = -0.22 + sz * 0.20;
+        dstRy = dirSign * 0.46;
+        dstRz = -dirSign * Math.PI * 0.44;
+      }
+      this.bodyPivot.rotation.x = lerp(this.bodyPivot.rotation.x, dstRx, k);
+      this.bodyPivot.rotation.y = lerp(this.bodyPivot.rotation.y, dstRy, k);
+      this.bodyPivot.rotation.z = lerp(this.bodyPivot.rotation.z, dstRz, k);
+      this.bodyPivot.position.y = lerp(this.bodyPivot.position.y, 0.18, k);
       this.updateCape(time, state, dt);
       return;
     }
 
     if (this.kneeling) {
       this.bodyPivot.rotation.x = lerp(this.bodyPivot.rotation.x, 0.16, clamp(dt * 6, 0, 1));
+      this.bodyPivot.rotation.y = lerp(this.bodyPivot.rotation.y, 0, clamp(dt * 6, 0, 1));
       this.bodyPivot.position.y = lerp(this.bodyPivot.position.y, -0.44, clamp(dt * 6, 0, 1));
       this.bodyPivot.rotation.z = lerp(this.bodyPivot.rotation.z, 0, clamp(dt * 6, 0, 1));
       if (this.ready) {
@@ -3210,26 +3460,34 @@ export class DarthJarJarSkin {
     const ph = this.stridePhase;
     const rc = this.hitRecoil * this.hitRecoil;
     const cosPh = Math.cos(ph);
+    const hitOver = this.hitArc === 'overhead' || this.hitArc === 'dfa' || this.hitSweepY < -0.52;
+    const hitUpper = this.hitArc === 'uppercut' || this.hitSweepY > 0.52;
+    const hitLow = this.hitArc === 'lowsweep';
+    const hitDrop = hitOver ? -0.18 * rc : hitUpper ? 0.06 * rc : hitLow ? -0.11 * rc : -0.05 * rc;
+    const hitPitch = hitOver ? 0.36 * rc : hitUpper ? -0.40 * rc : hitLow ? 0.22 * rc : clamp(this.hitSweepZ * 0.30 - 0.16, -0.36, 0.24) * rc;
+    const hitYaw = this.hitSweepX * 0.54 * rc;
+    const hitRoll = -this.hitSweepX * 0.28 * rc;
 
-    // Agile drunken-master body sway + smooth double-frequency stride bob & lateral hip shift
+    // Agile drunken-master body sway + smooth double-frequency stride bob & directional saber hit flinch
     const drunkSway = Math.sin(time * 3.1) * 0.075 + Math.cos(time * 5.7) * 0.035;
     this.bodyPivot.rotation.x = lerp(
       this.bodyPivot.rotation.x,
-      state === 'leap' ? 0.28 : 0.05 * w - rc * 0.32,
-      clamp(dt * 8, 0, 1),
-    );
-    this.bodyPivot.rotation.z = lerp(
-      this.bodyPivot.rotation.z,
-      drunkSway * (0.7 + 0.7 * w) + Math.sin(ph) * 0.05 * w + rc * 0.12 * Math.sin(time * 15),
-      clamp(dt * 8, 0, 1),
-    );
-    this.bodyPivot.position.x = lerp(this.bodyPivot.position.x, cosPh * 0.036 * w, clamp(dt * 10, 0, 1));
-    this.bodyPivot.position.y = lerp(
-      this.bodyPivot.position.y,
-      (0.5 - 0.5 * Math.cos(ph * 2)) * 0.092 * w + Math.sin(time * 2.8) * 0.022 * (1 - w) - rc * 0.05,
+      state === 'leap' ? 0.28 : 0.05 * w + hitPitch * 0.72,
       clamp(dt * 10, 0, 1),
     );
-    this.bodyPivot.position.z = lerp(this.bodyPivot.position.z, -rc * 0.18, clamp(dt * 10, 0, 1));
+    this.bodyPivot.rotation.y = lerp(this.bodyPivot.rotation.y, hitYaw * 0.35, clamp(dt * 10, 0, 1));
+    this.bodyPivot.rotation.z = lerp(
+      this.bodyPivot.rotation.z,
+      drunkSway * (0.7 + 0.7 * w) + Math.sin(ph) * 0.05 * w + hitRoll * 0.65,
+      clamp(dt * 10, 0, 1),
+    );
+    this.bodyPivot.position.x = lerp(this.bodyPivot.position.x, cosPh * 0.036 * w + this.hitSweepX * 0.09 * rc, clamp(dt * 12, 0, 1));
+    this.bodyPivot.position.y = lerp(
+      this.bodyPivot.position.y,
+      (0.5 - 0.5 * Math.cos(ph * 2)) * 0.092 * w + Math.sin(time * 2.8) * 0.022 * (1 - w) + hitDrop,
+      clamp(dt * 12, 0, 1),
+    );
+    this.bodyPivot.position.z = lerp(this.bodyPivot.position.z, clamp(this.hitSweepZ * 0.14 - 0.06, -0.18, 0.11) * rc, clamp(dt * 12, 0, 1));
 
     if (!this.ready || !this.model) {
       this.saberGroup.rotation.x = state.startsWith('attack') ? 0.45 + swingCurve(this.stateT, 0.86, 0.62) * 1.2 : 0.45;
@@ -3272,23 +3530,29 @@ export class DarthJarJarSkin {
       spine2Pitch = -0.08 * snap;
       spine2Yaw = 0.34 * snap;
     } else if (state === 'hit') {
-      spine2Pitch = -0.34 * (0.4 + 0.6 * rc);
-      spine2Yaw = 0.26;
-      spine2Roll = -0.16;
+      const hScale = 0.35 + 0.65 * rc;
+      spine2Pitch = hitOver ? 0.42 * hScale : hitUpper ? -0.44 * hScale : hitLow ? 0.24 * hScale : clamp(this.hitSweepZ * 0.34 - 0.18, -0.42, 0.30) * hScale;
+      spine2Yaw = this.hitSweepX * 0.64 * hScale;
+      spine2Roll = -this.hitSweepX * 0.32 * hScale;
+    }
+    if (state !== 'hit' && rc > 0.01) {
+      spine2Pitch += hitPitch * 0.82;
+      spine2Yaw += hitYaw * 0.78;
+      spine2Roll += hitRoll * 0.72;
     }
 
-    applyBoneBodyEuler(this.hips, this.restQuats.get(this.hips!), this.bodyPivot, 0, stride * 0.16, -counter * 0.05);
-    applyBoneBodyEuler(this.spine, this.restQuats.get(this.spine!), this.bodyPivot, breathe * 0.6 + 0.04 * w, drunkSway * 0.8 - stride * 0.1, drunkSway * 0.5);
-    applyBoneBodyEuler(this.spine1, this.restQuats.get(this.spine1!), this.bodyPivot, breathe, -stride * 0.12, 0);
+    applyBoneBodyEuler(this.hips, this.restQuats.get(this.hips!), this.bodyPivot, hitLow ? 0.18 * rc : 0, stride * 0.16 + hitYaw * 0.25, -counter * 0.05 + hitRoll * 0.35);
+    applyBoneBodyEuler(this.spine, this.restQuats.get(this.spine!), this.bodyPivot, breathe * 0.6 + 0.04 * w + hitPitch * 0.35, drunkSway * 0.8 - stride * 0.1 + hitYaw * 0.35, drunkSway * 0.5 + hitRoll * 0.35);
+    applyBoneBodyEuler(this.spine1, this.restQuats.get(this.spine1!), this.bodyPivot, breathe + hitPitch * 0.35, -stride * 0.12 + hitYaw * 0.35, hitRoll * 0.25);
     applyBoneBodyEuler(this.spine2, this.restQuats.get(this.spine2!), this.bodyPivot, spine2Pitch, spine2Yaw, spine2Roll);
-    applyBoneBodyEuler(this.neck, this.restQuats.get(this.neck!), this.bodyPivot, -0.03 * w, stride * 0.08, 0);
+    applyBoneBodyEuler(this.neck, this.restQuats.get(this.neck!), this.bodyPivot, -0.03 * w + (hitOver ? 0.18 : hitUpper ? -0.22 : 0) * rc, stride * 0.08 + hitYaw * 0.35, hitRoll * 0.25);
     applyBoneBodyEuler(
       this.head,
       this.restQuats.get(this.head!),
       this.bodyPivot,
-      state === 'hit' ? 0.20 * rc : -0.05 + Math.sin(time * 2.2) * 0.05,
-      state === 'hit' ? -0.20 : Math.sin(time * 1.7) * 0.14,
-      state === 'hit' ? 0.10 : drunkSway * 0.6,
+      (state === 'hit' || rc > 0.01) ? (hitOver ? 0.36 : hitUpper ? -0.44 : -hitPitch * 0.42) * rc : -0.05 + Math.sin(time * 2.2) * 0.05,
+      (state === 'hit' || rc > 0.01) ? hitYaw * 0.85 : Math.sin(time * 1.7) * 0.14,
+      (state === 'hit' || rc > 0.01) ? hitRoll * 0.48 : drunkSway * 0.6,
     );
 
     // Legs + natural foot/ankle heel-strike & toe-off pitch (plus dynamic leap tuck)

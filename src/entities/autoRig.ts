@@ -594,6 +594,15 @@ export class AutoRigController {
   private signalW = 0;
   private recoil = 0;
   private hitRecoil = 0;
+  private hitSweepX = 0;
+  private hitSweepY = 0;
+  private hitSweepZ = -1;
+  private hitArc = '';
+  private deathDirSet = false;
+  private deathSweepX = 0;
+  private deathSweepY = 0;
+  private deathSweepZ = -1;
+  private deathArc = '';
   private phase = 0;
   private stateT = 0;
   private lastState: AutoRigState = 'idle';
@@ -679,6 +688,30 @@ export class AutoRigController {
   /** Trigger a hit-stagger impulse. */
   triggerHit(): void {
     this.hitRecoil = 1;
+    this.hitSweepX = 0;
+    this.hitSweepY = 0;
+    this.hitSweepZ = -1;
+    this.hitArc = '';
+  }
+
+  /** Trigger a directional saber/melee hit stagger in body space (+X left, +Y up, +Z fwd). */
+  triggerDirectionalHit(localSweepX: number, localSweepY: number, localSweepZ: number, arc = ''): void {
+    this.hitRecoil = 1;
+    this.hitSweepX = clamp(localSweepX, -1, 1);
+    this.hitSweepY = clamp(localSweepY, -1, 1);
+    this.hitSweepZ = clamp(localSweepZ, -1, 1);
+    this.hitArc = arc;
+    this.beginPoseCrossfade(0.06);
+  }
+
+  /** Lock directional death collapse orientation in body space (+X left, +Y up, +Z fwd). */
+  triggerDirectionalDeath(localSweepX: number, localSweepY: number, localSweepZ: number, arc = ''): void {
+    this.deathDirSet = true;
+    this.deathSweepX = clamp(localSweepX, -1, 1);
+    this.deathSweepY = clamp(localSweepY, -1, 1);
+    this.deathSweepZ = clamp(localSweepZ, -1, 1);
+    this.deathArc = arc;
+    this.beginPoseCrossfade(0.10);
   }
 
   /** Trigger a crisp Republic Commando tactical left-hand order signal (keeps DC-17m braced in right hand). */
@@ -916,22 +949,79 @@ export class AutoRigController {
     if (this.hips) this.hips.position.copy(this.hipsRestPos);
     this.root.updateMatrixWorld(true);
 
-    // Dead / DBNO collapse pose
+    // Dead / DBNO collapse pose (directional when killed by saber/melee, default backward otherwise)
     if (this.deadW > 0.02) {
       const d = this.deadW;
-      if (this.hips) {
-        this.hips.position.y = lerp(this.hipsRestPos.y, 0.14 * this.height, d);
-        this.hips.position.z = -0.18 * this.height * d;
+      const sx = this.deathDirSet ? this.deathSweepX : 0;
+      const sy = this.deathDirSet ? this.deathSweepY : 0;
+      const sz = this.deathDirSet ? this.deathSweepZ : -1;
+      const isOver = this.deathDirSet && (this.deathArc === 'overhead' || this.deathArc === 'dfa' || sy < -0.52);
+      const isSide =
+        this.deathDirSet &&
+        !isOver &&
+        (this.deathArc === 'lowsweep' || (Math.abs(sx) > 0.42 && Math.abs(sz) < 0.80));
+      const isUpper = this.deathDirSet && (this.deathArc === 'uppercut' || sy > 0.52);
+
+      if (isOver) {
+        // Overhead cleave / DFA slam: face-down crumpled collapse
+        const twist = sx * 0.28;
+        if (this.hips) {
+          this.hips.position.x = this.hipsRestPos.x + sx * 0.08 * this.height * d;
+          this.hips.position.y = lerp(this.hipsRestPos.y, 0.13 * this.height, d);
+          this.hips.position.z = 0.22 * this.height * d;
+        }
+        applyBoneBodyEuler(this.hips, this.restQuats.get(this.hips!), this.root, Math.PI * 0.46 * d, twist * d, -twist * 0.7 * d);
+        applyBoneBodyEuler(this.spine, this.restQuats.get(this.spine!), this.root, -0.18 * d, twist * 0.5 * d, 0);
+        applyBoneBodyEuler(this.head, this.restQuats.get(this.head!), this.root, -0.28 * d, (sx >= 0 ? 0.55 : -0.55) * d, 0);
+        aimBoneBodyDir(this.thighL, this.shinL, this.root, _vDir.set(0.18, -0.74, 0.64), d);
+        aimBoneBodyDir(this.shinL, this.footL, this.root, _vDir.set(0.14, -0.46, -0.88), d);
+        aimBoneBodyDir(this.thighR, this.shinR, this.root, _vDir.set(-0.20, -0.78, 0.59), d);
+        aimBoneBodyDir(this.shinR, this.footR, this.root, _vDir.set(-0.14, -0.50, -0.86), d);
+        aimBoneBodyDir(this.armL, this.foreArmL, this.root, _vDir.set(0.54, -0.32, 0.78), d);
+        aimBoneBodyDir(this.armR, this.foreArmR, this.root, _vDir.set(-0.56, -0.28, 0.78), d);
+      } else if (isSide) {
+        // Lateral slash / low sweep: roll sideways along cut direction (+X = left -> -roll tilts top toward +X)
+        const dirSign = sx >= 0 ? 1 : -1;
+        if (this.hips) {
+          this.hips.position.x = this.hipsRestPos.x + dirSign * 0.18 * this.height * d;
+          this.hips.position.y = lerp(this.hipsRestPos.y, 0.14 * this.height, d);
+          this.hips.position.z = sz * 0.12 * this.height * d;
+        }
+        applyBoneBodyEuler(
+          this.hips,
+          this.restQuats.get(this.hips!),
+          this.root,
+          (-0.28 + sz * 0.24) * d,
+          dirSign * 0.52 * d,
+          -dirSign * 1.22 * d,
+        );
+        applyBoneBodyEuler(this.spine, this.restQuats.get(this.spine!), this.root, 0.24 * d, dirSign * 0.26 * d, dirSign * 0.22 * d);
+        applyBoneBodyEuler(this.head, this.restQuats.get(this.head!), this.root, 0.30 * d, dirSign * 0.48 * d, -dirSign * 0.30 * d);
+        aimBoneBodyDir(this.thighL, this.shinL, this.root, _vDir.set(0.28 * dirSign, -0.68, 0.68), d);
+        aimBoneBodyDir(this.shinL, this.footL, this.root, _vDir.set(0.20 * dirSign, -0.76, -0.60), d);
+        aimBoneBodyDir(this.thighR, this.shinR, this.root, _vDir.set(-0.22 * dirSign, -0.78, 0.58), d);
+        aimBoneBodyDir(this.shinR, this.footR, this.root, _vDir.set(-0.14 * dirSign, -0.84, -0.50), d);
+        aimBoneBodyDir(this.armL, this.foreArmL, this.root, _vDir.set(0.72, -0.52, 0.45), d);
+        aimBoneBodyDir(this.armR, this.foreArmR, this.root, _vDir.set(-0.68, -0.62, 0.38), d);
+      } else {
+        // Thrust / uppercut / backward blast collapse with directional yaw & roll twist
+        const sideRoll = this.deathDirSet ? -sx * 0.32 : 0.14;
+        const sideYaw = this.deathDirSet ? sx * 0.44 : 0;
+        if (this.hips) {
+          this.hips.position.x = this.hipsRestPos.x + sx * 0.10 * this.height * d;
+          this.hips.position.y = lerp(this.hipsRestPos.y, 0.14 * this.height, d);
+          this.hips.position.z = -0.18 * this.height * d;
+        }
+        applyBoneBodyEuler(this.hips, this.restQuats.get(this.hips!), this.root, -Math.PI * 0.46 * d, sideYaw * d, sideRoll * d);
+        applyBoneBodyEuler(this.spine, this.restQuats.get(this.spine!), this.root, (isUpper ? -0.22 : 0.18) * d, sideYaw * 0.35 * d, -sideRoll * 0.4 * d);
+        applyBoneBodyEuler(this.head, this.restQuats.get(this.head!), this.root, (isUpper ? -0.34 : 0.25) * d, (this.deathDirSet ? sx * 0.52 : 0.22) * d, 0);
+        aimBoneBodyDir(this.thighL, this.shinL, this.root, _vDir.set(0.16 + sx * 0.12, -0.82, 0.54), d);
+        aimBoneBodyDir(this.shinL, this.footL, this.root, _vDir.set(0.12, -0.92, -0.35), d);
+        aimBoneBodyDir(this.thighR, this.shinR, this.root, _vDir.set(-0.22 + sx * 0.10, -0.88, 0.40), d);
+        aimBoneBodyDir(this.shinR, this.footR, this.root, _vDir.set(-0.18, -0.95, -0.25), d);
+        aimBoneBodyDir(this.armL, this.foreArmL, this.root, _vDir.set(0.68, -0.64, 0.34), d);
+        aimBoneBodyDir(this.armR, this.foreArmR, this.root, _vDir.set(-0.70, -0.58, 0.38), d);
       }
-      applyBoneBodyEuler(this.hips, this.restQuats.get(this.hips!), this.root, -Math.PI * 0.46 * d, 0, 0.14 * d);
-      applyBoneBodyEuler(this.spine, this.restQuats.get(this.spine!), this.root, 0.18 * d, 0, -0.08 * d);
-      applyBoneBodyEuler(this.head, this.restQuats.get(this.head!), this.root, 0.25 * d, 0.22 * d, 0);
-      aimBoneBodyDir(this.thighL, this.shinL, this.root, _vDir.set(0.16, -0.82, 0.54), d);
-      aimBoneBodyDir(this.shinL, this.footL, this.root, _vDir.set(0.12, -0.92, -0.35), d);
-      aimBoneBodyDir(this.thighR, this.shinR, this.root, _vDir.set(-0.22, -0.88, 0.40), d);
-      aimBoneBodyDir(this.shinR, this.footR, this.root, _vDir.set(-0.18, -0.95, -0.25), d);
-      aimBoneBodyDir(this.armL, this.foreArmL, this.root, _vDir.set(0.65, -0.68, 0.32), d);
-      aimBoneBodyDir(this.armR, this.foreArmR, this.root, _vDir.set(-0.68, -0.62, 0.36), d);
       if (this.hasWings) {
         applyBoneBodyEuler(this.wingL, this.restQuats.get(this.wingL!), this.root, 0, -0.4 * d, -0.3 * d);
         applyBoneBodyEuler(this.wingR, this.restQuats.get(this.wingR!), this.root, 0, 0.4 * d, 0.3 * d);
@@ -950,6 +1040,27 @@ export class AutoRigController {
     const liftR = Math.pow(Math.max(0, cosPh), 0.85) * w;
     const breathe = Math.sin(t * 2.5) * 0.028;
 
+    // Directional hit reaction terms in body space (+X left, +Y up, +Z fwd)
+    const hitOver = this.hitArc === 'overhead' || this.hitArc === 'dfa' || this.hitSweepY < -0.52;
+    const hitUpper = this.hitArc === 'uppercut' || this.hitSweepY > 0.52;
+    const hitLow = this.hitArc === 'lowsweep';
+    const hitDropY = hitOver
+      ? -0.14 * this.height * rc
+      : hitUpper
+        ? 0.045 * this.height * rc
+        : hitLow
+          ? -0.09 * this.height * rc
+          : -0.025 * this.height * rc;
+    const hitPitch = hitOver
+      ? 0.44 * rc
+      : hitUpper
+        ? -0.42 * rc
+        : hitLow
+          ? 0.24 * rc
+          : clamp(this.hitSweepZ * 0.36 - 0.14, -0.42, 0.30) * rc;
+    const hitYaw = this.hitSweepX * 0.56 * rc;
+    const hitRoll = -this.hitSweepX * 0.30 * rc;
+
     // 1. Hips smooth double-frequency vertical COG (-cos(2*phase)), lateral weight shift & crouch/kneel drop
     if (this.hips) {
       const smoothBob = (0.5 - 0.5 * Math.cos(this.phase * 2)) * (0.038 + 0.022 * sp) * this.height * w - 0.010 * this.height * w;
@@ -958,10 +1069,13 @@ export class AutoRigController {
       const crouchDrop = -0.14 * this.height * this.crouchW;
       const braceDrop = -0.045 * this.height * this.braceW;
       const feralCrouch = style === 'feral' ? -0.055 * this.height : 0;
-      const latShiftX = cosPh * (0.022 + 0.009 * sp) * this.height * w + this.leanSm * 0.055 * this.height;
+      const latShiftX =
+        cosPh * (0.022 + 0.009 * sp) * this.height * w +
+        this.leanSm * 0.055 * this.height +
+        this.hitSweepX * 0.065 * this.height * rc;
       this.hips.position.x = this.hipsRestPos.x + latShiftX;
-      this.hips.position.y = this.hipsRestPos.y + smoothBob + idleBreathY + kneelDrop + crouchDrop + braceDrop + feralCrouch;
-      this.hips.position.z = -rc * 0.08 * this.height;
+      this.hips.position.y = this.hipsRestPos.y + smoothBob + idleBreathY + kneelDrop + crouchDrop + braceDrop + feralCrouch + hitDropY;
+      this.hips.position.z = clamp(this.hitSweepZ * 0.09 - 0.04, -0.11, 0.08) * this.height * rc;
     }
 
     // 2. Pelvis, Spine, Chest, Neck, Head
@@ -969,27 +1083,35 @@ export class AutoRigController {
       (style === 'feral' ? 0.24 : 0.07 + 0.11 * sp) * w +
       0.24 * this.kneelW +
       0.16 * this.crouchW +
-      0.08 * this.braceW -
-      rc * 0.28 -
+      0.08 * this.braceW +
+      hitPitch -
       kick * 0.05;
-    const hipYaw = stride * (0.12 + 0.06 * sp);
-    const hipRoll = cosPh * 0.045 * w + Math.sin(t * 5.2) * 0.04 * this.braceW - this.leanSm * 0.08;
+    const hipYaw = stride * (0.12 + 0.06 * sp) + hitYaw * 0.35;
+    const hipRoll = cosPh * 0.045 * w + Math.sin(t * 5.2) * 0.04 * this.braceW - this.leanSm * 0.08 + hitRoll * 0.45;
 
     applyBoneBodyEuler(this.hips, this.restQuats.get(this.hips!), this.root, forwardLean * 0.35, hipYaw, hipRoll);
-    applyBoneBodyEuler(this.spine, this.restQuats.get(this.spine!), this.root, forwardLean * 0.45 + breathe * 0.6, -hipYaw * 0.55, -hipRoll * 0.45 + this.leanSm * 0.12);
+    applyBoneBodyEuler(
+      this.spine,
+      this.restQuats.get(this.spine!),
+      this.root,
+      forwardLean * 0.45 + breathe * 0.6,
+      -stride * (0.12 + 0.06 * sp) * 0.55 + hitYaw * 0.48,
+      -hipRoll * 0.35 + this.leanSm * 0.12 + hitRoll * 0.45,
+    );
     applyBoneBodyEuler(
       this.chest,
       this.restQuats.get(this.chest!),
       this.root,
       forwardLean * 0.3 + breathe - kick * 0.08,
-      -hipYaw * 0.55 + (state === 'hologram' ? Math.sin(t * 0.7) * 0.08 : 0),
-      this.leanSm * 0.14,
+      -stride * (0.12 + 0.06 * sp) * 0.55 + hitYaw * 0.52 + (state === 'hologram' ? Math.sin(t * 0.7) * 0.08 : 0),
+      this.leanSm * 0.14 + hitRoll * 0.35,
     );
 
-    const scanYaw = opts.headYaw ?? (state === 'hologram' ? Math.sin(t * 0.9) * 0.16 : Math.sin(t * 1.15) * 0.11);
-    const scanPitch = opts.headPitch ?? (Math.sin(t * 0.85) * 0.05 + rc * 0.18);
-    applyBoneBodyEuler(this.neck, this.restQuats.get(this.neck!), this.root, scanPitch * 0.35, scanYaw * 0.35, -this.leanSm * 0.08);
-    applyBoneBodyEuler(this.head, this.restQuats.get(this.head!), this.root, scanPitch * 0.65, scanYaw * 0.65, -this.leanSm * 0.10);
+    const headHitPitch = hitOver ? 0.34 * rc : hitUpper ? -0.44 * rc : -hitPitch * 0.45;
+    const scanYaw = (opts.headYaw ?? (state === 'hologram' ? Math.sin(t * 0.9) * 0.16 : Math.sin(t * 1.15) * 0.11)) + hitYaw * 0.72;
+    const scanPitch = (opts.headPitch ?? Math.sin(t * 0.85) * 0.05) + headHitPitch;
+    applyBoneBodyEuler(this.neck, this.restQuats.get(this.neck!), this.root, scanPitch * 0.35, scanYaw * 0.35, -this.leanSm * 0.08 + hitRoll * 0.30);
+    applyBoneBodyEuler(this.head, this.restQuats.get(this.head!), this.root, scanPitch * 0.65, scanYaw * 0.65, -this.leanSm * 0.10 + hitRoll * 0.38);
 
     // 3. Legs (Kneeling Bacta revive / LAAT wide stance / Athletic stride with stance extension, swing knee tuck & ankle pitch)
     if (this.kneelW > 0.15) {
@@ -1243,6 +1365,15 @@ export class B1DroidRigController {
   private deadW = 0;
   private recoil = 0;
   private hitRecoil = 0;
+  private hitSweepX = 0;
+  private hitSweepY = 0;
+  private hitSweepZ = -1;
+  private hitArc = '';
+  private deathDirSet = false;
+  private deathSweepX = 0;
+  private deathSweepY = 0;
+  private deathSweepZ = -1;
+  private deathArc = '';
   private phase = 0;
   private lastState: B1PoseState = 'idle';
   private phaseOffset: number;
@@ -1439,6 +1570,28 @@ export class B1DroidRigController {
 
   triggerHit(): void {
     this.hitRecoil = 1;
+    this.hitSweepX = 0;
+    this.hitSweepY = 0;
+    this.hitSweepZ = -1;
+    this.hitArc = '';
+  }
+
+  triggerDirectionalHit(localSweepX: number, localSweepY: number, localSweepZ: number, arc = ''): void {
+    this.hitRecoil = 1;
+    this.hitSweepX = clamp(localSweepX, -1, 1);
+    this.hitSweepY = clamp(localSweepY, -1, 1);
+    this.hitSweepZ = clamp(localSweepZ, -1, 1);
+    this.hitArc = arc;
+    this.beginPoseCrossfade(0.06);
+  }
+
+  triggerDirectionalDeath(localSweepX: number, localSweepY: number, localSweepZ: number, arc = ''): void {
+    this.deathDirSet = true;
+    this.deathSweepX = clamp(localSweepX, -1, 1);
+    this.deathSweepY = clamp(localSweepY, -1, 1);
+    this.deathSweepZ = clamp(localSweepZ, -1, 1);
+    this.deathArc = arc;
+    this.beginPoseCrossfade(0.09);
   }
 
   getRightHandWorldPos(out: THREE.Vector3): THREE.Vector3 {
@@ -1545,19 +1698,41 @@ export class B1DroidRigController {
     if (this.hips) this.hips.position.copy(this.hipsRestPos);
     this.group.updateMatrixWorld(true);
 
-    // Varied stumble-direction death collapse seeded by phaseOffset (backward blast / sideways crumple / forward knee-buckle)
+    // Directional saber/melee death collapse (or varied stumble-direction collapse seeded by phaseOffset for blaster kills)
     if (this.deadW > 0.02) {
       const d = this.deadW;
-      const sideSign = this.deathSeed < 0.5 ? 1 : -1;
-      if (this.deathSeed < 0.36) {
-        // Archetype 1: Dramatic backward blast-stumble
+      const sx = this.deathDirSet ? this.deathSweepX : 0;
+      const sy = this.deathDirSet ? this.deathSweepY : 0;
+      const sz = this.deathDirSet ? this.deathSweepZ : -1;
+      let mode: 'back' | 'side' | 'front';
+      let sideSign: number;
+      if (this.deathDirSet) {
+        if (this.deathArc === 'overhead' || this.deathArc === 'dfa' || sy < -0.52) {
+          mode = 'front';
+        } else if (this.deathArc === 'lowsweep' || (Math.abs(sx) > 0.42 && Math.abs(sz) < 0.80)) {
+          mode = 'side';
+        } else {
+          mode = 'back';
+        }
+        sideSign = sx >= 0 ? 1 : -1;
+      } else {
+        mode = this.deathSeed < 0.36 ? 'back' : this.deathSeed < 0.70 ? 'side' : 'front';
+        sideSign = this.deathSeed < 0.5 ? 1 : -1;
+      }
+
+      if (mode === 'back') {
+        // Archetype 1: Dramatic backward blast-stumble (with directional twist from strike)
+        const yawTwist = this.deathDirSet ? sx * 0.46 : sideSign * 0.24;
+        const rollTwist = this.deathDirSet ? -sx * 0.30 : sideSign * 0.18;
+        const isUpper = this.deathDirSet && (this.deathArc === 'uppercut' || sy > 0.52);
         if (this.hips) {
+          this.hips.position.x = this.hipsRestPos.x + (sx * 0.14 * d) / this.hipsParentScale;
           this.hips.position.y = this.hipsRestPos.y - (0.68 * d) / this.hipsParentScale;
           this.hips.position.z = this.hipsRestPos.z - (0.24 * d) / this.hipsParentScale;
         }
-        applyBoneBodyEuler(this.hips, this.restQuats.get(this.hips!), this.group, -Math.PI * 0.47 * d, sideSign * 0.24 * d, sideSign * 0.18 * d);
-        applyBoneBodyEuler(this.spine2, this.restQuats.get(this.spine2!), this.group, 0.24 * d, -sideSign * 0.16 * d, -sideSign * 0.12 * d);
-        applyBoneBodyEuler(this.head, this.restQuats.get(this.head!), this.group, 0.44 * d, sideSign * 0.34 * d, 0);
+        applyBoneBodyEuler(this.hips, this.restQuats.get(this.hips!), this.group, -Math.PI * 0.47 * d, yawTwist * d, rollTwist * d);
+        applyBoneBodyEuler(this.spine2, this.restQuats.get(this.spine2!), this.group, (isUpper ? -0.22 : 0.24) * d, -yawTwist * 0.5 * d, -rollTwist * 0.6 * d);
+        applyBoneBodyEuler(this.head, this.restQuats.get(this.head!), this.group, (isUpper ? -0.34 : 0.44) * d, (this.deathDirSet ? sx * 0.52 : sideSign * 0.34) * d, 0);
         applyBoneBodyEuler(this.clavicleL, this.restQuats.get(this.clavicleL!), this.group, 0, -0.18 * d, 0.24 * d);
         applyBoneBodyEuler(this.clavicleR, this.restQuats.get(this.clavicleR!), this.group, 0, 0.18 * d, -0.24 * d);
         aimBoneBodyDir(this.thighL, this.shinL, this.group, _vDir.set(0.20, -0.82, 0.54), d);
@@ -1566,16 +1741,17 @@ export class B1DroidRigController {
         aimBoneBodyDir(this.shinR, this.footR, this.group, _vDir.set(-0.16, -0.95, -0.25), d);
         aimBoneBodyDir(this.armL, this.foreArmL, this.group, _vDir.set(0.72, -0.58, 0.36), d);
         aimBoneBodyDir(this.armR, this.foreArmR, this.group, _vDir.set(-0.72, -0.54, 0.42), d);
-      } else if (this.deathSeed < 0.70) {
-        // Archetype 2: Sideways mechanical crumple collapse
+      } else if (mode === 'side') {
+        // Archetype 2: Sideways mechanical crumple along cut direction (dirSign +1 => falls toward +X left => -roll)
         if (this.hips) {
           this.hips.position.x = this.hipsRestPos.x + (sideSign * 0.22 * d) / this.hipsParentScale;
           this.hips.position.y = this.hipsRestPos.y - (0.72 * d) / this.hipsParentScale;
+          this.hips.position.z = this.hipsRestPos.z + (sz * 0.12 * d) / this.hipsParentScale;
         }
-        applyBoneBodyEuler(this.hips, this.restQuats.get(this.hips!), this.group, -0.38 * d, sideSign * 0.46 * d, sideSign * 1.18 * d);
-        applyBoneBodyEuler(this.spine1, this.restQuats.get(this.spine1!), this.group, 0.18 * d, 0, -sideSign * 0.22 * d);
-        applyBoneBodyEuler(this.spine2, this.restQuats.get(this.spine2!), this.group, 0.26 * d, sideSign * 0.28 * d, -sideSign * 0.18 * d);
-        applyBoneBodyEuler(this.head, this.restQuats.get(this.head!), this.group, 0.36 * d, -sideSign * 0.45 * d, sideSign * 0.32 * d);
+        applyBoneBodyEuler(this.hips, this.restQuats.get(this.hips!), this.group, (-0.34 + sz * 0.22) * d, sideSign * 0.48 * d, -sideSign * 1.18 * d);
+        applyBoneBodyEuler(this.spine1, this.restQuats.get(this.spine1!), this.group, 0.18 * d, 0, sideSign * 0.22 * d);
+        applyBoneBodyEuler(this.spine2, this.restQuats.get(this.spine2!), this.group, 0.26 * d, sideSign * 0.28 * d, sideSign * 0.18 * d);
+        applyBoneBodyEuler(this.head, this.restQuats.get(this.head!), this.group, 0.36 * d, sideSign * 0.45 * d, -sideSign * 0.32 * d);
         applyBoneBodyEuler(this.clavicleL, this.restQuats.get(this.clavicleL!), this.group, 0, 0.12 * d, -0.18 * d);
         applyBoneBodyEuler(this.clavicleR, this.restQuats.get(this.clavicleR!), this.group, 0, -0.12 * d, 0.18 * d);
         aimBoneBodyDir(this.thighL, this.shinL, this.group, _vDir.set(0.28 * sideSign, -0.68, 0.66), d);
@@ -1585,14 +1761,16 @@ export class B1DroidRigController {
         aimBoneBodyDir(this.armL, this.foreArmL, this.group, _vDir.set(0.55, -0.76, 0.32), d);
         aimBoneBodyDir(this.armR, this.foreArmR, this.group, _vDir.set(-0.62, -0.68, 0.38), d);
       } else {
-        // Archetype 3: Forward knee-buckle faceplant
+        // Archetype 3: Forward knee-buckle faceplant (overhead cleave / DFA slam)
+        const yawTwist = this.deathDirSet ? sx * 0.28 : sideSign * 0.18;
         if (this.hips) {
+          this.hips.position.x = this.hipsRestPos.x + (sx * 0.10 * d) / this.hipsParentScale;
           this.hips.position.y = this.hipsRestPos.y - (0.74 * d) / this.hipsParentScale;
           this.hips.position.z = this.hipsRestPos.z + (0.26 * d) / this.hipsParentScale;
         }
-        applyBoneBodyEuler(this.hips, this.restQuats.get(this.hips!), this.group, Math.PI * 0.44 * d, sideSign * 0.18 * d, sideSign * 0.14 * d);
+        applyBoneBodyEuler(this.hips, this.restQuats.get(this.hips!), this.group, Math.PI * 0.44 * d, yawTwist * d, -yawTwist * 0.6 * d);
         applyBoneBodyEuler(this.spine2, this.restQuats.get(this.spine2!), this.group, -0.20 * d, 0, 0);
-        applyBoneBodyEuler(this.head, this.restQuats.get(this.head!), this.group, -0.32 * d, sideSign * 0.28 * d, 0);
+        applyBoneBodyEuler(this.head, this.restQuats.get(this.head!), this.group, -0.32 * d, sideSign * 0.34 * d, 0);
         applyBoneBodyEuler(this.clavicleL, this.restQuats.get(this.clavicleL!), this.group, 0, -0.22 * d, 0.14 * d);
         applyBoneBodyEuler(this.clavicleR, this.restQuats.get(this.clavicleR!), this.group, 0, 0.22 * d, -0.14 * d);
         aimBoneBodyDir(this.thighL, this.shinL, this.group, _vDir.set(0.14, -0.74, 0.65), d);
@@ -1615,6 +1793,15 @@ export class B1DroidRigController {
     const liftL = Math.pow(Math.max(0, -cosPh), 0.85) * w;
     const liftR = Math.pow(Math.max(0, cosPh), 0.85) * w;
 
+    // Directional hit reaction terms for clanky B1 droid torso & head whip
+    const hitOver = this.hitArc === 'overhead' || this.hitArc === 'dfa' || this.hitSweepY < -0.52;
+    const hitUpper = this.hitArc === 'uppercut' || this.hitSweepY > 0.52;
+    const hitLow = this.hitArc === 'lowsweep';
+    const hitDropY = hitOver ? -0.18 * rc : hitUpper ? 0.06 * rc : hitLow ? -0.12 * rc : -0.03 * rc;
+    const hitPitch = hitOver ? 0.44 * rc : hitUpper ? -0.42 * rc : hitLow ? 0.24 * rc : clamp(this.hitSweepZ * 0.34 - 0.14, -0.42, 0.30) * rc;
+    const hitYaw = this.hitSweepX * 0.58 * rc;
+    const hitRoll = -this.hitSweepX * 0.32 * rc;
+
     // Authentic twitchy B1 "roger-roger" mechanical idle micro-shifts (stepped servo ticks every ~3.2s)
     const tickCycle = ((t * 0.34) % 1 + 1) % 1;
     const rogerNod = idleW * (smooth01(tickCycle / 0.08) * (1 - smooth01((tickCycle - 0.14) / 0.10))) * 0.14;
@@ -1622,22 +1809,24 @@ export class B1DroidRigController {
     const servoRoll = idleW * Math.cos(Math.floor(t * 0.48) * 1.97) * 0.10;
     const rifleShift = idleW * Math.sin(t * 1.35) * 0.04;
 
-    // Smooth double-frequency clanky mechanical hip bob + subtle lateral waddle
+    // Smooth double-frequency clanky mechanical hip bob + subtle lateral waddle + directional hit crouch
     if (this.hips) {
       const bob = (0.5 - 0.5 * Math.cos(this.phase * 2)) * 0.052 * w - 0.012 * w;
-      const waddleX = cosPh * 0.026 * w;
+      const waddleX = cosPh * 0.026 * w + this.hitSweepX * 0.08 * rc;
       this.hips.position.x = this.hipsRestPos.x + waddleX / this.hipsParentScale;
-      this.hips.position.y = this.hipsRestPos.y + bob / this.hipsParentScale;
+      this.hips.position.y = this.hipsRestPos.y + (bob + hitDropY) / this.hipsParentScale;
+      this.hips.position.z = this.hipsRestPos.z + (clamp(this.hitSweepZ * 0.10 - 0.04, -0.12, 0.09) * rc) / this.hipsParentScale;
     }
 
-    // Mechanical B1 torso march, hit flinch & twitchy "roger-roger" droid head scan
-    applyBoneBodyEuler(this.hips, this.restQuats.get(this.hips!), this.group, 0.05 * w - rc * 0.22, stride * 0.14, cosPh * 0.048 * w);
-    applyBoneBodyEuler(this.spine1, this.restQuats.get(this.spine1!), this.group, 0.04 * w - rc * 0.18 + rogerNod * 0.25, -stride * 0.08 + servoSnap * 0.18, 0);
-    applyBoneBodyEuler(this.spine2, this.restQuats.get(this.spine2!), this.group, -kick * 0.08 - rc * 0.16 + rogerNod * 0.3, -stride * 0.08 + servoSnap * 0.22, 0);
-    applyBoneBodyEuler(this.spine3, this.restQuats.get(this.spine3!), this.group, Math.sin(t * 2.2) * 0.025 + rogerNod * 0.25, 0, 0);
+    // Mechanical B1 torso march, directional hit flinch & twitchy "roger-roger" droid head scan
+    applyBoneBodyEuler(this.hips, this.restQuats.get(this.hips!), this.group, 0.05 * w + hitPitch * 0.45, stride * 0.14 + hitYaw * 0.35, cosPh * 0.048 * w + hitRoll * 0.45);
+    applyBoneBodyEuler(this.spine1, this.restQuats.get(this.spine1!), this.group, 0.04 * w + hitPitch * 0.38 + rogerNod * 0.25, -stride * 0.08 + servoSnap * 0.18 + hitYaw * 0.45, hitRoll * 0.38);
+    applyBoneBodyEuler(this.spine2, this.restQuats.get(this.spine2!), this.group, -kick * 0.08 + hitPitch * 0.34 + rogerNod * 0.3, -stride * 0.08 + servoSnap * 0.22 + hitYaw * 0.50, hitRoll * 0.32);
+    applyBoneBodyEuler(this.spine3, this.restQuats.get(this.spine3!), this.group, Math.sin(t * 2.2) * 0.025 + rogerNod * 0.25 + hitPitch * 0.2, hitYaw * 0.25, 0);
     const headTwitch = Math.sin(t * 1.65) * 0.16 + Math.sin(t * 4.9) * 0.045 + servoSnap;
-    applyBoneBodyEuler(this.neck, this.restQuats.get(this.neck!), this.group, 0.05 + rc * 0.2 + rogerNod * 0.45, headTwitch * 0.38, servoRoll * 0.35);
-    applyBoneBodyEuler(this.head, this.restQuats.get(this.head!), this.group, Math.sin(t * 2.1) * 0.05 - kick * 0.06 + rogerNod, headTwitch * 0.62, Math.sin(t * 1.1) * 0.06 + servoRoll);
+    const headHitPitch = hitOver ? 0.36 * rc : hitUpper ? -0.45 * rc : -hitPitch * 0.45;
+    applyBoneBodyEuler(this.neck, this.restQuats.get(this.neck!), this.group, 0.05 + headHitPitch * 0.4 + rogerNod * 0.45, headTwitch * 0.38 + hitYaw * 0.45, servoRoll * 0.35 + hitRoll * 0.30);
+    applyBoneBodyEuler(this.head, this.restQuats.get(this.head!), this.group, Math.sin(t * 2.1) * 0.05 - kick * 0.06 + rogerNod + headHitPitch * 0.65, headTwitch * 0.62 + hitYaw * 0.72, Math.sin(t * 1.1) * 0.06 + servoRoll + hitRoll * 0.38);
 
     // Mechanical clavicle articulation (shrug & protract on E-5 aim, shot recoil kick, and march!)
     const a = this.aimW;

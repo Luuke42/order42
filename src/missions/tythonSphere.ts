@@ -62,6 +62,9 @@ const _sWorldUp = new THREE.Vector3(0, 1, 0);
 const _sFallbackAxis = new THREE.Vector3(1, 0, 0);
 const _sTmpDir = new THREE.Vector3();
 const _sTmpDiff = new THREE.Vector3();
+const _sNormEast = new THREE.Vector3();
+const _sNormNorth = new THREE.Vector3();
+const _sNormProbe = new THREE.Vector3();
 
 // ---------------------------------------------------------------------------
 // Zero-Allocation Spherical Coordinate & Parallel-Transport Math Helpers
@@ -122,6 +125,59 @@ export function walkablePos(
 ): THREE.Vector3 {
   const r = body.walkableRadiusAt(dir) + extraAlt;
   return out.copy(dir).multiplyScalar(r).add(body.center);
+}
+
+/**
+ * Zero-allocation finite-difference walkable surface normal on `body` at unit radial `dir`.
+ * Accurately tracks terrain hills, beveled stone approaches, and flat horizontal stair treads
+ * while filtering out abrupt vertical stair risers.
+ */
+export function walkableNormalAt(
+  body: SphericalBody,
+  dir: THREE.Vector3,
+  out = new THREE.Vector3(),
+): THREE.Vector3 {
+  surfaceBasis(dir, _sNormEast, _sNormNorth);
+  const eps = 0.24;
+  const stepAng = eps / Math.max(10, body.radius);
+  const r0 = body.walkableRadiusAt(dir);
+
+  _sNormProbe.copy(dir).addScaledVector(_sNormEast, stepAng).normalize();
+  const rEp = body.walkableRadiusAt(_sNormProbe);
+  _sNormProbe.copy(dir).addScaledVector(_sNormEast, -stepAng).normalize();
+  const rEm = body.walkableRadiusAt(_sNormProbe);
+
+  _sNormProbe.copy(dir).addScaledVector(_sNormNorth, stepAng).normalize();
+  const rNp = body.walkableRadiusAt(_sNormProbe);
+  _sNormProbe.copy(dir).addScaledVector(_sNormNorth, -stepAng).normalize();
+  const rNm = body.walkableRadiusAt(_sNormProbe);
+
+  const maxStep = 0.45;
+  let slopeE = 0;
+  if (Math.abs(rEp - r0) < maxStep && Math.abs(rEm - r0) < maxStep) {
+    slopeE = (rEp - rEm) / (2 * eps);
+  } else if (Math.abs(rEp - r0) < maxStep) {
+    slopeE = (rEp - r0) / eps;
+  } else if (Math.abs(rEm - r0) < maxStep) {
+    slopeE = (r0 - rEm) / eps;
+  }
+
+  let slopeN = 0;
+  if (Math.abs(rNp - r0) < maxStep && Math.abs(rNm - r0) < maxStep) {
+    slopeN = (rNp - rNm) / (2 * eps);
+  } else if (Math.abs(rNp - r0) < maxStep) {
+    slopeN = (rNp - r0) / eps;
+  } else if (Math.abs(rNm - r0) < maxStep) {
+    slopeN = (r0 - rNm) / eps;
+  }
+
+  slopeE = clamp(slopeE, -0.88, 0.88);
+  slopeN = clamp(slopeN, -0.88, 0.88);
+  return out
+    .copy(dir)
+    .addScaledVector(_sNormEast, -slopeE)
+    .addScaledVector(_sNormNorth, -slopeN)
+    .normalize();
 }
 
 /**
@@ -527,12 +583,13 @@ export const REBEL_BASE_PAD_OFFSETS: readonly [number, number][] = [
   [34, -46],
 ];
 
-// Populate all walkable stone daises, ziggurats, house floors, altar & landing pad decks
+// Populate all walkable stone daises, ziggurats, house floors, stairs, altar & landing pad decks
 (function initWalkableDecks(): void {
-  // 1. Mace's Cliffside Sanctuary Home floor (r=8.6, bevel 10.2, +0.48)
-  registerWalkableDisc(POI_HOME.dir, 8.6, 10.2, POI_HOME.elev, 0.48);
+  // 1. Mace's Cliffside Sanctuary Home floor (r=8.2..8.9, +0.525) & outer stone step ring (r=8.9..9.4, +0.22)
+  registerWalkableDisc(POI_HOME.dir, 8.2, 8.95, POI_HOME.elev, 0.525);
+  registerWalkableDisc(POI_HOME.dir, 8.9, 9.5, POI_HOME.elev, 0.22);
 
-  // 2. All 8 Rebel Base landing pads (r=8.6, bevel 10.2, +0.45)
+  // 2. All 8 Rebel Base landing pads (r=8.5..9.4, +0.45)
   for (const [ex, sz] of REBEL_BASE_PAD_OFFSETS) {
     const padDir = offsetDirOnSphere(
       { radius: TYTHON_SPHERE_RADIUS } as SphericalBody,
@@ -541,23 +598,25 @@ export const REBEL_BASE_PAD_OFFSETS: readonly [number, number][] = [
       sz,
       new THREE.Vector3(),
     );
-    registerWalkableDisc(padDir, 8.6, 10.2, POI_REBEL_BASE.elev, 0.45);
+    registerWalkableDisc(padDir, 8.5, 9.6, POI_REBEL_BASE.elev, 0.45);
   }
 
-  // 3. First Temple circular stone dais (r=24.2, bevel 26.8, +1.4)
-  registerWalkableDisc(POI_FIRST_TEMPLE.dir, 24.2, 26.8, POI_FIRST_TEMPLE.elev, 1.4);
+  // 3. First Temple circular stone dais (Cylinder rTop=24, rBot=27, top=+1.4)
+  registerWalkableDisc(POI_FIRST_TEMPLE.dir, 24.0, 27.0, POI_FIRST_TEMPLE.elev, 1.4);
 
-  // 4. Ancient Sith Temple square obsidian ziggurat (half=18.0, bevel 2.0, +2.2)
+  // 4. Ancient Sith Temple square obsidian ziggurat (Box 36x2.2x36 -> half=18.0, bevel 2.0, top=+2.2)
   registerWalkableBox(POI_SITH_TEMPLE.dir, 18.0, 18.0, 2.0, POI_SITH_TEMPLE.elev, 2.2);
 
-  // 5. Whills Sanctuary circular marble dais (r=26.2, bevel 28.8, +1.2)
-  registerWalkableDisc(POI_WHILLS_TEMPLE.dir, 26.2, 28.8, POI_WHILLS_TEMPLE.elev, 1.2);
+  // 5. Whills Sanctuary circular marble dais (Cylinder rTop=26, rBot=29, top=+1.2)
+  registerWalkableDisc(POI_WHILLS_TEMPLE.dir, 26.0, 29.0, POI_WHILLS_TEMPLE.elev, 1.2);
 
-  // 6. Seeing Stone circular dais (r=12.2, bevel 14.0, +0.85)
-  registerWalkableDisc(POI_SEEING_STONE.dir, 12.2, 14.0, POI_SEEING_STONE.elev, 0.85);
+  // 6. Seeing Stone concentric tiered circular dais (+0.85 outer, +1.125 inner ring, +1.495 center altar)
+  registerWalkableDisc(POI_SEEING_STONE.dir, 12.2, 13.9, POI_SEEING_STONE.elev, 0.85);
+  registerWalkableDisc(POI_SEEING_STONE.dir, 7.6, 8.2, POI_SEEING_STONE.elev, 1.125);
+  registerWalkableDisc(POI_SEEING_STONE.dir, 2.6, 3.3, POI_SEEING_STONE.elev, 1.495);
 
-  // 7. Mountain Monolith obsidian altar floor & southern entrance causeway (+0.70)
-  registerWalkableDisc(POI_MONOLITH.dir, 34.2, 37.2, POI_MONOLITH.elev, 0.7);
+  // 7. Mountain Monolith obsidian altar floor (+0.70), southern causeway (+0.70) & 4 stepped obsidian throne stairs
+  registerWalkableDisc(POI_MONOLITH.dir, 34.0, 37.5, POI_MONOLITH.elev, 0.7);
   const causewayDir = offsetDirOnSphere(
     { radius: TYTHON_SPHERE_RADIUS } as SphericalBody,
     POI_MONOLITH.dir,
@@ -566,6 +625,23 @@ export const REBEL_BASE_PAD_OFFSETS: readonly [number, number][] = [
     new THREE.Vector3(),
   );
   registerWalkableBox(causewayDir, 5.6, 12.2, 1.8, POI_MONOLITH.elev, 0.7);
+  for (let st = 0; st < 4; st++) {
+    const stairDir = offsetDirOnSphere(
+      { radius: TYTHON_SPHERE_RADIUS } as SphericalBody,
+      POI_MONOLITH.dir,
+      0,
+      -14 - st * 2.4,
+      new THREE.Vector3(),
+    );
+    registerWalkableBox(
+      stairDir,
+      (18 - st * 2) * 0.5,
+      2.1,
+      0.35,
+      POI_MONOLITH.elev,
+      0.7 + st * 0.85 + 0.45,
+    );
+  }
 
   // 8. All 3 Imperial Spaceports' twin elevated durasteel landing pads (+1.10)
   for (const sp of POI_SPACEPORTS) {

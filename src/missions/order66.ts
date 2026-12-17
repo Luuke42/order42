@@ -2926,15 +2926,16 @@ export class Order66Mission {
     stepsInst.instanceMatrix.needsUpdate = true;
     temple.add(stepsInst);
 
-    // Smooth sloped walkable ramp collider matching exact stair slope (280 -> 230, y = 22 -> 12)
+    // Smooth sloped walkable ramp collider matching exact stair slope (z=280->230, y=22->12)
+    // Negative X rotation raises +Z (south, z=280) to y=22 and lowers -Z (north, z=230) to y=12
     const slopeLen = Math.hypot(50, 10);
     const slopeAngle = Math.atan2(10, 50);
     const stairRamp = new THREE.Mesh(
       new THREE.BoxGeometry(52, 0.4, slopeLen),
       new THREE.MeshBasicMaterial({ visible: false }),
     );
-    stairRamp.position.set(0, 17 - 0.2, 255);
-    stairRamp.rotation.x = slopeAngle;
+    stairRamp.position.set(0, 17 - 0.2 * Math.cos(slopeAngle), 255);
+    stairRamp.rotation.x = -slopeAngle;
     temple.add(stairRamp);
     this.walkables.push(stairRamp);
 
@@ -2942,7 +2943,7 @@ export class Order66Mission {
     for (const s of [-1, 1]) {
       const bal = new THREE.Mesh(new THREE.BoxGeometry(2.6, 3.2, slopeLen + 2), warmStoneM);
       bal.position.set(s * 27.3, 17 + 1.1, 255);
-      bal.rotation.x = slopeAngle;
+      bal.rotation.x = -slopeAngle;
       addInkOutline(bal, 1.03);
       temple.add(bal);
 

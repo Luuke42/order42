@@ -250,6 +250,33 @@ function getRoninMaterials(): {
   return { cloth: _roninClothMat, trim: _roninTrimMat, sash: _roninSashMat };
 }
 
+export interface MaceFootGroundInfo {
+  leftNormal: THREE.Vector3;
+  rightNormal: THREE.Vector3;
+  leftGroundH: number;
+  rightGroundH: number;
+  worldUp: THREE.Vector3;
+  grounded: boolean;
+}
+
+interface MaceBodyEnvelope {
+  neckCenterX: number;
+  neckCenterZ: number;
+  maxNeckR: number;
+  maxChestFrontZ: number;
+  minChestBackZ: number;
+  maxChestHalfX: number;
+  minShoulderBackZ: number;
+  maxWaistFrontZ: number;
+  minWaistBackZ: number;
+  maxWaistHalfX: number;
+  maxForearmR: number;
+  maxShinR: number;
+  maxShinFrontZ: number;
+  footSoleOffset: number;
+  toeSoleOffset: number;
+}
+
 interface ClothConstraint {
   a: number;
   b: number;
@@ -257,10 +284,29 @@ interface ClothConstraint {
   stiff: number;
 }
 
+interface ClothBodyColliders {
+  rootGroup: THREE.Group;
+  hips: THREE.Bone | null;
+  spine2: THREE.Bone | null;
+  armL: THREE.Bone | null;
+  foreArmL: THREE.Bone | null;
+  handL: THREE.Bone | null;
+  armR: THREE.Bone | null;
+  foreArmR: THREE.Bone | null;
+  handR: THREE.Bone | null;
+  upLegL: THREE.Bone | null;
+  legL: THREE.Bone | null;
+  footL: THREE.Bone | null;
+  upLegR: THREE.Bone | null;
+  legR: THREE.Bone | null;
+  footR: THREE.Bone | null;
+  skipRightForearm: boolean;
+}
+
 /**
- * Lightweight Real-Time World-Space Verlet Cloth Simulation (162 vertices total:
- * flowing Samurai-Jedi back cloak + 4 split thigh kama skirt panels) with live
- * skeleton capsule push-out collisions so garments never clip through Mace Windu's legs or torso.
+ * Lightweight Real-Time World-Space Verlet Cloth Simulation (flowing Samurai-Jedi back cloak
+ * + 4 split thigh kama skirt panels) with full-body skeleton capsule push-out collisions,
+ * body-space back-plane & outward kama guards, and ground-floor hem clamp.
  */
 class MaceClothSim {
   readonly mesh: THREE.Mesh;
@@ -270,35 +316,61 @@ class MaceClothSim {
   private readonly prev: Float32Array;
   private readonly count: number;
   private readonly pinnedAnchor: (THREE.Object3D | null)[];
+  private readonly vertPatchKind: Uint8Array; // 0 = cloak, 1 = FL, 2 = FR, 3 = BL, 4 = BR
+  private readonly kamaOutX: Float32Array;
+  private readonly kamaOutZ: Float32Array;
+  private readonly kamaRowFrac: Float32Array;
   private readonly constraints: ClothConstraint[] = [];
   private readonly iterations: number;
+  private readonly cloakBackGuardZ: number;
+  private readonly waistCenterZ: number;
+  private readonly waistHalfX: number;
+  private readonly waistHalfZ: number;
   private initialized = false;
   private lastClock = 0;
 
-  // Scratch vectors (zero per-frame heap allocations)
+  // Scratch vectors & matrices (zero per-frame heap allocations)
   private readonly vP = new THREE.Vector3();
   private readonly vDown = new THREE.Vector3();
   private readonly vA = new THREE.Vector3();
   private readonly vB = new THREE.Vector3();
+  private readonly vC = new THREE.Vector3();
+  private readonly vFwd = new THREE.Vector3();
   private readonly vQ = new THREE.Vector3();
   private readonly invGrp = new THREE.Matrix4();
+
+  // Pre-allocated flat capsule & sphere collision storage (zero per-frame allocations)
+  private readonly capData = new Float32Array(12 * 7);
+  private capCount = 0;
+  private readonly sphData = new Float32Array(6 * 4);
+  private sphCount = 0;
 
   constructor(
     cloakCols: number,
     cloakRows: number,
     cloakAnchors: THREE.Object3D[],
     cloakDropLen: number,
-    kamaPanels: { cols: number; rows: number; anchors: THREE.Object3D[]; dropLen: number; radialOut: THREE.Vector3[] }[],
+    kamaPanels: { cols: number; rows: number; anchors: THREE.Object3D[]; dropLen: number; radialOut: THREE.Vector3[]; kind: number }[],
     mat: THREE.Material,
     isMobile: boolean,
+    env: MaceBodyEnvelope,
   ) {
-    this.iterations = isMobile ? 2 : 3;
+    this.iterations = isMobile ? 3 : 4;
+    this.cloakBackGuardZ = env.minChestBackZ - 0.025;
+    this.waistCenterZ = (env.maxWaistFrontZ + env.minWaistBackZ) * 0.5;
+    this.waistHalfX = env.maxWaistHalfX;
+    this.waistHalfZ = (env.maxWaistFrontZ - env.minWaistBackZ) * 0.5;
+
     let totalVerts = cloakCols * cloakRows;
     for (const kp of kamaPanels) totalVerts += kp.cols * kp.rows;
     this.count = totalVerts;
     this.cur = new Float32Array(totalVerts * 3);
     this.prev = new Float32Array(totalVerts * 3);
     this.pinnedAnchor = new Array<THREE.Object3D | null>(totalVerts).fill(null);
+    this.vertPatchKind = new Uint8Array(totalVerts);
+    this.kamaOutX = new Float32Array(totalVerts);
+    this.kamaOutZ = new Float32Array(totalVerts);
+    this.kamaRowFrac = new Float32Array(totalVerts);
 
     const posBuf = new Float32Array(totalVerts * 3);
     const uvBuf = new Float32Array(totalVerts * 2);
@@ -317,6 +389,7 @@ class MaceClothSim {
       dropLen: number,
       outDirs: THREE.Vector3[] | null,
       uSpan: number,
+      patchKind: number,
     ) => {
       const restRow = dropLen / Math.max(1, rows - 1);
       for (let r = 0; r < rows; r++) {
@@ -325,14 +398,20 @@ class MaceClothSim {
           const idx = vOff + r * cols + c;
           const anc = anchors[c];
           if (r === 0) this.pinnedAnchor[idx] = anc;
+          this.vertPatchKind[idx] = patchKind;
+          this.kamaRowFrac[idx] = vFrac;
           uvBuf[idx * 2] = (c / Math.max(1, cols - 1)) * uSpan;
           uvBuf[idx * 2 + 1] = 1 - vFrac;
 
-          // Rest-space approximation for initial horizontal spacing
           const out = outDirs ? outDirs[c] : null;
-          posBuf[idx * 3] = anc.position.x + (out ? out.x * vFrac * 0.08 : 0);
-          posBuf[idx * 3 + 1] = anc.position.y - vFrac * dropLen;
-          posBuf[idx * 3 + 2] = anc.position.z + (out ? out.z * vFrac * 0.08 : -vFrac * 0.14);
+          if (out) {
+            this.kamaOutX[idx] = out.x;
+            this.kamaOutZ[idx] = out.z;
+          }
+          // Rest-space initial positions strictly outside body surface
+          posBuf[idx * 3] = anc.position.x + (out ? out.x * vFrac * 0.11 : 0);
+          posBuf[idx * 3 + 1] = Math.max(0.05, anc.position.y - vFrac * dropLen);
+          posBuf[idx * 3 + 2] = anc.position.z + (out ? out.z * vFrac * 0.11 : -vFrac * 0.18);
         }
       }
       for (let r = 0; r < rows; r++) {
@@ -363,7 +442,7 @@ class MaceClothSim {
             addConstraint(iDL, iD0, diagW, 0.45);
           }
           if (r + 2 < rows) {
-            addConstraint(i0, i0 + cols * 2, restRow * 2, 0.32);
+            addConstraint(i0, i0 + cols * 2, restRow * 2, 0.34);
           }
         }
       }
@@ -379,9 +458,9 @@ class MaceClothSim {
       vOff += cols * rows;
     };
 
-    buildPatch(cloakCols, cloakRows, cloakAnchors, cloakDropLen, null, 1.0);
+    buildPatch(cloakCols, cloakRows, cloakAnchors, cloakDropLen, null, 1.0, 0);
     for (const kp of kamaPanels) {
-      buildPatch(kp.cols, kp.rows, kp.anchors, kp.dropLen, kp.radialOut, 0.6);
+      buildPatch(kp.cols, kp.rows, kp.anchors, kp.dropLen, kp.radialOut, 0.6, kp.kind);
     }
 
     this.geo = new THREE.BufferGeometry();
@@ -397,6 +476,29 @@ class MaceClothSim {
     this.mesh.castShadow = !isMobile;
     this.mesh.receiveShadow = true;
     this.mesh.visible = false;
+  }
+
+  private pushCap(ax: number, ay: number, az: number, bx: number, by: number, bz: number, rad: number): void {
+    const o = this.capCount * 7;
+    if (o + 7 > this.capData.length) return;
+    this.capData[o] = ax;
+    this.capData[o + 1] = ay;
+    this.capData[o + 2] = az;
+    this.capData[o + 3] = bx;
+    this.capData[o + 4] = by;
+    this.capData[o + 5] = bz;
+    this.capData[o + 6] = rad;
+    this.capCount++;
+  }
+
+  private pushSph(cx: number, cy: number, cz: number, rad: number): void {
+    const o = this.sphCount * 4;
+    if (o + 4 > this.sphData.length) return;
+    this.sphData[o] = cx;
+    this.sphData[o + 1] = cy;
+    this.sphData[o + 2] = cz;
+    this.sphData[o + 3] = rad;
+    this.sphCount++;
   }
 
   private pushOutCapsule(idx: number, ax: number, ay: number, az: number, bx: number, by: number, bz: number, rad: number): void {
@@ -425,25 +527,194 @@ class MaceClothSim {
     }
   }
 
-  update(
-    rootGroup: THREE.Group,
-    hips: THREE.Bone | null,
-    spine2: THREE.Bone | null,
-    upLegL: THREE.Bone | null,
-    legL: THREE.Bone | null,
-    footL: THREE.Bone | null,
-    upLegR: THREE.Bone | null,
-    legR: THREE.Bone | null,
-    footR: THREE.Bone | null,
-  ): void {
+  private pushOutSphere(idx: number, cx: number, cy: number, cz: number, rad: number): void {
+    const o = idx * 3;
+    const dx = this.cur[o] - cx;
+    const dy = this.cur[o + 1] - cy;
+    const dz = this.cur[o + 2] - cz;
+    const dSq = dx * dx + dy * dy + dz * dz;
+    if (dSq < rad * rad && dSq > 1e-10) {
+      const d = Math.sqrt(dSq);
+      const s = rad / d;
+      this.cur[o] = cx + dx * s;
+      this.cur[o + 1] = cy + dy * s;
+      this.cur[o + 2] = cz + dz * s;
+    }
+  }
+
+  private enforceAllCollisions(rootMatrixWorld: THREE.Matrix4): void {
+    const cData = this.capData;
+    const sData = this.sphData;
+    const nCaps = this.capCount;
+    const nSphs = this.sphCount;
+    const wCenZ = this.waistCenterZ;
+    const minKamaBaseR = Math.max(this.waistHalfX, this.waistHalfZ) + 0.015;
+    const cloakGuardZ = this.cloakBackGuardZ;
+
+    for (let i = 0; i < this.count; i++) {
+      if (this.pinnedAnchor[i]) continue;
+      // 1. World-space skeleton spheres (pelvis/hip cluster + knees/greaves) & capsules (torso, shoulders, arms, forearms, thighs, shins)
+      for (let si = 0; si < nSphs; si++) {
+        const so = si * 4;
+        this.pushOutSphere(i, sData[so], sData[so + 1], sData[so + 2], sData[so + 3]);
+      }
+      for (let ci = 0; ci < nCaps; ci++) {
+        const co = ci * 7;
+        this.pushOutCapsule(i, cData[co], cData[co + 1], cData[co + 2], cData[co + 3], cData[co + 4], cData[co + 5], cData[co + 6]);
+      }
+
+      // 2. Body-space guards: cloak back-plane, outward radial kama quadrant, and ground-floor hem clamp (y >= 0.04)
+      const o = i * 3;
+      this.vQ.set(this.cur[o], this.cur[o + 1], this.cur[o + 2]).applyMatrix4(this.invGrp);
+      let clamped = false;
+      const kind = this.vertPatchKind[i];
+
+      if (kind === 0) {
+        // Cloak back-plane guard: non-pinned cloak vertices stay strictly behind torso/hips so whirlwind spins never flip cloak through chest!
+        if (this.vQ.y > 0.28 && this.vQ.y < 1.66 && this.vQ.z > cloakGuardZ) {
+          this.vQ.z = cloakGuardZ;
+          clamped = true;
+        }
+      } else {
+        // Outward radial kama guard: keep each kama panel strictly outside its outward hip/thigh quadrant & never inverted between legs!
+        const ox = this.kamaOutX[i];
+        const oz = this.kamaOutZ[i];
+        const relZ = this.vQ.z - wCenZ;
+        const proj = this.vQ.x * ox + relZ * oz;
+        const minOutR = minKamaBaseR * (1 - this.kamaRowFrac[i] * 0.16);
+        if (proj < minOutR) {
+          const push = minOutR - proj;
+          this.vQ.x += ox * push;
+          this.vQ.z += oz * push;
+          clamped = true;
+        }
+        // Prevent left/right kama panels from crossing midline between thighs
+        const isLeft = kind === 1 || kind === 3;
+        if (isLeft && this.vQ.x < 0.035) {
+          this.vQ.x = 0.035;
+          clamped = true;
+        } else if (!isLeft && this.vQ.x > -0.035) {
+          this.vQ.x = -0.035;
+          clamped = true;
+        }
+      }
+
+      // Ground-floor hem clamp in character local ground space
+      if (this.vQ.y < 0.04) {
+        this.vQ.y = 0.04;
+        clamped = true;
+      }
+
+      if (clamped) {
+        this.vQ.applyMatrix4(rootMatrixWorld);
+        this.cur[o] = this.vQ.x;
+        this.cur[o + 1] = this.vQ.y;
+        this.cur[o + 2] = this.vQ.z;
+      }
+    }
+  }
+
+  update(col: ClothBodyColliders): void {
     if (!this.mesh.visible) return;
+    const rootGroup = col.rootGroup;
     rootGroup.updateMatrixWorld(true);
     const now = typeof performance !== 'undefined' ? performance.now() * 0.001 : 0;
     const dt = this.lastClock > 0 ? Math.max(0.004, Math.min(0.036, now - this.lastClock)) : 1 / 60;
     this.lastClock = now;
 
+    rootGroup.getWorldQuaternion(_qTarget);
     // Local radial down direction (-Y in Mace's body space handles both flat ground & spherical Tython!)
-    this.vDown.set(0, -1, 0).applyQuaternion(rootGroup.getWorldQuaternion(_qTarget)).normalize();
+    this.vDown.set(0, -1, 0).applyQuaternion(_qTarget).normalize();
+    this.vFwd.set(0, 0, 1).applyQuaternion(_qTarget).normalize();
+    this.invGrp.copy(rootGroup.matrixWorld).invert();
+
+    // Build full-body world-space collision spheres & capsules (zero heap allocations)
+    this.capCount = 0;
+    this.sphCount = 0;
+
+    if (col.hips) {
+      col.hips.getWorldPosition(this.vA);
+      // Pelvis/hip cluster (center shifted slightly toward torso belly + L/R hip spheres, r = 0.235)
+      this.pushSph(
+        this.vA.x + this.vFwd.x * (this.waistCenterZ * 0.45),
+        this.vA.y + this.vFwd.y * (this.waistCenterZ * 0.45),
+        this.vA.z + this.vFwd.z * (this.waistCenterZ * 0.45),
+        0.235,
+      );
+      if (col.upLegL) {
+        col.upLegL.getWorldPosition(this.vB);
+        this.vC.lerpVectors(this.vA, this.vB, 0.55);
+        this.pushSph(this.vC.x, this.vC.y, this.vC.z, 0.22);
+      }
+      if (col.upLegR) {
+        col.upLegR.getWorldPosition(this.vB);
+        this.vC.lerpVectors(this.vA, this.vB, 0.55);
+        this.pushSph(this.vC.x, this.vC.y, this.vC.z, 0.22);
+      }
+      if (col.spine2) {
+        col.spine2.getWorldPosition(this.vB);
+        const fwdOff = this.waistCenterZ * 0.4;
+        this.pushCap(
+          this.vA.x + this.vFwd.x * fwdOff,
+          this.vA.y + this.vFwd.y * fwdOff,
+          this.vA.z + this.vFwd.z * fwdOff,
+          this.vB.x + this.vFwd.x * fwdOff,
+          this.vB.y + this.vFwd.y * fwdOff,
+          this.vB.z + this.vFwd.z * fwdOff,
+          0.245,
+        );
+      }
+    }
+    // Shoulder bar (armL -> armR, r = 0.165)
+    if (col.armL && col.armR) {
+      col.armL.getWorldPosition(this.vA);
+      col.armR.getWorldPosition(this.vB);
+      this.pushCap(this.vA.x, this.vA.y, this.vA.z, this.vB.x, this.vB.y, this.vB.z, 0.165);
+    }
+    // Left & Right Upper Arms (r = 0.125) & Forearms (r = 0.105)
+    if (col.armL && col.foreArmL) {
+      col.armL.getWorldPosition(this.vA);
+      col.foreArmL.getWorldPosition(this.vB);
+      this.pushCap(this.vA.x, this.vA.y, this.vA.z, this.vB.x, this.vB.y, this.vB.z, 0.125);
+    }
+    if (col.foreArmL && col.handL) {
+      col.foreArmL.getWorldPosition(this.vA);
+      col.handL.getWorldPosition(this.vB);
+      this.pushCap(this.vA.x, this.vA.y, this.vA.z, this.vB.x, this.vB.y, this.vB.z, 0.105);
+    }
+    if (col.armR && col.foreArmR) {
+      col.armR.getWorldPosition(this.vA);
+      col.foreArmR.getWorldPosition(this.vB);
+      this.pushCap(this.vA.x, this.vA.y, this.vA.z, this.vB.x, this.vB.y, this.vB.z, 0.125);
+    }
+    if (!col.skipRightForearm && col.foreArmR && col.handR) {
+      col.foreArmR.getWorldPosition(this.vA);
+      col.handR.getWorldPosition(this.vB);
+      this.pushCap(this.vA.x, this.vA.y, this.vA.z, this.vB.x, this.vB.y, this.vB.z, 0.105);
+    }
+    // Generous Thighs (r = 0.175), Knees/Greaves spheres (r = 0.150), Shins (r = 0.145)
+    if (col.upLegL && col.legL) {
+      col.upLegL.getWorldPosition(this.vA);
+      col.legL.getWorldPosition(this.vB);
+      this.pushCap(this.vA.x, this.vA.y, this.vA.z, this.vB.x, this.vB.y, this.vB.z, 0.175);
+      this.pushSph(this.vB.x, this.vB.y, this.vB.z, 0.150);
+    }
+    if (col.upLegR && col.legR) {
+      col.upLegR.getWorldPosition(this.vA);
+      col.legR.getWorldPosition(this.vB);
+      this.pushCap(this.vA.x, this.vA.y, this.vA.z, this.vB.x, this.vB.y, this.vB.z, 0.175);
+      this.pushSph(this.vB.x, this.vB.y, this.vB.z, 0.150);
+    }
+    if (col.legL && col.footL) {
+      col.legL.getWorldPosition(this.vA);
+      col.footL.getWorldPosition(this.vB);
+      this.pushCap(this.vA.x, this.vA.y, this.vA.z, this.vB.x, this.vB.y, this.vB.z, 0.145);
+    }
+    if (col.legR && col.footR) {
+      col.legR.getWorldPosition(this.vA);
+      col.footR.getWorldPosition(this.vB);
+      this.pushCap(this.vA.x, this.vA.y, this.vA.z, this.vB.x, this.vB.y, this.vB.z, 0.145);
+    }
 
     // Detect teleport / initial snap (> 2.5m anchor jump)
     let firstAnchorJump = false;
@@ -470,19 +741,33 @@ class MaceClothSim {
         this.cur[i * 3 + 1] = this.prev[i * 3 + 1] = this.vP.y;
         this.cur[i * 3 + 2] = this.prev[i * 3 + 2] = this.vP.z;
       }
+      this.enforceAllCollisions(rootGroup.matrixWorld);
+      for (let i = 0; i < this.count; i++) {
+        const o = i * 3;
+        this.prev[o] = this.cur[o];
+        this.prev[o + 1] = this.cur[o + 1];
+        this.prev[o + 2] = this.cur[o + 2];
+        this.vQ.set(this.cur[o], this.cur[o + 1], this.cur[o + 2]).applyMatrix4(this.invGrp);
+        arr[o] = this.vQ.x;
+        arr[o + 1] = this.vQ.y;
+        arr[o + 2] = this.vQ.z;
+      }
+      this.posAttr.needsUpdate = true;
+      this.geo.computeVertexNormals();
+      this.geo.computeBoundingSphere();
       return;
     }
 
     // Back-trail bias slightly behind Mace's spine so the cloak flows cleanly off his back instead of hugging forward
-    const backDir = this.vA.set(0, 0, -1).applyQuaternion(_qTarget).normalize();
-    const windX = backDir.x * 1.45 + Math.sin(now * 2.3) * 0.45;
-    const windY = backDir.y * 1.45 + Math.cos(now * 1.7) * 0.18;
-    const windZ = backDir.z * 1.45 + Math.cos(now * 2.1) * 0.45;
+    const backDir = this.vA.copy(this.vFwd).negate();
+    const windX = backDir.x * 1.65 + Math.sin(now * 2.3) * 0.45;
+    const windY = backDir.y * 1.65 + Math.cos(now * 1.7) * 0.18;
+    const windZ = backDir.z * 1.65 + Math.cos(now * 2.1) * 0.45;
     const dtSq = dt * dt;
-    const gx = this.vDown.x * 13.5 + windX;
-    const gy = this.vDown.y * 13.5 + windY;
-    const gz = this.vDown.z * 13.5 + windZ;
-    const damp = 0.90;
+    const gx = this.vDown.x * 13.8 + windX;
+    const gy = this.vDown.y * 13.8 + windY;
+    const gz = this.vDown.z * 13.8 + windZ;
+    const damp = 0.89;
 
     // 1. Verlet step
     for (let i = 0; i < this.count; i++) {
@@ -509,50 +794,7 @@ class MaceClothSim {
       }
     }
 
-    // Gather live world-space collision capsules
-    let hasTorso = false;
-    let tAx = 0, tAy = 0, tAz = 0, tBx = 0, tBy = 0, tBz = 0;
-    if (hips && spine2) {
-      hips.getWorldPosition(this.vA);
-      spine2.getWorldPosition(this.vB);
-      tAx = this.vA.x; tAy = this.vA.y; tAz = this.vA.z;
-      tBx = this.vB.x; tBy = this.vB.y; tBz = this.vB.z;
-      hasTorso = true;
-    }
-    let hasLegL = false, lAx = 0, lAy = 0, lAz = 0, lBx = 0, lBy = 0, lBz = 0;
-    if (upLegL && legL) {
-      upLegL.getWorldPosition(this.vA);
-      legL.getWorldPosition(this.vB);
-      lAx = this.vA.x; lAy = this.vA.y; lAz = this.vA.z;
-      lBx = this.vB.x; lBy = this.vB.y; lBz = this.vB.z;
-      hasLegL = true;
-    }
-    let hasLegR = false, rAx = 0, rAy = 0, rAz = 0, rBx = 0, rBy = 0, rBz = 0;
-    if (upLegR && legR) {
-      upLegR.getWorldPosition(this.vA);
-      legR.getWorldPosition(this.vB);
-      rAx = this.vA.x; rAy = this.vA.y; rAz = this.vA.z;
-      rBx = this.vB.x; rBy = this.vB.y; rBz = this.vB.z;
-      hasLegR = true;
-    }
-    let hasShinL = false, slAx = 0, slAy = 0, slAz = 0, slBx = 0, slBy = 0, slBz = 0;
-    if (legL && footL) {
-      legL.getWorldPosition(this.vA);
-      footL.getWorldPosition(this.vB);
-      slAx = this.vA.x; slAy = this.vA.y; slAz = this.vA.z;
-      slBx = this.vB.x; slBy = this.vB.y; slBz = this.vB.z;
-      hasShinL = true;
-    }
-    let hasShinR = false, srAx = 0, srAy = 0, srAz = 0, srBx = 0, srBy = 0, srBz = 0;
-    if (legR && footR) {
-      legR.getWorldPosition(this.vA);
-      footR.getWorldPosition(this.vB);
-      srAx = this.vA.x; srAy = this.vA.y; srAz = this.vA.z;
-      srBx = this.vB.x; srBy = this.vB.y; srBz = this.vB.z;
-      hasShinR = true;
-    }
-
-    // 2. Constraint relaxation + body capsule push-out
+    // 2. Constraint relaxation + interleaved body capsule/plane/floor push-out
     for (let it = 0; it < this.iterations; it++) {
       for (let c = 0; c < this.constraints.length; c++) {
         const cn = this.constraints[c];
@@ -587,19 +829,13 @@ class MaceClothSim {
           this.cur[ob + 2] -= dz * half;
         }
       }
-
-      for (let i = 0; i < this.count; i++) {
-        if (this.pinnedAnchor[i]) continue;
-        if (hasTorso) this.pushOutCapsule(i, tAx, tAy, tAz, tBx, tBy, tBz, 0.215);
-        if (hasLegL) this.pushOutCapsule(i, lAx, lAy, lAz, lBx, lBy, lBz, 0.145);
-        if (hasLegR) this.pushOutCapsule(i, rAx, rAy, rAz, rBx, rBy, rBz, 0.145);
-        if (hasShinL) this.pushOutCapsule(i, slAx, slAy, slAz, slBx, slBy, slBz, 0.125);
-        if (hasShinR) this.pushOutCapsule(i, srAx, srAy, srAz, srBx, srBy, srBz, 0.125);
-      }
+      this.enforceAllCollisions(rootGroup.matrixWorld);
     }
 
+    // FINAL collision push-out pass AFTER final constraint iteration so body collision ALWAYS wins!
+    this.enforceAllCollisions(rootGroup.matrixWorld);
+
     // 3. Write simulated positions into rootGroup local space & recompute normals
-    this.invGrp.copy(rootGroup.matrixWorld).invert();
     const outArr = this.posAttr.array as Float32Array;
     for (let i = 0; i < this.count; i++) {
       const o = i * 3;
@@ -637,6 +873,9 @@ const _qHead = new THREE.Quaternion();
 const _qNeck = new THREE.Quaternion();
 const _qCurFoot = new THREE.Quaternion();
 const _qFlatFoot = new THREE.Quaternion();
+const _qSlope = new THREE.Quaternion();
+const _vNormClamped = new THREE.Vector3();
+const _vSoleCheck = new THREE.Vector3();
 const _eul = new THREE.Euler();
 const _mBasis = new THREE.Matrix4();
 
@@ -704,27 +943,46 @@ function driveClavicleFromArm(
   clav.updateMatrixWorld(true);
 }
 
-/** Smooth height-based ankle roll blending with natural heel-strike & toe-off stride pitch. */
+/** Smooth height-based ankle roll blending with slope-normal alignment & natural heel-strike / toe-off stride pitch. */
 function blendFootAnkle(
   foot: THREE.Bone | null,
   restBodyQuat: THREE.Quaternion,
   footLocal: THREE.Vector3,
   bodyQuat: THREE.Quaternion,
+  groundNormal?: THREE.Vector3,
+  worldUp?: THREE.Vector3,
 ): void {
   if (!foot || !foot.parent) return;
-  const air = smoothstep(0.06, 0.34, footLocal.y);
+  const air = smoothstep(0.08, 0.34, footLocal.y);
   const groundW = 1 - air;
   if (groundW <= 0.001) return;
 
   const z = footLocal.z;
-  const heelStrike = z > 0.04 ? -clamp((z - 0.04) * 0.58, 0, 0.22) * (1 - smoothstep(0.05, 0.26, footLocal.y) * 0.35) : 0;
-  const toeOff = z < -0.04 ? clamp((-z - 0.04) * 0.85, 0, 0.36) * clamp(footLocal.y / 0.22, 0.25, 1.0) : 0;
-  const stridePitch = (heelStrike + toeOff) * groundW;
+  const heelStrike = z > 0.04 ? -clamp((z - 0.04) * 0.52, 0, 0.20) * (1 - smoothstep(0.05, 0.26, footLocal.y) * 0.35) : 0;
+  const toeOff = z < -0.04 ? clamp((-z - 0.04) * 0.78, 0, 0.34) * clamp(footLocal.y / 0.22, 0.22, 1.0) : 0;
+  // Damp stride pitch when planted firmly on a slope so boots sit flush on stairs/ramps
+  const stridePitch = (heelStrike + toeOff) * groundW * (0.35 + 0.65 * smoothstep(0.02, 0.14, footLocal.y));
 
   foot.getWorldQuaternion(_qCurFoot);
   _eul.set(stridePitch, 0, 0, 'YXZ');
   _qRot.setFromEuler(_eul);
   _qFlatFoot.copy(bodyQuat).multiply(_qRot).multiply(restBodyQuat);
+
+  if (groundNormal && worldUp && groundNormal.lengthSq() > 0.25 && worldUp.lengthSq() > 0.25) {
+    const dot = clamp(groundNormal.dot(worldUp), -1, 1);
+    if (dot > 0.45 && dot < 0.9999) {
+      // Clamp extreme vertical cliff normals to max ~38 deg boot pitch
+      const minDot = 0.78;
+      if (dot < minDot) {
+        _vNormClamped.copy(worldUp).lerp(groundNormal, (1 - minDot) / Math.max(0.01, 1 - dot)).normalize();
+      } else {
+        _vNormClamped.copy(groundNormal).normalize();
+      }
+      _qSlope.setFromUnitVectors(worldUp, _vNormClamped);
+      _qFlatFoot.premultiply(_qSlope);
+    }
+  }
+
   _qTarget.copy(_qCurFoot).slerp(_qFlatFoot, groundW);
   setBoneWorldQuat(foot, _qTarget);
 }
@@ -759,10 +1017,12 @@ export class MaceWinduSkin {
   private upLegL: THREE.Bone | null = null;
   private legL: THREE.Bone | null = null;
   private footL: THREE.Bone | null = null;
+  private toeL: THREE.Bone | null = null;
 
   private upLegR: THREE.Bone | null = null;
   private legR: THREE.Bone | null = null;
   private footR: THREE.Bone | null = null;
+  private toeR: THREE.Bone | null = null;
 
   private controlledBones: THREE.Bone[] = [];
   private restLocalQuats = new Map<THREE.Bone, THREE.Quaternion>();
@@ -779,6 +1039,24 @@ export class MaceWinduSkin {
   private footRRestBodyQuat = new THREE.Quaternion();
   private hipsRestInv = new THREE.Matrix4();
   private spine2RestInv = new THREE.Matrix4();
+  private env: MaceBodyEnvelope = {
+    neckCenterX: 0,
+    neckCenterZ: 0.015,
+    maxNeckR: 0.125,
+    maxChestFrontZ: 0.215,
+    minChestBackZ: -0.135,
+    maxChestHalfX: 0.22,
+    minShoulderBackZ: -0.13,
+    maxWaistFrontZ: 0.22,
+    minWaistBackZ: -0.11,
+    maxWaistHalfX: 0.21,
+    maxForearmR: 0.095,
+    maxShinR: 0.095,
+    maxShinFrontZ: 0.085,
+    footSoleOffset: 0.116,
+    toeSoleOffset: 0.016,
+  };
+  private clothColliders: ClothBodyColliders;
 
   private missingRightArm = false;
   private prostheticDroidArm = false;
@@ -834,10 +1112,12 @@ export class MaceWinduSkin {
     this.upLegL = byBase.get('LeftUpLeg') ?? null;
     this.legL = byBase.get('LeftLeg') ?? null;
     this.footL = byBase.get('LeftFoot') ?? null;
+    this.toeL = byBase.get('LeftToeBase') ?? null;
 
     this.upLegR = byBase.get('RightUpLeg') ?? null;
     this.legR = byBase.get('RightLeg') ?? null;
     this.footR = byBase.get('RightFoot') ?? null;
+    this.toeR = byBase.get('RightToeBase') ?? null;
 
     for (const b of [
       this.hips,
@@ -895,9 +1175,201 @@ export class MaceWinduSkin {
     if (this.footL) this.footL.getWorldQuaternion(this.footLRestBodyQuat);
     if (this.footR) this.footR.getWorldQuaternion(this.footRRestBodyQuat);
 
+    this.clothColliders = {
+      rootGroup: this.group,
+      hips: this.hips,
+      spine2: this.spine2,
+      armL: this.armL,
+      foreArmL: this.foreArmL,
+      handL: this.handL,
+      armR: this.armR,
+      foreArmR: this.foreArmR,
+      handR: this.handR,
+      upLegL: this.upLegL,
+      legL: this.legL,
+      footL: this.footL,
+      upLegR: this.upLegR,
+      legR: this.legR,
+      footR: this.footR,
+      skipRightForearm: false,
+    };
+
+    // Scan exact rest-pose SkinnedMesh vertex envelope ONCE (zero runtime cost per frame)
+    this.env = this.measureRestEnvelope();
+
     this.buildRightStumpWrap();
     this.buildProstheticDroidArm();
     this.buildCloneArmorKitbash();
+  }
+
+  /** Measure exact outer radii & Z-bounds of Mace Windu's GLB rest-pose skinned geometry ONCE at load. */
+  private measureRestEnvelope(): MaceBodyEnvelope {
+    this.group.updateMatrixWorld(true);
+    const neckP = new THREE.Vector3(0, 1.56, 0.015);
+    if (this.neck) this.neck.getWorldPosition(neckP);
+    const faLP = new THREE.Vector3();
+    const haLP = new THREE.Vector3();
+    const hasForeL = !!(this.foreArmL && this.handL);
+    if (hasForeL) {
+      this.foreArmL!.getWorldPosition(faLP);
+      this.handL!.getWorldPosition(haLP);
+    }
+    const legLP = new THREE.Vector3();
+    const footLP = new THREE.Vector3();
+    const hasShinL = !!(this.legL && this.footL);
+    if (hasShinL) {
+      this.legL!.getWorldPosition(legLP);
+      this.footL!.getWorldPosition(footLP);
+    }
+    const legRP = new THREE.Vector3();
+    const footRP = new THREE.Vector3();
+    const hasShinR = !!(this.legR && this.footR);
+    if (hasShinR) {
+      this.legR!.getWorldPosition(legRP);
+      this.footR!.getWorldPosition(footRP);
+    }
+    const toeLP = new THREE.Vector3();
+    const hasToeL = !!this.toeL;
+    if (hasToeL) this.toeL!.getWorldPosition(toeLP);
+
+    const faDir = haLP.clone().sub(faLP);
+    const faLenSq = Math.max(1e-6, faDir.lengthSq());
+    const shLDir = footLP.clone().sub(legLP);
+    const shLLenSq = Math.max(1e-6, shLDir.lengthSq());
+    const shRDir = footRP.clone().sub(legRP);
+    const shRLenSq = Math.max(1e-6, shRDir.lengthSq());
+
+    let maxNeckR = 0;
+    let maxChestFrontZ = -Infinity;
+    let minChestBackZ = Infinity;
+    let maxChestHalfX = 0;
+    let minShoulderBackZ = Infinity;
+    let maxWaistFrontZ = -Infinity;
+    let minWaistBackZ = Infinity;
+    let maxWaistHalfX = 0;
+    let maxForearmR = 0;
+    let maxShinR = 0;
+    let maxShinFrontZ = 0;
+    let minSoleY = Infinity;
+
+    const v = new THREE.Vector3();
+    const proj = new THREE.Vector3();
+    const diff = new THREE.Vector3();
+
+    this.model.traverse((obj) => {
+      const sm = obj as THREE.SkinnedMesh;
+      if (!sm.isSkinnedMesh || !sm.geometry) return;
+      const posAttr = sm.geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
+      if (!posAttr || posAttr.count === 0) return;
+      const skinIdxAttr = sm.geometry.getAttribute('skinIndex') as THREE.BufferAttribute | undefined;
+      const skinWAttr = sm.geometry.getAttribute('skinWeight') as THREE.BufferAttribute | undefined;
+      const bones = sm.skeleton?.bones ?? [];
+      const foreLIdx = this.foreArmL ? bones.indexOf(this.foreArmL) : -1;
+      const legLIdx = this.legL ? bones.indexOf(this.legL) : -1;
+      const legRIdx = this.legR ? bones.indexOf(this.legR) : -1;
+
+      for (let i = 0; i < posAttr.count; i++) {
+        v.fromBufferAttribute(posAttr, i);
+        sm.applyBoneTransform(i, v);
+        v.applyMatrix4(sm.matrixWorld);
+
+        if (v.y < minSoleY) minSoleY = v.y;
+
+        let domBone = -1;
+        if (skinIdxAttr && skinWAttr) {
+          let bestW = -1;
+          for (let k = 0; k < 4; k++) {
+            const w = skinWAttr.getComponent(i, k);
+            if (w > bestW) {
+              bestW = w;
+              domBone = skinIdxAttr.getComponent(i, k);
+            }
+          }
+        }
+
+        const ax = Math.abs(v.x);
+        // Neck cylinder envelope around neck joint
+        if (v.y >= 1.50 && v.y <= 1.60 && ax < 0.14) {
+          const r = Math.hypot(v.x - neckP.x, v.z - neckP.z);
+          if (r > maxNeckR) maxNeckR = r;
+        }
+        // Chest & torso envelope (exclude outstretched arms beyond |x| > 0.235)
+        if (v.y >= 1.18 && v.y <= 1.48 && ax <= 0.235) {
+          if (v.z > maxChestFrontZ) maxChestFrontZ = v.z;
+          if (v.z < minChestBackZ) minChestBackZ = v.z;
+          if (ax > maxChestHalfX) maxChestHalfX = ax;
+        }
+        // Upper shoulder / back cloak pin line
+        if (v.y >= 1.40 && v.y <= 1.56 && ax <= 0.24) {
+          if (v.z < minShoulderBackZ) minShoulderBackZ = v.z;
+        }
+        // Waist / Obi sash envelope
+        if (v.y >= 0.96 && v.y <= 1.16 && ax <= 0.24) {
+          if (v.z > maxWaistFrontZ) maxWaistFrontZ = v.z;
+          if (v.z < minWaistBackZ) minWaistBackZ = v.z;
+          if (ax > maxWaistHalfX) maxWaistHalfX = ax;
+        }
+        // Left forearm outer/front/back envelope (excludes loose inner-drape robe cuff on -X side)
+        if (hasForeL && (domBone === foreLIdx || foreLIdx < 0)) {
+          diff.subVectors(v, faLP);
+          const t = diff.dot(faDir) / faLenSq;
+          if (t >= 0.18 && t <= 0.90) {
+            proj.copy(faLP).addScaledVector(faDir, t);
+            const dx = v.x - proj.x;
+            const dz = v.z - proj.z;
+            if (dx >= -0.02) {
+              const r = Math.hypot(dx, dz);
+              if (r < 0.15 && r > maxForearmR) maxForearmR = r;
+            }
+          }
+        }
+        // Left & Right shin / boot envelope
+        if (hasShinL && (domBone === legLIdx || (legLIdx < 0 && v.x > 0 && v.y > footLP.y && v.y < legLP.y))) {
+          diff.subVectors(v, legLP);
+          const t = diff.dot(shLDir) / shLLenSq;
+          if (t >= 0.08 && t <= 0.88) {
+            proj.copy(legLP).addScaledVector(shLDir, t);
+            const r = v.distanceTo(proj);
+            const fz = v.z - proj.z;
+            if (r < 0.15 && r > maxShinR) maxShinR = r;
+            if (fz < 0.15 && fz > maxShinFrontZ) maxShinFrontZ = fz;
+          }
+        }
+        if (hasShinR && (domBone === legRIdx || (legRIdx < 0 && v.x < 0 && v.y > footRP.y && v.y < legRP.y))) {
+          diff.subVectors(v, legRP);
+          const t = diff.dot(shRDir) / shRLenSq;
+          if (t >= 0.08 && t <= 0.88) {
+            proj.copy(legRP).addScaledVector(shRDir, t);
+            const r = v.distanceTo(proj);
+            const fz = v.z - proj.z;
+            if (r < 0.15 && r > maxShinR) maxShinR = r;
+            if (fz < 0.15 && fz > maxShinFrontZ) maxShinFrontZ = fz;
+          }
+        }
+      }
+    });
+
+    const soleBase = Number.isFinite(minSoleY) ? minSoleY : 0;
+    const rawFootSole = hasShinL ? footLP.y - soleBase : 0.116;
+    const rawToeSole = hasToeL ? toeLP.y - soleBase : 0.016;
+
+    return {
+      neckCenterX: clamp(neckP.x, -0.04, 0.04),
+      neckCenterZ: clamp(neckP.z, -0.04, 0.05),
+      maxNeckR: clamp(maxNeckR > 0.04 ? maxNeckR : 0.125, 0.08, 0.155),
+      maxChestFrontZ: clamp(Number.isFinite(maxChestFrontZ) ? maxChestFrontZ : 0.215, 0.12, 0.26),
+      minChestBackZ: clamp(Number.isFinite(minChestBackZ) ? minChestBackZ : -0.135, -0.22, -0.09),
+      maxChestHalfX: clamp(maxChestHalfX > 0.10 ? maxChestHalfX : 0.22, 0.16, 0.25),
+      minShoulderBackZ: clamp(Number.isFinite(minShoulderBackZ) ? minShoulderBackZ : -0.13, -0.22, -0.09),
+      maxWaistFrontZ: clamp(Number.isFinite(maxWaistFrontZ) ? maxWaistFrontZ : 0.22, 0.12, 0.26),
+      minWaistBackZ: clamp(Number.isFinite(minWaistBackZ) ? minWaistBackZ : -0.11, -0.20, -0.08),
+      maxWaistHalfX: clamp(maxWaistHalfX > 0.10 ? maxWaistHalfX : 0.21, 0.16, 0.25),
+      maxForearmR: clamp(maxForearmR > 0.04 ? maxForearmR : 0.098, 0.055, 0.125),
+      maxShinR: clamp(maxShinR > 0.04 ? maxShinR : 0.095, 0.065, 0.125),
+      maxShinFrontZ: clamp(maxShinFrontZ > 0.04 ? maxShinFrontZ : 0.085, 0.06, 0.12),
+      footSoleOffset: clamp(rawFootSole, 0.045, 0.125),
+      toeSoleOffset: clamp(rawToeSole, 0.014, 0.032),
+    };
   }
 
   private buildRightStumpWrap(): void {
@@ -1082,22 +1554,25 @@ export class MaceWinduSkin {
     this.droidHandProxy = handProxy;
   }
 
-  /** Build Clone Wars General white-and-gold armor kitbash plates (pauldrons, left vambrace, shin greaves). */
+  /** Build Clone Wars General white-and-gold armor kitbash plates (pauldrons, left vambrace, open-back shin greaves). */
   private buildCloneArmorKitbash(): void {
     const plastoidWhite = new THREE.MeshStandardMaterial({
       color: 0xe6eaf0,
       roughness: 0.34,
       metalness: 0.22,
+      side: THREE.DoubleSide,
     });
     const weatheredWhite = new THREE.MeshStandardMaterial({
       color: 0xc8ccd2,
       roughness: 0.48,
       metalness: 0.26,
+      side: THREE.DoubleSide,
     });
     const goldTrim = new THREE.MeshStandardMaterial({
       color: 0xd4a43e,
       roughness: 0.28,
       metalness: 0.78,
+      side: THREE.DoubleSide,
     });
     const darkStrap = new THREE.MeshStandardMaterial({
       color: 0x1e222a,
@@ -1119,80 +1594,142 @@ export class MaceWinduSkin {
       this.cloneArmorParts.push(wrap);
     };
 
-    // 1. Left & Right Clone Shoulder Pauldrons (mounted on upper arms near shoulder sockets)
+    // Helper: attach an armor group aligned cleanly to (limbAxis = +Y, bodyRefForward = +Z) in bone's rest frame (zero bone twist!)
+    const addAlignedLimbAttachment = (
+      bone: THREE.Bone,
+      childBone: THREE.Bone,
+      refBodyFwd: THREE.Vector3,
+      child: THREE.Object3D,
+    ): number => {
+      this.group.updateMatrixWorld(true);
+      const p0 = new THREE.Vector3();
+      const p1 = new THREE.Vector3();
+      bone.getWorldPosition(p0);
+      childBone.getWorldPosition(p1);
+      const len = Math.max(0.22, p0.distanceTo(p1));
+
+      const yAxis = p1.clone().sub(p0).normalize();
+      const zAxis = refBodyFwd.clone().addScaledVector(yAxis, -refBodyFwd.dot(yAxis));
+      if (zAxis.lengthSq() < 1e-6) zAxis.set(0, 0, 1);
+      else zAxis.normalize();
+      const xAxis = new THREE.Vector3().crossVectors(yAxis, zAxis).normalize();
+      zAxis.crossVectors(xAxis, yAxis).normalize();
+
+      const basisWorld = new THREE.Matrix4().makeBasis(xAxis, yAxis, zAxis);
+      const targetWorldQ = new THREE.Quaternion().setFromRotationMatrix(basisWorld);
+      const boneWorldQ = new THREE.Quaternion();
+      bone.getWorldQuaternion(boneWorldQ);
+
+      const ws = new THREE.Vector3(1, 1, 1);
+      bone.getWorldScale(ws);
+      const inv = 1 / Math.max(1e-4, Math.abs(ws.y));
+
+      const wrap = new THREE.Group();
+      wrap.position.set(0, 0, 0);
+      wrap.quaternion.copy(boneWorldQ).invert().multiply(targetWorldQ);
+      wrap.scale.setScalar(inv);
+      wrap.add(child);
+      wrap.visible = false;
+      bone.add(wrap);
+      this.cloneArmorParts.push(wrap);
+      return len;
+    };
+
+    // 1. Left & Right Clone Shoulder Pauldrons (positioned cleanly outside deltoid/robe shoulders)
     for (const side of ['L', 'R'] as const) {
       const bone = side === 'L' ? this.armL : this.armR;
       if (!bone) continue;
       const pauldron = new THREE.Group();
       const shell = new THREE.Mesh(
-        new THREE.SphereGeometry(0.105, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.58),
+        new THREE.SphereGeometry(0.118, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.56),
         side === 'L' ? plastoidWhite : weatheredWhite,
       );
-      shell.scale.set(1.18, 0.85, 1.05);
+      shell.scale.set(1.22, 0.82, 1.10);
+      shell.position.set(side === 'L' ? 0.018 : -0.018, 0.022, 0);
       const rim = new THREE.Mesh(
-        new THREE.TorusGeometry(0.102, 0.011, 6, 18).rotateX(Math.PI * 0.5),
+        new THREE.TorusGeometry(0.116, 0.011, 6, 18).rotateX(Math.PI * 0.5),
         goldTrim,
       );
-      rim.position.y = -0.018;
+      rim.position.set(side === 'L' ? 0.018 : -0.018, 0.002, 0);
       pauldron.add(shell, rim);
-      pauldron.rotation.z = side === 'L' ? 0.36 : -0.36;
+      pauldron.rotation.z = side === 'L' ? 0.34 : -0.34;
       addBoneAttachment(bone, pauldron, new THREE.Vector3(0, 0, 0));
     }
 
-    // 2. Left Clone Forearm Vambrace / Gauntlet with wrist comm panel
+    // 2. Left Clone Forearm Vambrace / Gauntlet sized strictly outside measured maxForearmR + 0.014
     if (this.foreArmL && this.handL) {
-      const p0 = new THREE.Vector3();
-      const p1 = new THREE.Vector3();
-      this.foreArmL.getWorldPosition(p0);
-      this.handL.getWorldPosition(p1);
-      const len = Math.max(0.22, p0.distanceTo(p1));
       const vambrace = new THREE.Group();
-      const dir = this.handL.position.clone();
-      if (dir.lengthSq() > 1e-6) {
-        vambrace.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
-      }
-      const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.056, len * 0.72, 12), plastoidWhite);
-      cuff.position.y = len * 0.48;
+      const len = addAlignedLimbAttachment(this.foreArmL, this.handL, new THREE.Vector3(1, 0, 0), vambrace);
+      const rVam = this.env.maxForearmR + 0.014;
+      // Open-inner sculpted outer/dorsal forearm vambrace plate (zero inner Jedi sleeve Z-fighting!)
+      const cuff = new THREE.Mesh(
+        new THREE.CylinderGeometry(rVam * 0.90, rVam * 1.02, len * 0.64, 16, 1, true, -Math.PI * 0.56, Math.PI * 1.12),
+        plastoidWhite,
+      );
+      cuff.position.y = len * 0.54;
       const comm = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.068, 0.022), darkStrap);
-      comm.position.set(0, len * 0.52, -0.046);
-      const stripe = new THREE.Mesh(new THREE.CylinderGeometry(0.047, 0.049, 0.022, 12), goldTrim);
-      stripe.position.y = len * 0.74;
-      vambrace.add(cuff, comm, stripe);
-      addBoneAttachment(this.foreArmL, vambrace, new THREE.Vector3(0, 0, 0));
+      comm.position.set(0, len * 0.56, rVam + 0.008);
+      const stripe = new THREE.Mesh(
+        new THREE.CylinderGeometry(rVam * 0.93 + 0.003, rVam * 0.95 + 0.003, 0.022, 16, 1, true, -Math.PI * 0.54, Math.PI * 1.08),
+        goldTrim,
+      );
+      stripe.position.y = len * 0.78;
+      const vamStrap = new THREE.Mesh(
+        new THREE.TorusGeometry(rVam * 0.98 + 0.003, 0.006, 6, 16, Math.PI * 1.16).rotateX(Math.PI * 0.5),
+        darkStrap,
+      );
+      vamStrap.rotation.y = -Math.PI * 0.58 + Math.PI * 0.5;
+      vamStrap.position.y = len * 0.34;
+      vambrace.add(cuff, comm, stripe, vamStrap);
     }
 
-    // 3. Left & Right Clone Shin Greaves + Knee Plates
+    // 3. Left & Right Sculpted Outer Front/Side Plastoid Shin Armor Plates + Forward-Offset Knee Cops
+    const rShin = this.env.maxShinR + 0.015;
+    const kneeFrontZ = Math.max(rShin, this.env.maxShinFrontZ) + 0.022;
     for (const [legBone, footBone] of [
       [this.legL, this.footL],
       [this.legR, this.footR],
     ] as const) {
       if (!legBone || !footBone) continue;
-      const p0 = new THREE.Vector3();
-      const p1 = new THREE.Vector3();
-      legBone.getWorldPosition(p0);
-      footBone.getWorldPosition(p1);
-      const len = Math.max(0.32, p0.distanceTo(p1));
       const greave = new THREE.Group();
-      const dir = footBone.position.clone();
-      if (dir.lengthSq() > 1e-6) {
-        greave.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
-      }
-      const shin = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.072, len * 0.76, 12), plastoidWhite);
-      shin.position.y = len * 0.48;
-      const knee = new THREE.Mesh(new THREE.BoxGeometry(0.092, 0.088, 0.058), plastoidWhite);
-      knee.position.set(0, len * 0.06, 0.048);
-      const kneeTrim = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.018, 0.064), goldTrim);
-      kneeTrim.position.set(0, len * 0.06, 0.052);
-      const strap = new THREE.Mesh(new THREE.TorusGeometry(0.064, 0.008, 6, 14).rotateX(Math.PI * 0.5), darkStrap);
-      strap.position.y = len * 0.25;
-      greave.add(shin, knee, kneeTrim, strap);
-      addBoneAttachment(legBone, greave, new THREE.Vector3(0, 0, 0));
+      const len = addAlignedLimbAttachment(legBone, footBone, new THREE.Vector3(0, 0, 1), greave);
+      // Open-back sculpted front/side shin armor plate (+Z front wrap, open behind calf -> zero boot Z-fighting!)
+      const shinPlate = new THREE.Mesh(
+        new THREE.CylinderGeometry(rShin * 0.88, rShin * 1.02, len * 0.68, 16, 1, true, -Math.PI * 0.60, Math.PI * 1.20),
+        plastoidWhite,
+      );
+      shinPlate.position.y = len * 0.50;
+      const shinRidge = new THREE.Mesh(new THREE.BoxGeometry(0.024, len * 0.60, 0.014), plastoidWhite);
+      shinRidge.position.set(0, len * 0.50, rShin * 0.98 + 0.004);
+      const shinGold = new THREE.Mesh(new THREE.BoxGeometry(0.014, len * 0.44, 0.008), goldTrim);
+      shinGold.position.set(0, len * 0.52, rShin * 0.98 + 0.011);
+
+      // Forward-offset sculpted knee cop strictly clear of Mace's knee/trouser mesh
+      const kneeCop = new THREE.Mesh(new THREE.BoxGeometry(0.096, 0.084, 0.026), plastoidWhite);
+      kneeCop.position.set(0, len * 0.07, kneeFrontZ);
+      const kneeTrim = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.018, 0.012), goldTrim);
+      kneeTrim.position.set(0, len * 0.07, kneeFrontZ + 0.015);
+
+      // Clean outer leather buckle straps wrapping strictly outside rShin
+      const strapTop = new THREE.Mesh(
+        new THREE.TorusGeometry(rShin * 1.01 + 0.004, 0.007, 6, 18).rotateX(Math.PI * 0.5),
+        darkStrap,
+      );
+      strapTop.position.y = len * 0.24;
+      const strapBot = new THREE.Mesh(
+        new THREE.TorusGeometry(rShin * 0.93 + 0.004, 0.0065, 6, 18).rotateX(Math.PI * 0.5),
+        darkStrap,
+      );
+      strapBot.position.y = len * 0.68;
+
+      greave.add(shinPlate, shinRidge, shinGold, kneeCop, kneeTrim, strapTop, strapBot);
     }
   }
 
   /**
-   * Build Mace Windu's anatomically fitted sleepless Ronin chest surcoat & stand collar (spine2),
+   * Build Mace Windu's anatomically fitted sleeveless Ronin chest surcoat & stand collar (spine2),
    * wrapped Obi waist sash & electrum clasp (hips), and world-space Verlet cloth cloak + 4 thigh kama panels.
+   * Every panel is sized strictly outside `this.env` measured from the real GLB rest-pose vertices.
    */
   private buildFittedRoninGarment(): void {
     if (this.samuraiMounted || !this.spine2 || !this.hips) return;
@@ -1213,66 +1750,95 @@ export class MaceWinduSkin {
     this.hips.add(hipsMount);
     this.samuraiHipsMount = hipsMount;
 
-    // 1. Fitted sleeveless Ronin V-overlap surcoat lapels + structured stand collar (calibrated to 1.88m Mixamo chest)
+    const zChestFront = this.env.maxChestFrontZ + 0.015;
+    const zChestBack = this.env.minChestBackZ - 0.015;
+    const chestHalfX = this.env.maxChestHalfX + 0.015;
+    const chestCenterZ = (zChestFront + zChestBack) * 0.5;
+    const chestHalfZ = (zChestFront - zChestBack) * 0.5;
+    const rCollar = this.env.maxNeckR + 0.016;
+
+    // 1. Slim sculpted outer-surface Ronin V-overlap front lapels + dorsal mantle + curved outer shoulder yoke
     for (const side of [-1, 1]) {
-      const lapel = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.34, 0.255), cloth);
-      lapel.position.set(side * 0.082, 1.32, 0.012);
+      const lapel = new THREE.Mesh(new THREE.BoxGeometry(0.105, 0.33, 0.016), cloth);
+      lapel.position.set(side * 0.088, 1.32, zChestFront + 0.008);
       lapel.rotation.z = side * 0.22;
-      lapel.rotation.y = side * 0.14;
-      const trimBand = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.345, 0.264), trim);
-      trimBand.position.set(side * 0.025, 1.32, 0.016);
+      lapel.rotation.y = side * 0.16;
+      const trimBand = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.335, 0.018), trim);
+      trimBand.position.set(side * 0.032, 1.32, zChestFront + 0.014);
       trimBand.rotation.z = side * 0.22;
+      trimBand.rotation.y = side * 0.12;
       torsoMount.add(lapel, trimBand);
     }
-    const dorsalVest = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.34, 0.055), cloth);
-    dorsalVest.position.set(0, 1.33, -0.105);
-    const collar = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.112, 0.128, 0.075, 14, 1, true, -Math.PI * 0.62, Math.PI * 1.24),
+    // Slim dorsal vest strictly behind measured back surface (zero torso interior intersection!)
+    const dorsalVest = new THREE.Mesh(new THREE.BoxGeometry(chestHalfX * 1.48, 0.34, 0.018), cloth);
+    dorsalVest.position.set(0, 1.33, zChestBack - 0.009);
+    // Curved outer shoulder yoke shell wrapping outside measured chest/shoulder contour
+    const shoulderYoke = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.0, 1.04, 0.085, 20, 1, true, Math.PI * 0.14, Math.PI * 1.72),
       cloth,
     );
-    collar.position.set(0, 1.505, -0.01);
+    shoulderYoke.scale.set(chestHalfX + 0.006, 1, chestHalfZ + 0.006);
+    shoulderYoke.position.set(0, 1.475, chestCenterZ);
+    const collar = new THREE.Mesh(
+      new THREE.CylinderGeometry(rCollar, rCollar + 0.014, 0.072, 16, 1, true, -Math.PI * 0.62, Math.PI * 1.24),
+      cloth,
+    );
+    collar.position.set(this.env.neckCenterX, 1.525, this.env.neckCenterZ);
     collar.rotation.y = Math.PI;
     const collarRim = new THREE.Mesh(
-      new THREE.TorusGeometry(0.114, 0.008, 6, 14, Math.PI * 1.22),
+      new THREE.TorusGeometry(rCollar + 0.003, 0.008, 6, 16, Math.PI * 1.22),
       trim,
     );
-    collarRim.position.set(0, 1.54, -0.01);
+    collarRim.position.set(this.env.neckCenterX, 1.56, this.env.neckCenterZ);
     collarRim.rotation.set(Math.PI * 0.5, 0, Math.PI - (Math.PI * 1.22) * 0.5);
-    torsoMount.add(dorsalVest, collar, collarRim);
+    torsoMount.add(dorsalVest, shoulderYoke, collar, collarRim);
 
-    // 2. Wrapped Obi waist sash + dorsal knot + electrum belt clasp mounted on hips
-    const obiWrap = new THREE.Mesh(new THREE.CylinderGeometry(0.195, 0.212, 0.125, 16), sash);
-    obiWrap.scale.set(1.06, 1, 0.72);
-    obiWrap.position.set(0, 1.07, 0.005);
-    const obiBelt = new THREE.Mesh(new THREE.CylinderGeometry(0.198, 0.215, 0.036, 16), cloth);
-    obiBelt.scale.set(1.07, 1, 0.74);
-    obiBelt.position.set(0, 1.065, 0.005);
-    const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.082, 0.052, 0.032), trim);
-    buckle.position.set(0, 1.065, 0.158);
-    const obiKnot = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.068, 0.052), sash);
-    obiKnot.position.set(0, 1.075, -0.155);
+    // 2. Wrapped Obi waist sash + belt ellipse strictly outside measured waist bounds (+0.016m)
+    const wFront = this.env.maxWaistFrontZ + 0.016;
+    const wBack = this.env.minWaistBackZ - 0.016;
+    const wCenterZ = (wFront + wBack) * 0.5;
+    const wHalfZ = (wFront - wBack) * 0.5;
+    const wHalfX = this.env.maxWaistHalfX + 0.016;
+
+    const obiWrap = new THREE.Mesh(new THREE.CylinderGeometry(1.0, 1.04, 0.128, 20, 1, true), sash);
+    obiWrap.scale.set(wHalfX, 1, wHalfZ);
+    obiWrap.position.set(0, 1.065, wCenterZ);
+    const obiBelt = new THREE.Mesh(new THREE.CylinderGeometry(1.0, 1.02, 0.04, 20, 1, true), cloth);
+    obiBelt.scale.set(wHalfX + 0.008, 1, wHalfZ + 0.008);
+    obiBelt.position.set(0, 1.065, wCenterZ);
+    const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.082, 0.052, 0.024), trim);
+    buckle.position.set(0, 1.065, wCenterZ + wHalfZ + 0.014);
+    const obiKnot = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.068, 0.044), sash);
+    obiKnot.position.set(0, 1.075, wCenterZ - wHalfZ - 0.022);
     hipsMount.add(obiWrap, obiBelt, buckle, obiKnot);
 
-    // 3. Real-Time Verlet Cloth Cloak (9x10) pinned across shoulders/nape
+    // 3. Real-Time Verlet Cloth Cloak (9x10) pinned strictly behind measured upper-back/shoulder surface (z <= minShoulderBackZ - 0.022)
     const cloakCols = 9;
     const cloakRows = 10;
+    const cloakPinBackZ = Math.min(this.env.minShoulderBackZ, this.env.minChestBackZ) - 0.022;
     const cloakAnchors: THREE.Object3D[] = [];
     for (let c = 0; c < cloakCols; c++) {
       const u = (c / (cloakCols - 1)) * 2 - 1; // -1 right shoulder .. +1 left shoulder
       const anc = new THREE.Object3D();
-      anc.position.set(u * 0.205, 1.505 - Math.abs(u) * 0.035, -0.095 - (1 - Math.abs(u)) * 0.045);
+      anc.position.set(
+        u * (chestHalfX + 0.010),
+        1.505 - Math.abs(u) * 0.032,
+        cloakPinBackZ - (1 - Math.abs(u)) * 0.028,
+      );
       torsoMount.add(anc);
       cloakAnchors.push(anc);
     }
 
-    // 4. Four Split Samurai-Jedi Thigh Kama Panels (3x6 each) pinned cleanly around Obi waist sash
-    const panelSpecs: { startDeg: number; endDeg: number }[] = [
-      { startDeg: 28, endDeg: 82 },    // Front-Left
-      { startDeg: -82, endDeg: -28 },  // Front-Right
-      { startDeg: 98, endDeg: 166 },   // Back-Left
-      { startDeg: -166, endDeg: -98 }, // Back-Right
+    // 4. Four Split Samurai-Jedi Thigh Kama Panels (3x6 each) pinned strictly outside Obi waist sash (+0.020m clearance)
+    const panelSpecs: { startDeg: number; endDeg: number; kind: number }[] = [
+      { startDeg: 28, endDeg: 82, kind: 1 },    // Front-Left
+      { startDeg: -82, endDeg: -28, kind: 2 },  // Front-Right
+      { startDeg: 98, endDeg: 166, kind: 3 },   // Back-Left
+      { startDeg: -166, endDeg: -98, kind: 4 }, // Back-Right
     ];
-    const kamaPanels: { cols: number; rows: number; anchors: THREE.Object3D[]; dropLen: number; radialOut: THREE.Vector3[] }[] = [];
+    const kamaRadX = wHalfX + 0.020;
+    const kamaRadZ = wHalfZ + 0.020;
+    const kamaPanels: { cols: number; rows: number; anchors: THREE.Object3D[]; dropLen: number; radialOut: THREE.Vector3[]; kind: number }[] = [];
     for (const ps of panelSpecs) {
       const cols = 3;
       const rows = 6;
@@ -1283,15 +1849,15 @@ export class MaceWinduSkin {
         const nx = Math.sin(ang);
         const nz = Math.cos(ang);
         const anc = new THREE.Object3D();
-        anc.position.set(nx * 0.215, 1.03, nz * 0.155);
+        anc.position.set(nx * kamaRadX, 1.025, wCenterZ + nz * kamaRadZ);
         hipsMount.add(anc);
         anchors.push(anc);
         radialOut.push(new THREE.Vector3(nx, 0, nz).normalize());
       }
-      kamaPanels.push({ cols, rows, anchors, dropLen: 0.48, radialOut });
+      kamaPanels.push({ cols, rows, anchors, dropLen: 0.48, radialOut, kind: ps.kind });
     }
 
-    this.clothSim = new MaceClothSim(cloakCols, cloakRows, cloakAnchors, 1.08, kamaPanels, cloth, this.isMobile);
+    this.clothSim = new MaceClothSim(cloakCols, cloakRows, cloakAnchors, 1.08, kamaPanels, cloth, this.isMobile, this.env);
     this.clothSim.mesh.visible = this.samuraiJediOutfit;
     this.group.add(this.clothSim.mesh);
   }
@@ -1371,7 +1937,7 @@ export class MaceWinduSkin {
   }
 
   /** Align Mace Windu's Mixamo skeleton in real time to `av`'s locomotion, Force-cast, and combat IK pose. */
-  syncFromAvatar(av: Avatar): void {
+  syncFromAvatar(av: Avatar, footGround?: MaceFootGroundInfo): void {
     for (const b of this.controlledBones) {
       const rq = this.restLocalQuats.get(b);
       if (rq) b.quaternion.copy(rq);
@@ -1460,19 +2026,69 @@ export class MaceWinduSkin {
       rotateBoneWorldDir(this.foreArmR, this.handR, av.arm.R[1], av.arm.R[2]);
     }
 
-    // 6. Legs + smooth height-blended ankle roll & stride heel-strike / toe-off pitch
+    // 6. Legs + slope-aligned ankle roll & stride heel-strike / toe-off pitch
     rotateBoneWorldDir(this.upLegL, this.legL, av.leg.L[0], av.leg.L[1]);
     rotateBoneWorldDir(this.legL, this.footL, av.leg.L[1], av.leg.L[2]);
     rotateBoneWorldDir(this.upLegR, this.legR, av.leg.R[0], av.leg.R[1]);
     rotateBoneWorldDir(this.legR, this.footR, av.leg.R[1], av.leg.R[2]);
 
+    const useGround = !!(footGround && footGround.grounded);
     av.leg.L[2].getWorldPosition(_vA);
     av.root.worldToLocal(_vA);
-    blendFootAnkle(this.footL, this.footLRestBodyQuat, _vA, _qBody);
+    blendFootAnkle(
+      this.footL,
+      this.footLRestBodyQuat,
+      _vA,
+      _qBody,
+      useGround ? footGround!.leftNormal : undefined,
+      useGround ? footGround!.worldUp : undefined,
+    );
 
     av.leg.R[2].getWorldPosition(_vB);
     av.root.worldToLocal(_vB);
-    blendFootAnkle(this.footR, this.footRRestBodyQuat, _vB, _qBody);
+    blendFootAnkle(
+      this.footR,
+      this.footRRestBodyQuat,
+      _vB,
+      _qBody,
+      useGround ? footGround!.rightNormal : undefined,
+      useGround ? footGround!.worldUp : undefined,
+    );
+
+    // 7. FINAL mathematical anti-sink sole clamp: guarantee neither boot heel nor toe ever penetrates below flat ground, slopes, or stairs!
+    if (useGround && this.hips) {
+      this.group.updateMatrixWorld(true);
+      const up = footGround!.worldUp;
+      const footOff = this.env.footSoleOffset;
+      const toeOff = this.env.toeSoleOffset;
+      let worstClr = 0;
+
+      if (this.footL) {
+        this.footL.getWorldPosition(_vSoleCheck);
+        const heelL = _vSoleCheck.dot(up) - footOff - footGround!.leftGroundH;
+        if (heelL < worstClr) worstClr = heelL;
+      }
+      if (this.toeL) {
+        this.toeL.getWorldPosition(_vSoleCheck);
+        const toeClrL = _vSoleCheck.dot(up) - toeOff - footGround!.leftGroundH;
+        if (toeClrL < worstClr) worstClr = toeClrL;
+      }
+      if (this.footR) {
+        this.footR.getWorldPosition(_vSoleCheck);
+        const heelR = _vSoleCheck.dot(up) - footOff - footGround!.rightGroundH;
+        if (heelR < worstClr) worstClr = heelR;
+      }
+      if (this.toeR) {
+        this.toeR.getWorldPosition(_vSoleCheck);
+        const toeClrR = _vSoleCheck.dot(up) - toeOff - footGround!.rightGroundH;
+        if (toeClrR < worstClr) worstClr = toeClrR;
+      }
+      if (worstClr < -0.002) {
+        const lift = clamp(-worstClr, 0, 0.48);
+        this.hips.position.y += lift / this.hipsParentWorldScale;
+        this.group.updateMatrixWorld(true);
+      }
+    }
 
     // Sync Battle-Droid prosthetic forearm proxy to live retargeted foreArmR before collapsing organic skin
     if (this.prostheticDroidArm && this.foreArmR && this.droidForeArmProxy) {
@@ -1483,7 +2099,8 @@ export class MaceWinduSkin {
     // Re-apply missing / prosthetic right forearm organic collapse cleanly after retargeting
     this.applyArmVisualState();
     if (this.samuraiJediOutfit && this.clothSim) {
-      this.clothSim.update(this.group, this.hips, this.spine2, this.upLegL, this.legL, this.footL, this.upLegR, this.legR, this.footR);
+      this.clothColliders.skipRightForearm = this.missingRightArm && !this.prostheticDroidArm;
+      this.clothSim.update(this.clothColliders);
     }
   }
 
@@ -1600,6 +2217,33 @@ export class MaceWinduSkin {
       aimBoneBodyDir(this.foreArmL, this.handL, this.group, _vFrom.set(-0.04, -0.80 + breathe * 0.8, 0.56), 1);
     }
 
+    // Anti-sink sole clamp against showcase pedestal plane (local Y = 0)
+    if (this.hips) {
+      this.group.updateMatrixWorld(true);
+      _vUp.set(0, 1, 0).applyQuaternion(_qBody);
+      const baseH = this.group.getWorldPosition(_vA).dot(_vUp);
+      let worstClr = 0;
+      if (this.footL) {
+        this.footL.getWorldPosition(_vSoleCheck);
+        worstClr = Math.min(worstClr, _vSoleCheck.dot(_vUp) - this.env.footSoleOffset - baseH);
+      }
+      if (this.toeL) {
+        this.toeL.getWorldPosition(_vSoleCheck);
+        worstClr = Math.min(worstClr, _vSoleCheck.dot(_vUp) - this.env.toeSoleOffset - baseH);
+      }
+      if (this.footR) {
+        this.footR.getWorldPosition(_vSoleCheck);
+        worstClr = Math.min(worstClr, _vSoleCheck.dot(_vUp) - this.env.footSoleOffset - baseH);
+      }
+      if (this.toeR) {
+        this.toeR.getWorldPosition(_vSoleCheck);
+        worstClr = Math.min(worstClr, _vSoleCheck.dot(_vUp) - this.env.toeSoleOffset - baseH);
+      }
+      if (worstClr < -0.002) {
+        this.hips.position.y += clamp(-worstClr, 0, 0.35) / this.hipsParentWorldScale;
+      }
+    }
+
     if (this.prostheticDroidArm && this.foreArmR && this.droidForeArmProxy) {
       this.droidForeArmProxy.position.copy(this.foreArmR.position);
       this.droidForeArmProxy.quaternion.copy(this.foreArmR.quaternion);
@@ -1607,7 +2251,8 @@ export class MaceWinduSkin {
     this.applyArmVisualState();
     this.group.updateMatrixWorld(true);
     if (this.samuraiJediOutfit && this.clothSim) {
-      this.clothSim.update(this.group, this.hips, this.spine2, this.upLegL, this.legL, this.footL, this.upLegR, this.legR, this.footR);
+      this.clothColliders.skipRightForearm = this.missingRightArm && !this.prostheticDroidArm;
+      this.clothSim.update(this.clothColliders);
     }
   }
 }

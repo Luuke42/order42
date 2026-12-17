@@ -4,7 +4,7 @@ import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { Saber } from './humanoid';
 import { DenimJeans } from './jeansCloth';
 import { CharacterGear } from './characterGear';
-import type { MaceWinduSkin } from './maceWindu';
+import type { MaceFootGroundInfo, MaceWinduSkin } from './maceWindu';
 import { toonGradient } from '../core/toon';
 
 /**
@@ -79,6 +79,8 @@ export class Avatar {
   private actions = new Map<string, THREE.AnimationAction>();
   private bones = new Map<string, THREE.Bone>();
   private savedQuats = new Map<THREE.Bone, THREE.Quaternion>();
+  private savedHipsPos = new THREE.Vector3();
+  private hasSavedHipsPos = false;
   private proceduralBoneList: THREE.Bone[] = [];
   private baseName = '';
   private shot: THREE.AnimationAction | null = null;
@@ -202,9 +204,9 @@ export class Avatar {
   }
 
   /** Sync Mace Windu's rigged skeleton after all locomotion & IK passes have completed. */
-  syncMaceWinduSkin() {
+  syncMaceWinduSkin(footGround?: MaceFootGroundInfo) {
     if (this.maceWinduSkin) {
-      this.maceWinduSkin.syncFromAvatar(this);
+      this.maceWinduSkin.syncFromAvatar(this, footGround);
     }
   }
 
@@ -224,6 +226,7 @@ export class Avatar {
 
   private restoreProceduralBones() {
     for (const [b, q] of this.savedQuats) b.quaternion.copy(q);
+    if (this.hasSavedHipsPos) this.hips.position.copy(this.savedHipsPos);
   }
 
   private snapshotProceduralBones() {
@@ -233,6 +236,20 @@ export class Avatar {
       if (!q) { q = new THREE.Quaternion(); this.savedQuats.set(b, q); }
       q.copy(b.quaternion);
     }
+    this.savedHipsPos.copy(this.hips.position);
+    this.hasSavedHipsPos = true;
+  }
+
+  /** Shift hips along root local +Y (world up) for combat dip / slope crouch without sinking grounded feet. */
+  applyHipsVerticalOffset(dyBody: number) {
+    if (Math.abs(dyBody) < 1e-5 || !this.hips.parent) return;
+    this.hips.getWorldPosition(_vA);
+    this.root.getWorldQuaternion(_qRoot);
+    _vUp.set(0, 1, 0).applyQuaternion(_qRoot);
+    _vA.addScaledVector(_vUp, dyBody);
+    this.hips.parent.worldToLocal(_vA);
+    this.hips.position.copy(_vA);
+    this.root.updateMatrixWorld(true);
   }
 
   has(name: string) { return this.actions.has(name); }

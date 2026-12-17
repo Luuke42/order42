@@ -22,8 +22,21 @@ const _vMuzzle = new THREE.Vector3(), _vTgt = new THREE.Vector3(), _vFace = new 
 const _yAxis = new THREE.Vector3(0, 1, 0), _xAxis = new THREE.Vector3(1, 0, 0);
 const _qTmp = new THREE.Quaternion(), _qTmp2 = new THREE.Quaternion();
 const _basisM = new THREE.Matrix4();
+const _rdFwd = new THREE.Vector3(), _rdLeft = new THREE.Vector3(), _rdUp = new THREE.Vector3();
+const _rdBounceP = new THREE.Vector3();
 const _g = { h: 0, normal: new THREE.Vector3(), structure: false };
 const rnd = mulberry32(2024);
+
+/** Rich directional lightsaber strike payload passed from Player.updateBladeHits -> GroundEnemy.damage. */
+export interface SaberHitInfo {
+  from?: THREE.Vector3;
+  sweepDir: THREE.Vector3;
+  impactPos: THREE.Vector3;
+  hitZone: 'head' | 'torso' | 'legs';
+  arc: string;
+  heavy: boolean;
+  forceMag: number;
+}
 
 export interface EnemyAttackTelegraph {
   glint: 'blue' | 'red';
@@ -60,7 +73,7 @@ export interface GroundEnemy {
   tryBlock(from: THREE.Vector3, staggerDmg: number, stanceId: number, isHeavy: boolean, unblockable?: boolean): TryBlockResult;
   applyStaggerDamage?(amount: number, from: THREE.Vector3, matchedCounter: boolean): boolean;
   onPerfectDodged?(): void;
-  damage(n: number, from?: THREE.Vector3): void;
+  damage(n: number, from?: THREE.Vector3, hitInfo?: SaberHitInfo): void;
   knockback(v: THREE.Vector3): void;
   stagger?(dur?: number): void;
   beginForceGrab?(): void;
@@ -111,7 +124,7 @@ function makeHealthBar(color = '#ff4848', withPosture = false) {
   return { spr, draw };
 }
 
-/** Procedural ragdoll-like collapse state for defeated humanoids. */
+/** Procedural directional ragdoll collapse state for defeated humanoids. */
 interface RagdollState {
   vel: THREE.Vector3;
   pitch: number;
@@ -121,12 +134,234 @@ interface RagdollState {
   yawV: number;
   dirSign: number;
   age: number;
+  targetPitch: number;
+  sweepLocalX: number;
+  sweepLocalY: number;
+  sweepLocalZ: number;
+  arc: string;
+  hitZone: 'head' | 'torso' | 'legs';
+  settledNormal: THREE.Vector3;
+  wallBounceCD: number;
+  dustDone: boolean;
 }
 
-function initRagdoll(pos: THREE.Vector3, from?: THREE.Vector3, impulse?: THREE.Vector3): RagdollState {
+/** Shared live directional hit reaction channel state (zero per-frame heap allocations). */
+interface HitReactChannels {
+  hitReactT: number;
+  hitReactDur: number;
+  hitReactYaw: number;
+  hitReactPitch: number;
+  hitReactRoll: number;
+  hitReactBodyY: number;
+  hitReactHeadYaw: number;
+  hitReactHeadPitch: number;
+  hitReactArmSide: number;
+}
+
+function computeDirectionalHitReact(
+  ch: HitReactChannels,
+  yaw: number,
+  pos: THREE.Vector3,
+  vel: THREE.Vector3,
+  game: Game,
+  isDuelist: boolean,
+  from?: THREE.Vector3,
+  hitInfo?: SaberHitInfo,
+): void {
+  const dur = hitInfo?.heavy ? 0.44 : 0.36;
+  ch.hitReactDur = dur;
+  ch.hitReactT = dur;
+  ch.hitReactRoll = 0;
+  ch.hitReactBodyY = -0.07;
+  ch.hitReactHeadYaw = 0;
+  ch.hitReactHeadPitch = 0;
+  ch.hitReactArmSide = 0;
+
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  if (hitInfo) {
+    const sw = hitInfo.sweepDir;
+    const sx = sw.x * c - sw.z * s; // + = sweeping toward enemy's LEFT, - = toward enemy's RIGHT
+    const sy = sw.y;                // + = rising uppercut, - = overhead cleave
+    const sz = sw.x * s + sw.z * c; // - = pushing enemy backward along -fwd
+    const mag = clamp(hitInfo.forceMag || 1, 0.75, 1.65) * (hitInfo.heavy ? 1.18 : 1.0);
+    const arc = hitInfo.arc || 'slash';
+    const slideScale = isDuelist ? 0.58 : 1.0;
+
+    if (arc === 'overhead' || arc === 'dfa' || sy < -0.58) {
+      // Overhead cleave / DFA slam: compress knees & spine downward + head duck + ground dust puff
+      ch.hitReactBodyY = -0.22 * clamp(mag, 0.8, 1.35);
+      ch.hitReactPitch = 0.36 * mag;
+      ch.hitReactYaw = clamp(sx * 0.42, -0.5, 0.5);
+      ch.hitReactRoll = clamp(-sx * 0.22, -0.35, 0.35);
+      ch.hitReactHeadPitch = 0.44;
+      ch.hitReactHeadYaw = clamp(sx * 0.25, -0.4, 0.4);
+      vel.x += sw.x * 2.4 * slideScale;
+      vel.z += sw.z * 2.4 * slideScale;
+      _rdBounceP.set(pos.x, pos.y + 0.08, pos.z);
+      game.fx.burst(_rdBounceP, 0xc8bca4, 10, 3.6, { life: 0.32, gravity: 7 });
+    } else if (arc === 'uppercut' || sy > 0.52) {
+      // Rising uppercut: pop chin/chest upward & lift heels slightly
+      ch.hitReactBodyY = 0.10;
+      ch.hitReactPitch = -0.42 * clamp(mag, 0.8, 1.3);
+      ch.hitReactYaw = clamp(sx * 0.65, -0.82, 0.82);
+      ch.hitReactRoll = clamp(-sx * 0.24, -0.36, 0.36);
+      ch.hitReactHeadPitch = -0.46;
+      ch.hitReactHeadYaw = clamp(sx * 0.45, -0.55, 0.55);
+      vel.x += sw.x * 3.2 * slideScale;
+      vel.z += sw.z * 3.2 * slideScale;
+      if (!isDuelist) vel.y = Math.max(vel.y, 2.3 * mag);
+    } else if (arc === 'lowsweep' || hitInfo.hitZone === 'legs') {
+      // Low sweep: buckle knees/hips sideways and tilt torso over swept leg
+      const sSign = Math.abs(sx) > 0.12 ? Math.sign(sx) : (rnd() < 0.5 ? 1 : -1);
+      ch.hitReactBodyY = -0.20;
+      ch.hitReactYaw = clamp(sSign * 0.62, -0.85, 0.85);
+      ch.hitReactRoll = clamp(-sSign * 0.46, -0.56, 0.56);
+      ch.hitReactPitch = 0.24;
+      ch.hitReactHeadYaw = -sSign * 0.38;
+      ch.hitReactHeadPitch = 0.28;
+      vel.x += sw.x * 3.8 * slideScale;
+      vel.z += sw.z * 3.8 * slideScale;
+    } else if (arc === 'thrust' || arc === 'riposte' || arc === 'heavenly_strike' || arc === 'dodge_counter' || arc === 'kick_cleave') {
+      // Piercing thrust / Riposte / Heavenly Strike / Kick: sharp backward torso punch + stumble
+      ch.hitReactBodyY = -0.09;
+      ch.hitReactPitch = -0.44 * clamp(mag, 0.85, 1.35);
+      ch.hitReactYaw = clamp(sx * 0.52, -0.68, 0.68);
+      ch.hitReactRoll = clamp(-sx * 0.24, -0.34, 0.34);
+      ch.hitReactHeadPitch = 0.34;
+      ch.hitReactHeadYaw = clamp(sx * 0.32, -0.45, 0.45);
+      const pushSpd = (arc === 'kick_cleave' ? 7.2 : 5.4) * mag * slideScale;
+      vel.x += sw.x * pushSpd;
+      vel.z += sw.z * pushSpd;
+    } else {
+      // Horizontal / diagonal slash: whip torso yaw, snap head along cut, recoil struck shoulder, slide along cut
+      const sSign = Math.abs(sx) > 0.08 ? Math.sign(sx) : (rnd() < 0.5 ? 1 : -1);
+      const latMag = Math.max(0.48, Math.abs(sx));
+      ch.hitReactBodyY = -0.08;
+      ch.hitReactYaw = clamp(sSign * latMag * 0.96 * mag, -1.05, 1.05);
+      ch.hitReactPitch = clamp(sz * 0.32 - 0.16, -0.42, 0.36);
+      ch.hitReactRoll = clamp(-sSign * latMag * 0.32 * mag, -0.42, 0.42);
+      ch.hitReactHeadYaw = clamp(sSign * 0.58 * mag, -0.65, 0.65);
+      ch.hitReactHeadPitch = hitInfo.hitZone === 'head' ? -0.34 : 0.16;
+      ch.hitReactArmSide = -sSign;
+      vel.x += sw.x * 4.0 * mag * slideScale;
+      vel.z += sw.z * 4.0 * mag * slideScale;
+    }
+
+    // Directional cauterized saber sparks spraying along sweepDir from exact impactPos
+    game.fx.burst(hitInfo.impactPos, hitInfo.heavy ? 0xffe488 : 0xffa850, hitInfo.heavy ? 24 : 15, hitInfo.heavy ? 8.8 : 6.8, {
+      life: 0.34,
+      gravity: 9.5,
+      dir: hitInfo.sweepDir,
+      spread: 0.44,
+    });
+    return;
+  }
+
+  // Fallback non-saber hit (blaster / cover rip)
+  if (from) {
+    const dx = pos.x - from.x, dz = pos.z - from.z;
+    const l = Math.hypot(dx, dz) || 1;
+    const localLeft = (dx * c - dz * s) / l;
+    const localFwd = (dx * s + dz * c) / l;
+    ch.hitReactYaw = clamp(-localLeft * 0.72 + (rnd() - 0.5) * 0.25, -0.85, 0.85);
+    ch.hitReactPitch = clamp(localFwd * 0.36, -0.36, 0.36);
+    ch.hitReactRoll = clamp(localLeft * 0.24, -0.32, 0.32);
+    ch.hitReactHeadYaw = -localLeft * 0.35;
+  } else {
+    ch.hitReactYaw = (rnd() - 0.5) * 0.7;
+    ch.hitReactPitch = -0.25;
+  }
+}
+
+function initRagdoll(
+  pos: THREE.Vector3,
+  from?: THREE.Vector3,
+  impulse?: THREE.Vector3,
+  hitInfo?: SaberHitInfo,
+  yaw = 0,
+): RagdollState {
   const vel = new THREE.Vector3();
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  let sx = 0, sy = 0, sz = -1;
+  let arc = hitInfo?.arc ?? 'slash';
+  const hitZone: 'head' | 'torso' | 'legs' = hitInfo?.hitZone ?? 'torso';
+  let pitchV = -4.6 - rnd() * 2.2;
+  let rollV = (rnd() < 0.5 ? 1 : -1) * (1.8 + rnd() * 2.0);
+  let yawV = (rnd() - 0.5) * 3.6;
+  let targetPitch = -Math.PI * 0.47;
+  let dirSign = rnd() < 0.5 ? 1 : -1;
+
   if (impulse && impulse.lengthSq() > 0.5) {
     vel.copy(impulse);
+  } else if (hitInfo) {
+    const sw = hitInfo.sweepDir;
+    const mag = clamp(hitInfo.forceMag || 1, 0.75, 1.75) * (hitInfo.heavy ? 1.2 : 1.0);
+    sx = sw.x * c - sw.z * s;
+    sy = sw.y;
+    sz = sw.x * s + sw.z * c;
+    dirSign = Math.abs(sx) > 0.08 ? Math.sign(sx) : (rnd() < 0.5 ? 1 : -1);
+
+    // Away-from-attacker horizontal direction blended with real blade sweep direction
+    _d.set(0, 0, 0);
+    if (from) {
+      _d.copy(pos).sub(from).setY(0);
+      if (_d.lengthSq() > 1e-4) _d.normalize();
+    }
+
+    if (arc === 'overhead' || arc === 'dfa' || sy < -0.58) {
+      // Overhead cleave / DFA slam: crumple / slam face-down with NO upward pop!
+      vel.set(sw.x * 0.55 + _d.x * 0.45, 0, sw.z * 0.55 + _d.z * 0.45);
+      if (vel.lengthSq() > 1e-4) vel.normalize().multiplyScalar(3.4 * mag);
+      vel.y = -2.4;
+      pitchV = 6.6 * mag;
+      targetPitch = Math.PI * 0.46;
+      rollV = -sx * 2.4;
+      yawV = sx * 2.6;
+    } else if (arc === 'uppercut' || sy > 0.52) {
+      // Rising uppercut: dramatic upward launch & backflip arc!
+      vel.set(sw.x * 0.45 + _d.x * 0.55, 0, sw.z * 0.45 + _d.z * 0.55);
+      if (vel.lengthSq() > 1e-4) vel.normalize().multiplyScalar(5.4 * mag);
+      vel.y = clamp(5.8 * mag, 4.8, 8.6);
+      pitchV = -8.4 * mag;
+      targetPitch = -Math.PI * 0.48;
+      rollV = -sx * 3.4;
+      yawV = sx * 4.8;
+    } else if (arc === 'lowsweep' || hitZone === 'legs') {
+      // Low sweep: legs swept out sideways from underneath!
+      vel.set(sw.x * 0.8 + _d.x * 0.2, 0, sw.z * 0.8 + _d.z * 0.2);
+      if (vel.lengthSq() > 1e-4) vel.normalize().multiplyScalar(6.2 * mag);
+      vel.y = 2.6 * mag;
+      pitchV = sz < 0 ? -4.2 : 4.2;
+      targetPitch = sz < 0 ? -Math.PI * 0.46 : Math.PI * 0.46;
+      rollV = -dirSign * (6.8 * mag);
+      yawV = dirSign * (6.2 * mag);
+    } else if (arc === 'thrust' || arc === 'riposte' || arc === 'heavenly_strike' || arc === 'dodge_counter' || arc === 'kick_cleave') {
+      // Piercing thrust / Riposte / Heavenly Strike / Kick: drives torso sharply backward & skids far!
+      const spd = (arc === 'heavenly_strike' || arc === 'riposte' ? 12.2 : arc === 'kick_cleave' ? 11.4 : 9.4) * mag;
+      vel.set(sw.x * 0.72 + _d.x * 0.28, 0, sw.z * 0.72 + _d.z * 0.28);
+      if (vel.lengthSq() > 1e-4) vel.normalize().multiplyScalar(spd);
+      vel.y = clamp(2.8 * mag, 2.0, 4.4);
+      pitchV = -6.4 * mag;
+      targetPitch = -Math.PI * 0.48;
+      rollV = -sx * 3.2;
+      yawV = sx * 3.8;
+    } else {
+      // Horizontal / diagonal slash / reverse / flurry / whirlwind: spin & roll body along cut direction!
+      const spd = (hitInfo.heavy ? 9.2 : 6.8) * mag;
+      vel.set(sw.x * 0.76 + _d.x * 0.24, 0, sw.z * 0.76 + _d.z * 0.24);
+      if (vel.lengthSq() > 1e-4) vel.normalize().multiplyScalar(spd);
+      vel.y = clamp(2.2 * mag, 1.5, 3.6);
+      const backHit = sz > 0.32;
+      pitchV = backHit ? (5.2 * mag) : (-5.0 * mag);
+      targetPitch = backHit ? Math.PI * 0.46 : -Math.PI * 0.47;
+      rollV = -dirSign * clamp(3.8 + Math.abs(sx) * 3.6, 3.2, 7.6) * mag;
+      yawV = dirSign * clamp(5.2 + Math.abs(sx) * 4.4, 4.5, 9.8) * mag;
+    }
+
+    if (hitZone === 'head') {
+      yawV *= 1.32;
+      pitchV *= 1.15;
+    }
   } else if (from) {
     vel.copy(pos).sub(from).setY(0);
     if (vel.lengthSq() < 1e-4) vel.set(0, 0, -1);
@@ -134,16 +369,25 @@ function initRagdoll(pos: THREE.Vector3, from?: THREE.Vector3, impulse?: THREE.V
   } else {
     vel.set((rnd() - 0.5) * 3, 2.8, (rnd() - 0.5) * 3);
   }
-  const dirSign = rnd() < 0.5 ? 1 : -1;
+
   return {
     vel,
     pitch: 0,
     roll: 0,
-    pitchV: -4.2 - rnd() * 2.4, // pitch backward off feet
-    rollV: dirSign * (1.8 + rnd() * 2.2),
-    yawV: (rnd() - 0.5) * 3.8,
+    pitchV,
+    rollV,
+    yawV,
     dirSign,
     age: 0,
+    targetPitch,
+    sweepLocalX: sx,
+    sweepLocalY: sy,
+    sweepLocalZ: sz,
+    arc,
+    hitZone,
+    settledNormal: new THREE.Vector3(0, 1, 0),
+    wallBounceCD: 0,
+    dustDone: false,
   };
 }
 
@@ -156,43 +400,113 @@ function stepRagdoll(
   dt: number,
 ) {
   rd.age += dt;
+  rd.wallBounceCD = Math.max(0, rd.wallBounceCD - dt);
   rd.vel.y -= 22 * dt;
   pos.addScaledVector(rd.vel, dt);
-  game.phys.pushOut(pos, 0.36, 0.9, 0.35);
-  const g = game.phys.ground(pos.x, pos.z, pos.y + 1.1, _g);
+
+  // Obstacle / wall bounce with velocity reflection & spin reversal
+  if (game.phys.pushOut(pos, 0.36, 0.9, 0.35, _wallNorm)) {
+    const vn = rd.vel.dot(_wallNorm);
+    if (vn < -1.5) {
+      rd.vel.addScaledVector(_wallNorm, -1.45 * vn);
+      rd.vel.multiplyScalar(0.55);
+      rd.yawV *= -0.55;
+      rd.rollV *= -0.45;
+      if (rd.wallBounceCD <= 0) {
+        rd.wallBounceCD = 0.25;
+        _rdBounceP.set(pos.x, pos.y + 0.65, pos.z);
+        game.fx.burst(_rdBounceP, 0xd8cdb8, 12, 4.5, { life: 0.32 });
+      }
+    }
+  }
+
+  const g = game.phys.ground(pos.x, pos.z, pos.y + 1.15, _g);
+  const onGround = pos.y <= g.h + 0.02;
   if (pos.y <= g.h) {
     pos.y = g.h;
     if (rd.vel.y < -2.2) {
-      rd.vel.y = -rd.vel.y * 0.24;
-      rd.pitchV *= 0.55;
-      rd.rollV *= 0.55;
+      if (!rd.dustDone) {
+        rd.dustDone = true;
+        _rdBounceP.set(pos.x, g.h + 0.12, pos.z);
+        game.fx.burst(_rdBounceP, 0xcabfa8, 14, 4.2, { life: 0.36, gravity: 7 });
+      }
+      rd.vel.y = -rd.vel.y * 0.22;
+      rd.pitchV *= 0.52;
+      rd.rollV *= 0.52;
     } else {
       rd.vel.y = 0;
     }
-    const damp = Math.exp(-7.5 * dt);
+    const damp = Math.exp(-6.2 * dt);
     rd.vel.x *= damp;
     rd.vel.z *= damp;
-    rd.yawV *= Math.exp(-6.5 * dt);
+    rd.yawV *= Math.exp(-5.4 * dt);
   }
+
   rd.pitch = clamp(rd.pitch + rd.pitchV * dt, -Math.PI * 0.49, Math.PI * 0.49);
-  rd.roll = clamp(rd.roll + rd.rollV * dt, -0.85, 0.85);
-  rd.pitchV *= Math.exp(-3.8 * dt);
-  rd.rollV *= Math.exp(-4.2 * dt);
+  rd.roll = clamp(rd.roll + rd.rollV * dt, -0.95, 0.95);
+  rd.pitchV *= Math.exp(-3.4 * dt);
+  rd.rollV *= Math.exp(-3.8 * dt);
+  // Gently settle body down onto targetPitch once on ground and angular velocity fades
+  if (onGround && Math.abs(rd.pitchV) < 1.2) {
+    rd.pitch += (rd.targetPitch - rd.pitch) * Math.min(1, 5.5 * dt);
+  }
   yawRef.yaw += rd.yawV * dt;
 
-  // Settle flat onto the ground as the torso rotates horizontal
-  const tiltFrac = Math.min(1, Math.abs(rd.pitch) / (Math.PI * 0.46));
+  // Align settled corpse smoothly to terrain slope / stair normal (g.normal) so corpses rest flush on slopes & stairs!
+  const normRate = Math.min(1, (onGround ? 11 : 3.5) * dt);
+  rd.settledNormal.lerp(g.normal, normRate).normalize();
+  if (rd.settledNormal.y < 0.55) {
+    rd.settledNormal.y = 0.55;
+    rd.settledNormal.normalize();
+  }
+
+  _rdUp.copy(rd.settledNormal);
+  _rdFwd.set(Math.sin(yawRef.yaw), 0, Math.cos(yawRef.yaw));
+  _rdFwd.addScaledVector(_rdUp, -_rdFwd.dot(_rdUp));
+  if (_rdFwd.lengthSq() < 1e-6) _rdFwd.set(0, 0, 1);
+  else _rdFwd.normalize();
+  _rdLeft.crossVectors(_rdUp, _rdFwd).normalize();
+  _rdFwd.crossVectors(_rdLeft, _rdUp).normalize();
+  _basisM.makeBasis(_rdLeft, _rdUp, _rdFwd);
+
+  const tiltFrac = Math.min(1, Math.abs(rd.pitch) / (Math.PI * 0.45));
   av.root.position.copy(pos);
-  av.root.rotation.set(0, yawRef.yaw, 0);
+  av.root.quaternion.setFromRotationMatrix(_basisM);
   av.body.position.set(0, 0.14 * tiltFrac, 0);
   av.body.rotation.set(rd.pitch, 0, rd.roll);
-  av.update(dt * 0.25);
+  av.update(dt * 0.22);
 
-  // Floppy ragdoll limb sprawl (arms flung wide, knees relaxed & crooked)
-  const flop = Math.min(1, rd.age * 4.5);
-  av.reach('L', _vReachL.set(0.62 * flop, 0.88 - 0.2 * flop, 0.28 * rd.dirSign), 0.85 * flop);
-  av.reach('R', _vReachR.set(-0.58 * flop, 0.96 - 0.15 * flop, -0.22 * rd.dirSign), 0.85 * flop);
-  av.twist(0.26 * rd.dirSign * flop, -0.22 * flop, 0.18 * rd.dirSign * flop);
+  // Dynamic asymmetric ragdoll limb sprawl (head whip/flop, spine curl/arch, trailing arms, crooked knees)
+  const flop = Math.min(1, rd.age * 4.8);
+  const spinDrag = clamp(rd.yawV * 0.08, -0.42, 0.42);
+  const faceDown = rd.pitch > 0.15;
+  const isUpper = rd.arc === 'uppercut';
+  const armHighL = (isUpper ? 1.32 : 0.90) - 0.18 * flop + spinDrag * 0.28;
+  const armHighR = (isUpper ? 1.28 : 0.96) - 0.15 * flop - spinDrag * 0.28;
+  av.reach('L', _vReachL.set(0.64 * flop + Math.max(0, rd.sweepLocalX) * 0.18, armHighL, (faceDown ? 0.34 : 0.22) * rd.dirSign - spinDrag), 0.88 * flop);
+  av.reach('R', _vReachR.set(-0.62 * flop + Math.min(0, rd.sweepLocalX) * 0.18, armHighR, (faceDown ? 0.30 : -0.24) * rd.dirSign + spinDrag), 0.88 * flop);
+
+  // Spine curl (overhead/face-down) vs arch (uppercut/thrust) + cut-axis twist
+  const spinePitch = faceDown ? 0.28 * flop : isUpper ? -0.34 * flop : -0.20 * flop;
+  const spineYaw = clamp(rd.dirSign * 0.32 * flop + spinDrag * 0.55, -0.58, 0.58);
+  av.twist(spineYaw, spinePitch, rd.dirSign * 0.20 * flop);
+
+  // Head whip from angular velocity then relaxed flop sideways
+  const headWhipYaw = clamp(rd.dirSign * 0.44 * flop - spinDrag * 0.75, -0.72, 0.72);
+  const headWhipPitch = faceDown ? -0.24 * flop : (rd.arc === 'thrust' && rd.age < 0.24 ? 0.38 : -0.28 * flop);
+  av.look(headWhipYaw, headWhipPitch);
+
+  // Crooked relaxed knees (asymmetric bend so settled legs sprawl organically)
+  const kneeBiasL = rd.dirSign > 0 ? 0.26 : 0.12;
+  const kneeBiasR = rd.dirSign > 0 ? 0.10 : 0.28;
+  _footL.set(0.18 + kneeBiasL * 0.45 * flop, 0.14 + kneeBiasL * 0.4 * flop, (faceDown ? -0.24 : 0.20) * flop);
+  _footR.set(-0.18 - kneeBiasR * 0.45 * flop, 0.14 + kneeBiasR * 0.4 * flop, (faceDown ? -0.18 : 0.14) * flop);
+  av.root.localToWorld(_footL);
+  av.root.localToWorld(_footR);
+  _kneeL.copy(_rdFwd).multiplyScalar(faceDown ? -0.4 : 0.85).addScaledVector(_rdLeft, 0.45).addScaledVector(_rdUp, 0.25).normalize();
+  _kneeR.copy(_rdFwd).multiplyScalar(faceDown ? -0.4 : 0.85).addScaledVector(_rdLeft, -0.45).addScaledVector(_rdUp, 0.25).normalize();
+  av.plantFoot('L', _footL, _kneeL, 0.65 * flop);
+  av.plantFoot('R', _footR, _kneeR, 0.65 * flop);
 }
 
 /**
@@ -538,8 +852,14 @@ export class Droid implements GroundEnemy {
   private crouchBlend = 0;
   private shootRecoil = 0;
   private hitReactT = 0;
+  private hitReactDur = 0.38;
   private hitReactYaw = 0;
   private hitReactPitch = 0;
+  private hitReactRoll = 0;
+  private hitReactBodyY = -0.08;
+  private hitReactHeadYaw = 0;
+  private hitReactHeadPitch = 0;
+  private hitReactArmSide = 0;
   private ragdoll: RagdollState | null = null;
   private lodToggle = 0;
   private grabRig = new ForceGrabRig();
@@ -699,7 +1019,7 @@ export class Droid implements GroundEnemy {
     this.grabRig.release(throwVel, isThrow);
   }
 
-  damage(n: number, from?: THREE.Vector3) {
+  damage(n: number, from?: THREE.Vector3, hitInfo?: SaberHitInfo) {
     if (!this.alive) return;
     const wasStaggered = this.guardBrokenT > 0;
     const effDmg = wasStaggered ? Math.round(n * 2.2) : n;
@@ -709,23 +1029,20 @@ export class Droid implements GroundEnemy {
       this.hp = 0;
     }
     this.bar.draw(this.hp / this.maxHp, this.guard / this.maxGuard, this.guardBrokenT > 0);
-    if (this.hp > 0 && n >= 14) {
+    if (this.hp > 0 && (hitInfo || n >= 14)) {
       this.vel.x *= 0.12; this.vel.z *= 0.12;
-      this.stun = Math.max(this.stun, 0.38);
+      this.stun = Math.max(this.stun, hitInfo?.heavy ? 0.48 : 0.38);
       this.crouching = false;
-      this.hitReactT = 0.38;
-      if (from) {
-        const dx = this.pos.x - from.x, dz = this.pos.z - from.z;
-        const l = Math.hypot(dx, dz) || 1;
-        const c = Math.cos(this.yaw), s = Math.sin(this.yaw);
-        const localLeft = (dx * c - dz * s) / l;
-        const localFwd = (dx * s + dz * c) / l;
-        this.hitReactYaw = clamp(-localLeft * 0.72 + (rnd() - 0.5) * 0.25, -0.85, 0.85);
-        this.hitReactPitch = clamp(localFwd * 0.36, -0.36, 0.36);
-      } else {
-        this.hitReactYaw = (rnd() - 0.5) * 0.7;
-        this.hitReactPitch = -0.25;
-      }
+      computeDirectionalHitReact(
+        this as unknown as HitReactChannels,
+        this.yaw,
+        this.pos,
+        this.vel,
+        this.game,
+        false,
+        from,
+        hitInfo,
+      );
       this.avatar.oneShot('Hit_Chest', { timeScale: 1.15 + rnd() * 0.25 });
     }
     if (this.hp <= 0) {
@@ -738,8 +1055,12 @@ export class Droid implements GroundEnemy {
       this.vel.set(0, 0, 0);
       this.avatar.clearShot(0);
       this.avatar.play('Idle_Loop', 0.03);
-      this.ragdoll = initRagdoll(this.pos, from);
-      this.game.fx.burst(this.pos.clone().setY(this.pos.y + 1.1), 0xff7040, 32, 5.5, { life: 0.65 });
+      this.ragdoll = initRagdoll(this.pos, from, undefined, hitInfo, this.yaw);
+      if (hitInfo) {
+        this.game.fx.burst(hitInfo.impactPos, 0xff8848, 30, 7.2, { life: 0.55, dir: hitInfo.sweepDir, spread: 0.55 });
+      } else {
+        this.game.fx.burst(this.pos.clone().setY(this.pos.y + 1.1), 0xff7040, 32, 5.5, { life: 0.65 });
+      }
       this.game.audio.hit();
       this.game.player.onEnemyDefeated(this.pos);
       this.game.research.log('enemy_defeated', { kind: 'stormtrooper' });
@@ -981,7 +1302,7 @@ export class Droid implements GroundEnemy {
     if (this.stun > 0 && this.pos.y <= g.h) { this.vel.x *= 0.88; this.vel.z *= 0.88; }
     this.bob += dt;
 
-    const hrK = this.hitReactT > 0 ? Math.sin((this.hitReactT / 0.38) * Math.PI) : 0;
+    const hrK = this.hitReactT > 0 ? Math.sin((this.hitReactT / Math.max(0.08, this.hitReactDur)) * Math.PI) : 0;
     const rk = this.shootRecoil * this.shootRecoil;
     av.root.position.copy(this.pos);
     av.root.rotation.set(0, this.yaw, 0);
@@ -993,12 +1314,12 @@ export class Droid implements GroundEnemy {
       const animDt = farLod ? dt * 2 : dt;
       const spd = Math.hypot(this.vel.x, this.vel.z);
       av.locomotion(spd, this.pos.y <= g.h + 0.15, false, this.vel.y, false, false, 1, 0, animDt);
-      // Apply cover-crouch & hit-stagger body offsets AFTER av.locomotion so they are never wiped!
-      av.body.position.set(0, -0.38 * this.crouchBlend - 0.08 * hrK, -0.04 * rk);
+      // Apply cover-crouch & directional hit-stagger body offsets AFTER av.locomotion so they are never wiped!
+      av.body.position.set(0, -0.38 * this.crouchBlend + this.hitReactBodyY * hrK, -0.04 * rk);
       av.body.rotation.set(
-        0.18 * this.crouchBlend + this.hitReactPitch * hrK - 0.06 * rk,
+        0.18 * this.crouchBlend + this.hitReactPitch * 0.55 * hrK - 0.06 * rk,
         0,
-        this.hitReactYaw * 0.25 * hrK,
+        this.hitReactRoll * 0.65 * hrK,
       );
       av.update(animDt);
 
@@ -1012,9 +1333,15 @@ export class Droid implements GroundEnemy {
         av.plantFoot('R', _footR, fDir, 0.85 * this.crouchBlend);
       }
 
-      // Two-handed Stormtrooper / Clone blaster rifle stance + per-shot recoil kick + hit-stagger spine twist
+      // Two-handed Stormtrooper / Clone blaster rifle stance + per-shot recoil kick + directional hit-stagger whip
       if (hrK > 0.02) {
-        av.twist(this.hitReactYaw * hrK, this.hitReactPitch * hrK, this.hitReactYaw * 0.22 * hrK);
+        av.twist(this.hitReactYaw * hrK, this.hitReactPitch * hrK, this.hitReactRoll * hrK);
+        av.look(this.hitReactHeadYaw * hrK, this.hitReactHeadPitch * hrK);
+        if (this.hitReactArmSide > 0) {
+          av.reach('L', _vReachL.set(0.46, 1.18, -0.26), 0.72 * hrK);
+        } else if (this.hitReactArmSide < 0) {
+          av.reach('R', _vReachR.set(-0.46, 1.18, -0.26), 0.72 * hrK);
+        }
       } else if (this.stun <= 0) {
         if (rk > 0.01) {
           av.twist(-rk * 0.07, -rk * 0.14, 0);
@@ -1026,8 +1353,8 @@ export class Droid implements GroundEnemy {
       }
       this.syncGearTransforms();
     } else {
-      av.body.position.set(0, -0.38 * this.crouchBlend - 0.08 * hrK, 0);
-      av.body.rotation.set(0.18 * this.crouchBlend + this.hitReactPitch * hrK, 0, this.hitReactYaw * 0.25 * hrK);
+      av.body.position.set(0, -0.38 * this.crouchBlend + this.hitReactBodyY * hrK, 0);
+      av.body.rotation.set(0.18 * this.crouchBlend + this.hitReactPitch * 0.55 * hrK, 0, this.hitReactRoll * 0.65 * hrK);
     }
   }
 
@@ -1097,8 +1424,14 @@ export class Duelist implements GroundEnemy {
   private ragdoll: RagdollState | null = null;
   private grabRig = new ForceGrabRig();
   private hitReactT = 0;
+  private hitReactDur = 0.36;
   private hitReactYaw = 0;
   private hitReactPitch = 0;
+  private hitReactRoll = 0;
+  private hitReactBodyY = -0.07;
+  private hitReactHeadYaw = 0;
+  private hitReactHeadPitch = 0;
+  private hitReactArmSide = 0;
   guard = 100;
   maxGuard = 100;
   guardBrokenT = 0;
@@ -1318,7 +1651,7 @@ export class Duelist implements GroundEnemy {
     return _d.dot(_vFace.set(Math.sin(this.yaw), 0, Math.cos(this.yaw))) > 0.2 && Math.random() < 0.72;
   }
 
-  damage(n: number, from?: THREE.Vector3) {
+  damage(n: number, from?: THREE.Vector3, hitInfo?: SaberHitInfo) {
     if (!this.alive) return;
     this.aggro = true;
     // Ghost of Tsushima Staggered Punish: 2.2x damage + dramatic finisher kill if HP drops below 45%!
@@ -1333,22 +1666,23 @@ export class Duelist implements GroundEnemy {
       this.game.hud.flare('#ffd468', 0.55, 0.5, 0.48, 0.26);
     }
     this.bar.draw(this.hp / this.maxHp, this.guard / this.maxGuard, this.guardBrokenT > 0);
-    if (n >= 22) {
-      this.recoil = 0.36;
-      this.swing = null;
-      this.hitReactT = 0.36;
-      if (from) {
-        const dx = this.pos.x - from.x, dz = this.pos.z - from.z;
-        const l = Math.hypot(dx, dz) || 1;
-        const c = Math.cos(this.yaw), s = Math.sin(this.yaw);
-        const localLeft = (dx * c - dz * s) / l;
-        const localFwd = (dx * s + dz * c) / l;
-        this.hitReactYaw = clamp(-localLeft * 0.68, -0.78, 0.78);
-        this.hitReactPitch = clamp(localFwd * 0.34, -0.34, 0.34);
+    if (this.hp > 0 && (hitInfo || n >= 22)) {
+      if (hitInfo?.heavy || n >= 22) {
+        this.recoil = Math.max(this.recoil, hitInfo?.heavy ? 0.42 : 0.32);
+        this.swing = null;
       } else {
-        this.hitReactYaw = (rnd() - 0.5) * 0.6;
-        this.hitReactPitch = -0.24;
+        this.recoil = Math.max(this.recoil, 0.24);
       }
+      computeDirectionalHitReact(
+        this as unknown as HitReactChannels,
+        this.yaw,
+        this.pos,
+        this.vel,
+        this.game,
+        true,
+        from,
+        hitInfo,
+      );
       this.avatar.oneShot('Hit_Chest', { timeScale: 1.12 });
     }
     if (this.hp <= 0) {
@@ -1362,8 +1696,12 @@ export class Duelist implements GroundEnemy {
       this.bar.spr.visible = false;
       this.avatar.clearShot(0);
       this.avatar.play('Idle_Loop', 0.03);
-      this.ragdoll = initRagdoll(this.pos, from);
-      this.game.fx.burst(this.pos.clone().setY(this.pos.y + 1), 0xff6040, 55, 6.5, { life: 0.8 });
+      this.ragdoll = initRagdoll(this.pos, from, undefined, hitInfo, this.yaw);
+      if (hitInfo) {
+        this.game.fx.burst(hitInfo.impactPos, 0xff7048, 46, 8.2, { life: 0.72, dir: hitInfo.sweepDir, spread: 0.58 });
+      } else {
+        this.game.fx.burst(this.pos.clone().setY(this.pos.y + 1), 0xff6040, 55, 6.5, { life: 0.8 });
+      }
       this.game.player.onEnemyDefeated(this.pos);
       this.game.research.log('enemy_defeated', { kind: 'duelist' });
     }
@@ -1591,14 +1929,18 @@ export class Duelist implements GroundEnemy {
       syncEnemyGlintSprites(this.blueGlintSpr, this.redGlintSpr, null, 0, game.time);
     }
 
-    const dHr = this.hitReactT > 0 ? Math.sin((this.hitReactT / 0.36) * Math.PI) : 0;
+    const dHr = this.hitReactT > 0 ? Math.sin((this.hitReactT / Math.max(0.08, this.hitReactDur)) * Math.PI) : 0;
     const stagSlump = this.guardBrokenT > 0 ? clamp(this.guardBrokenT / 0.35, 0, 1) : 0;
     av.root.position.copy(this.pos);
     av.root.rotation.set(0, this.yaw, 0);
     av.locomotion(Math.hypot(this.vel.x, this.vel.z), true, false, 0, av.saber.on, this.blockT > 0, 1, 0, dt);
-    // Apply duelist stagger slump & hit-react AFTER av.locomotion so they are visibly preserved!
-    av.body.position.set(0, -0.07 * dHr - 0.24 * stagSlump, 0);
-    av.body.rotation.set(this.hitReactPitch * dHr + 0.30 * stagSlump, 0, this.hitReactYaw * 0.22 * dHr + Math.sin(game.time * 7) * 0.06 * stagSlump);
+    // Apply duelist stagger slump & directional hit-react AFTER av.locomotion so they are visibly preserved!
+    av.body.position.set(0, this.hitReactBodyY * dHr - 0.24 * stagSlump, 0);
+    av.body.rotation.set(
+      this.hitReactPitch * 0.55 * dHr + 0.30 * stagSlump,
+      0,
+      this.hitReactRoll * 0.65 * dHr + Math.sin(game.time * 7) * 0.06 * stagSlump,
+    );
     av.update(dt);
     const armed = av.saber.on || av.saber.extended > 0;
     av.saber.unblockableGlow = this.swing?.unblockable ? 1 : 0;
@@ -1610,6 +1952,13 @@ export class Duelist implements GroundEnemy {
       }
       av.saber.pose(_h, _a);
       poseAvatarToSaber(av, true, (this.swing ? twistYaw : pr.twistYaw) + this.hitReactYaw * dHr, (this.swing ? twistPitch : pr.twistPitch) + this.hitReactPitch * dHr + 0.18 * stagSlump, pr);
+      if (dHr > 0.02) {
+        av.twist(0, 0, this.hitReactRoll * 0.7 * dHr);
+        av.look(this.hitReactHeadYaw * dHr, this.hitReactHeadPitch * dHr);
+      }
+    } else if (dHr > 0.02) {
+      av.twist(this.hitReactYaw * dHr, this.hitReactPitch * dHr, this.hitReactRoll * dHr);
+      av.look(this.hitReactHeadYaw * dHr, this.hitReactHeadPitch * dHr);
     }
     av.saber.update(dt, armed, active);
   }

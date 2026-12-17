@@ -12,6 +12,11 @@ interface SmokePuff {
   active: boolean;
 }
 
+const _burstCol = new THREE.Color();
+const _burstDir = new THREE.Vector3();
+const _burstU = new THREE.Vector3();
+const _burstV = new THREE.Vector3();
+
 /** Cheap pooled particle system for sparks, explosions, dust, and volumetric smoke. */
 export class FX {
   private max = 3000;
@@ -126,18 +131,48 @@ export class FX {
     }
   }
 
-  burst(p: THREE.Vector3, color: THREE.ColorRepresentation, count: number, speed: number, opts: { life?: number; gravity?: number; drag?: number; up?: number } = {}) {
-    const c = new THREE.Color(color);
+  burst(
+    p: THREE.Vector3,
+    color: THREE.ColorRepresentation,
+    count: number,
+    speed: number,
+    opts: { life?: number; gravity?: number; drag?: number; up?: number; dir?: THREE.Vector3; spread?: number } = {},
+  ) {
+    _burstCol.set(color);
+    const hasDir = !!(opts.dir && opts.dir.lengthSq() > 1e-6);
+    const spread = opts.spread ?? 0.48;
+    if (hasDir) {
+      _burstDir.copy(opts.dir!).normalize();
+      if (Math.abs(_burstDir.y) < 0.92) _burstU.set(-_burstDir.z, 0, _burstDir.x).normalize();
+      else _burstU.set(1, 0, 0);
+      _burstV.crossVectors(_burstDir, _burstU).normalize();
+    }
     for (let k = 0; k < count; k++) {
       const i = this.next; this.next = (this.next + 1) % this.max;
-      const u = Math.random() * 2 - 1, th = Math.random() * Math.PI * 2, r = Math.sqrt(1 - u * u);
-      const s = speed * (0.3 + Math.random() * 0.7);
+      const s = speed * (0.35 + Math.random() * 0.65);
       this.pos[i * 3] = p.x; this.pos[i * 3 + 1] = p.y; this.pos[i * 3 + 2] = p.z;
-      this.vel[i * 3] = r * Math.cos(th) * s; this.vel[i * 3 + 1] = u * s + (opts.up ?? 0); this.vel[i * 3 + 2] = r * Math.sin(th) * s;
+      if (hasDir) {
+        const ang = Math.random() * Math.PI * 2;
+        const rad = Math.random() * spread;
+        const cu = Math.cos(ang) * rad;
+        const cv = Math.sin(ang) * rad;
+        const vx = _burstDir.x + _burstU.x * cu + _burstV.x * cv;
+        const vy = _burstDir.y + _burstU.y * cu + _burstV.y * cv;
+        const vz = _burstDir.z + _burstU.z * cu + _burstV.z * cv;
+        const inv = 1 / (Math.hypot(vx, vy, vz) || 1);
+        this.vel[i * 3] = vx * inv * s;
+        this.vel[i * 3 + 1] = vy * inv * s + (opts.up ?? 0);
+        this.vel[i * 3 + 2] = vz * inv * s;
+      } else {
+        const u = Math.random() * 2 - 1, th = Math.random() * Math.PI * 2, r = Math.sqrt(1 - u * u);
+        this.vel[i * 3] = r * Math.cos(th) * s;
+        this.vel[i * 3 + 1] = u * s + (opts.up ?? 0);
+        this.vel[i * 3 + 2] = r * Math.sin(th) * s;
+      }
       const l = (opts.life ?? 0.5) * (0.5 + Math.random() * 0.8);
       this.life[i] = l; this.maxLife[i] = l;
       this.drag[i] = opts.drag ?? 2; this.grav[i] = opts.gravity ?? 9.8;
-      this.col[i * 3] = c.r; this.col[i * 3 + 1] = c.g; this.col[i * 3 + 2] = c.b;
+      this.col[i * 3] = _burstCol.r; this.col[i * 3 + 1] = _burstCol.g; this.col[i * 3 + 2] = _burstCol.b;
     }
   }
 
