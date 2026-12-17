@@ -21,6 +21,8 @@ export type FotgModelKey =
   | 'tie_phantom'
   | 'lambda'
   | 'vwing'
+  | 'xwing_t70'
+  | 'ravenclaw'
   | 'z95'
   | 'n1'
   | 'delta7'
@@ -98,6 +100,8 @@ const MODEL_FILES: Record<FotgModelKey, string> = {
   tie_phantom: 'tie-phantom.glb',
   lambda: 'lambda.glb',
   vwing: 'v-wing.glb',
+  xwing_t70: 'x-wing.glb',
+  ravenclaw: 'ravenclaw.glb',
   z95: 'z-95.glb',
   n1: 'n-1.glb',
   delta7: 'delta7.glb',
@@ -250,6 +254,8 @@ const COCKPIT_FILES: Partial<Record<ShipVariant, string>> = {
   yt1300: 'falcon.glb',
   arc170: 'arc170.glb',
   vwing: 'vwing.glb',
+  xwing_t70: 'starfighter.glb',
+  ravenclaw: 'uwing.glb',
   z95: 'z95.glb',
   n1: 'n1.glb',
   delta7: 'delta7.glb',
@@ -2236,6 +2242,39 @@ function paintMaceEta2(map: THREE.Texture, isWingMap: boolean): void {
   });
 }
 
+/** Repaint T-65B X-Wing hull (`xwing`) into Poe Dameron's Black One stealth black & orange scheme (`xwing_t70`). */
+function paintBlackOneXWing(map: THREE.Texture): void {
+  const stealthBlack: Rgb = [0.095, 0.105, 0.125];
+  const slateTrim: Rgb = [0.18, 0.20, 0.24];
+  const poeOrange: Rgb = [0.95, 0.34, 0.06];
+
+  repaintTexture(map, (px) => {
+    for (let j = 0; j < px.length; j += 4) {
+      const r = px[j] / 255, g = px[j + 1] / 255, b = px[j + 2] / 255;
+      const mx = Math.max(r, g, b);
+      const sat = (mx - Math.min(r, g, b)) / Math.max(mx, 1e-3);
+      const lum = r * 0.2126 + g * 0.7152 + b * 0.0722;
+      if (lum <= 0.06) continue;
+
+      let c: Rgb;
+      let k: number;
+      if (sat > 0.22 && r > g * 1.24 && r > b * 1.24) {
+        c = poeOrange;
+        k = Math.min(1.22, Math.max(0.55, mx / 0.52));
+      } else if (lum < 0.36) {
+        c = stealthBlack;
+        k = Math.max(0.45, lum / 0.26);
+      } else {
+        c = lum > 0.62 ? stealthBlack : slateTrim;
+        k = Math.min(1.35, Math.max(0.60, lum / 0.52));
+      }
+      px[j] = Math.min(255, c[0] * k * 255);
+      px[j + 1] = Math.min(255, c[1] * k * 255);
+      px[j + 2] = Math.min(255, c[2] * k * 255);
+    }
+  });
+}
+
 /**
  * Repaint Delta-7 Aethersprite hull (`Delta7_hull`, `Delta7_other`) & R4 astromech dome (`Astromech_VW`)
  * at load time into Episode II Golden-Yellow (`delta7_yellow`) or Deep Cobalt-Blue (`delta7_blue`).
@@ -2348,6 +2387,7 @@ function paintCustomLivery(key: FotgModelKey, root: THREE.Object3D): void {
   if (
     key !== 'firespray' &&
     key !== 'firespray_jango' &&
+    key !== 'xwing_t70' &&
     key !== 'eta2_anakin' &&
     key !== 'eta2_ahsoka' &&
     key !== 'eta2_mace' &&
@@ -2369,6 +2409,10 @@ function paintCustomLivery(key: FotgModelKey, root: THREE.Object3D): void {
       if (key === 'vulture_tpm') {
         if (sm.map && (sm.name === 'd_vulture' || !sm.name)) {
           paintVultureTpm(sm.map);
+        }
+      } else if (key === 'xwing_t70') {
+        if (sm.map && sm.name === 'xwing') {
+          paintBlackOneXWing(sm.map);
         }
       } else if (key === 'delta7_yellow' || key === 'delta7_blue') {
         const dCol: 'yellow' | 'blue' = key === 'delta7_yellow' ? 'yellow' : 'blue';
@@ -5676,6 +5720,7 @@ function getCisDroidVisorTex(): THREE.CanvasTexture {
 
 export const CANON_SHIP_GLB_SCALE: Record<ShipVariant, number> = {
   starfighter: 1.025, // T-65B X-Wing: 12.20m GLB -> 12.50m canon length (11.24m span)
+  xwing_t70: 1.025, // Poe Dameron Black One T-70 X-Wing: 12.50m canon length
   awing: 0.720, // RZ-1 A-Wing: 9.60m GLB -> 6.91m canon length (4.51m width)
   ywing: 1.177, // BTL-A4 Y-Wing: 13.80m GLB -> 16.24m canon length (8.24m width)
   uwing: 1.280, // UT-60D U-Wing: 14.60m GLB -> 18.69m hull / 24.98m folded canon length (27.3m open span)
@@ -5711,10 +5756,12 @@ export const CANON_SHIP_GLB_SCALE: Record<ShipVariant, number> = {
   snowspeeder: 0.656, // T-47 Snowspeeder: 8.08m GLB -> 5.30m canon length
   v19: 0.955, // V-19 Torrent: 12.56m GLB -> 12.00m canon open wingspan
   laat: 1.000, // LAAT/i Coruscant Guard Gunship: 17.00m canon length (18.62m wingspan)
+  ravenclaw: 1.000, // Raven's Claw Moldy Crow successor: 17.50m packed canon length
 };
 
 export const CANON_SHIP_HIT_RADIUS: Record<ShipVariant, number> = {
   starfighter: 6.6,
+  xwing_t70: 6.6,
   awing: 4.8,
   ywing: 7.6,
   uwing: 10.2,
@@ -5750,6 +5797,7 @@ export const CANON_SHIP_HIT_RADIUS: Record<ShipVariant, number> = {
   snowspeeder: 4.6,
   v19: 6.4,
   laat: 8.8,
+  ravenclaw: 8.4,
 };
 
 /**
@@ -5957,9 +6005,9 @@ function augmentStarfighterCockpitForVR(root: THREE.Group, variant: ShipVariant)
     variant === 'arc170' || variant === 'vwing' || variant === 'v19' || variant === 'laat' || variant === 'n1' || variant === 'delta7' || variant.startsWith('eta2_');
   const isJedi = variant === 'delta7' || variant.startsWith('eta2_');
   const isYokeCraft =
-    isImperial || variant === 'yt1300' || variant === 'cloud_car' || variant === 'cis_shuttle' || variant === 'uwing';
+    isImperial || variant === 'yt1300' || variant === 'cloud_car' || variant === 'cis_shuttle' || variant === 'uwing' || variant === 'ravenclaw';
   const hasAstromech =
-    variant === 'starfighter' || variant === 'ywing' || variant === 'arc170' || variant === 'n1' || variant === 'ewing';
+    variant === 'starfighter' || variant === 'xwing_t70' || variant === 'ywing' || variant === 'arc170' || variant === 'n1' || variant === 'ewing';
 
   const cabinColor = isImperial ? 0x161a21 : isRepublic ? 0x262b34 : 0x22262e;
   const trimColor = isImperial ? 0x2c3340 : variant === 'n1' ? 0x8b939e : 0x454d59;
@@ -6128,7 +6176,7 @@ function augmentStarfighterCockpitForVR(root: THREE.Group, variant: ShipVariant)
     });
     const r2Blue = new THREE.MeshStandardMaterial({
       name: 'vr_r2_panel',
-      color: variant === 'arc170' || variant === 'ywing' ? 0x9e2b25 : 0x1f56a8,
+      color: variant === 'arc170' || variant === 'ywing' ? 0x9e2b25 : variant === 'xwing_t70' ? 0xef6016 : 0x1f56a8,
       roughness: 0.32,
       metalness: 0.55,
     });
@@ -6392,36 +6440,42 @@ function augmentStarfighterCockpitForVR(root: THREE.Group, variant: ShipVariant)
   });
   root.add(vrStation);
 
-  // Jedi Starfighters (Delta-7 Aethersprite & Eta-2 Actis): reparent visible Astromech dome meshes
-  // around their vertical dome center so R2-D2 / R4-P17 can scan left & right live from the cockpit!
+  // Jedi Starfighters (Delta-7 Aethersprite & Eta-2 Actis): hide legacy GLB astromech meshes
+  // and mount our seamless 32-seg LatheGeometry astromech dome cleanly as JediCockpitDroidDome!
   if (variant === 'delta7' || variant === 'eta2_anakin' || variant === 'eta2_obiwan' || variant === 'eta2_ahsoka' || variant === 'eta2_mace' || variant === 'eta2_mustafar' || variant === 'eta2_utapau') {
-    const domeMeshes: THREE.Mesh[] = [];
     root.traverse((o) => {
       const m = o as THREE.Mesh;
       if (!m.isMesh || !m.material) return;
       const mats = Array.isArray(m.material) ? m.material : [m.material];
-      if (mats.some((mt) => /Astromech_VW|R2D2_eye|R2_glow|R2_Dome/i.test(mt.name ?? ''))) {
-        domeMeshes.push(m);
+      if (mats.some((mt) => /^(Astromech_VW|R2D2_eye|R2_glow|R2_glow_green|BlueGlow|BlueGlow_trans|RedGlow|WhiteGlow|R2_Dome)$/i.test(mt.name ?? ''))) {
+        m.visible = false;
       }
     });
-    if (domeMeshes.length > 0 && domeMeshes[0].parent) {
-      root.updateMatrixWorld(true);
-      const box = new THREE.Box3();
-      for (const dm of domeMeshes) box.expandByObject(dm);
-      if (!box.isEmpty()) {
-        const worldCenter = box.getCenter(new THREE.Vector3());
-        const host = domeMeshes[0].parent;
-        const localCenter = host.worldToLocal(worldCenter.clone());
-        const pivot = new THREE.Group();
-        pivot.name = 'JediCockpitDroidDome';
-        pivot.position.copy(localCenter);
-        host.add(pivot);
-        pivot.updateMatrixWorld(true);
-        for (const dm of domeMeshes) {
-          pivot.attach(dm);
-        }
-      }
+    const ckAstroStyle: AstromechStyle =
+      variant === 'eta2_anakin' || variant === 'eta2_mustafar'
+        ? 'r2d2'
+        : variant === 'eta2_utapau'
+          ? 'r4g9'
+          : variant === 'eta2_ahsoka'
+            ? 'r7a7'
+            : variant === 'eta2_mace'
+              ? 'r8b7'
+              : 'r4p17';
+    const ckDome = buildAstromechDroid(ckAstroStyle, variant === 'delta7' ? 0.288 : 0.345);
+    ckDome.name = 'JediCockpitDroidDome';
+    if (variant === 'delta7') {
+      ckDome.position.set(0.759, -0.698, 1.815);
+    } else {
+      ckDome.position.set(1.062, -0.420, 1.856);
     }
+    ckDome.traverse((o) => {
+      if ((o as THREE.Mesh).isMesh) {
+        o.frustumCulled = false;
+        o.castShadow = false;
+        o.receiveShadow = false;
+      }
+    });
+    root.add(ckDome);
   }
 }
 
@@ -6719,7 +6773,7 @@ function attachSnowspeederControlSurfaces(model: THREE.Object3D): void {
   }
 }
 
-export type AstromechStyle = 'r2d2' | 'r4p17' | 'r4_yellow' | 'r4_blue' | 'r4g9' | 'r7a7' | 'r8b7' | 'r5';
+export type AstromechStyle = 'r2d2' | 'r4p17' | 'r4_yellow' | 'r4_blue' | 'r4g9' | 'r7a7' | 'r8b7' | 'r5' | 'bb8';
 
 interface AstromechPalette {
   domeHex: string;
@@ -6748,6 +6802,8 @@ const ASTROMECH_PALETTES: Record<AstromechStyle, AstromechPalette> = {
   r8b7: { domeHex: '#eae7e0', panelHex: '#662ec4', accentHex: '#c8a64a', collarHex: 0x3d2462, ledHex: 0x62f0ff, metalness: 0.46, roughness: 0.32 },
   // R5 / R2 Rebel Y-Wing unit: off-white dome, crimson-red & slate panels, amber optic
   r5: { domeHex: '#e4e0d6', panelHex: '#a82a26', accentHex: '#505864', collarHex: 0x424852, ledHex: 0xffaa38, metalness: 0.38, roughness: 0.38 },
+  // BB-8 / Poe Dameron Resistance dome: pearl white dome, Resistance orange panels, slate trim
+  bb8: { domeHex: '#f0eee8', panelHex: '#ef6016', accentHex: '#6c7480', collarHex: 0x2c3038, ledHex: 0x54d8ff, metalness: 0.42, roughness: 0.28 },
 };
 
 const _astromechTexCache = new Map<AstromechStyle, THREE.CanvasTexture>();
@@ -7099,7 +7155,7 @@ export function buildFotgFighterMesh(
   const isArc170 = variant === 'arc170';
   const isJediHero = variant === 'delta7' || variant === 'eta2_anakin' || variant === 'eta2_obiwan' || variant === 'eta2_ahsoka' || variant === 'eta2_mace' || variant === 'eta2_mustafar' || variant === 'eta2_utapau';
   const isSnowspeeder = variant === 'snowspeeder';
-  const isBlueIon = variant === 'ywing' || variant === 'vwing' || variant === 'v19' || variant === 'laat' || variant === 'firespray' || variant === 'n1' || variant === 'uwing' || variant === 'yt1300' || variant === 'lambda' || variant === 'cis_shuttle' || variant === 'ewing' || variant === 'cloud_car' || isJediHero;
+  const isBlueIon = variant === 'ywing' || variant === 'vwing' || variant === 'v19' || variant === 'laat' || variant === 'firespray' || variant === 'n1' || variant === 'uwing' || variant === 'yt1300' || variant === 'ravenclaw' || variant === 'lambda' || variant === 'cis_shuttle' || variant === 'ewing' || variant === 'cloud_car' || isJediHero;
   // Authentic Battlefront turbine palette:
   // - TIE Twin Ion Engine ports = recessed ruby-red ion pinpoints (Ref Image 3 & films!)
   // - ARC-170 = blazing crimson-red segmented stator turbines (Ref Image 1)
@@ -7431,7 +7487,7 @@ export function buildFotgFighterMesh(
   let contrailOffsets: THREE.Vector3[] = [];
   let gearHeight = 1.55;
 
-  if (variant === 'starfighter') {
+  if (variant === 'starfighter' || variant === 'xwing_t70') {
     gearHeight = 1.65;
     // Exact POF FUEL coordinates for x-wing.pof:
     // Each Wing* pivot sits at (0, 0, -3.50); FUEL nozzles sit at world (+/-1.25, +/-1.25, -6.18) -> local (+/-1.25, +/-1.25, -2.68)!
@@ -7561,6 +7617,14 @@ export function buildFotgFighterMesh(
     }
     muzzleOffsets = [new THREE.Vector3(0.0, 2.2, 1.8), new THREE.Vector3(0.0, -1.8, 1.8)];
     contrailOffsets = [new THREE.Vector3(-7.4, 0.0, -3.2), new THREE.Vector3(7.4, 0.0, -3.2)];
+    for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
+  } else if (variant === 'ravenclaw') {
+    gearHeight = 1.85;
+    // Calibrated twin outboard stern engine pods of packed ravenclaw.glb (length 17.5m, +Z forward)
+    makePlume(root, -3.55, 0.04, -8.25, 0.56, 3.8);
+    makePlume(root, 3.55, 0.04, -8.25, 0.56, 3.8);
+    muzzleOffsets = [new THREE.Vector3(-1.35, -0.32, 5.40), new THREE.Vector3(1.35, -0.32, 5.40)];
+    contrailOffsets = [new THREE.Vector3(-5.70, 0.0, -6.20), new THREE.Vector3(5.70, 0.0, -6.20)];
     for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
   } else if (variant === 'ewing') {
     gearHeight = 1.55;
@@ -8256,6 +8320,8 @@ export function buildFotgFighterMesh(
                     }
                 : variant === 'starfighter'
                   ? { style: 'r2d2', pos: [0.0, 0.98, -2.0], radius: 0.35, hideMatRe: /^r2red$/i }
+                  : variant === 'xwing_t70'
+                    ? { style: 'bb8', pos: [0.0, 0.98, -2.0], radius: 0.35, hideMatRe: /^r2red$/i }
                   : variant === 'ywing'
                     ? { style: 'r5', pos: [0.0, 0.35, 1.44], radius: 0.255, hideMatRe: /^r2red$/i }
                     : variant === 'n1'

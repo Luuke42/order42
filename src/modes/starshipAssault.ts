@@ -72,9 +72,15 @@ export type AssaultSplitscreenMode = 'off' | 'coop' | 'versus';
 /** Seconds at match start during which unique hero ships (YT-1300, Firespray, Delta-7, Anakin/Obi-Wan Eta-2) are reserved for the player before AI can claim them. */
 export const HERO_CLAIM_DELAY_SEC = 10;
 
+export function isPlayerOnlyHeroShip(v: ShipVariant): boolean {
+  return v === 'ravenclaw' || v === 'xwing_t70';
+}
+
 export function isUniqueHeroShip(v: ShipVariant): boolean {
   return (
     v === 'yt1300' ||
+    v === 'ravenclaw' ||
+    v === 'xwing_t70' ||
     v === 'firespray' ||
     v === 'delta7' ||
     v === 'eta2_anakin' ||
@@ -86,7 +92,7 @@ export function isUniqueHeroShip(v: ShipVariant): boolean {
   );
 }
 
-type ExtendedShipVariant = ShipVariant | 'vwing' | 'vulture' | 'firespray';
+type ExtendedShipVariant = ShipVariant | 'vwing' | 'vulture' | 'firespray' | 'ravenclaw' | 'xwing_t70';
 
 function asShipVariant(v: ExtendedShipVariant): ShipVariant {
   return v as ShipVariant;
@@ -428,23 +434,23 @@ export const CANON_MAP_SHIPS: Record<AssaultMapId, Record<AssaultFaction, readon
     empire: ['vulture', 'tridroid', 'hyena', 'cis_shuttle'],
   },
   death_star: {
-    alliance: ['starfighter', 'ywing', 'yt1300'],
+    alliance: ['starfighter', 'ywing', 'yt1300', 'xwing_t70', 'ravenclaw'],
     empire: ['tie_fighter', 'tie_interceptor', 'tie_bomber'],
   },
   hoth: {
-    alliance: ['snowspeeder', 'starfighter', 'ywing', 'yt1300'],
+    alliance: ['snowspeeder', 'starfighter', 'ywing', 'yt1300', 'xwing_t70', 'ravenclaw'],
     empire: ['tie_fighter', 'tie_bomber', 'tie_interceptor', 'lambda'],
   },
   cloud_city: {
-    alliance: ['cloud_car', 'starfighter', 'awing', 'yt1300'],
+    alliance: ['cloud_car', 'starfighter', 'awing', 'yt1300', 'xwing_t70', 'ravenclaw'],
     empire: ['tie_fighter', 'tie_interceptor', 'tie_bomber', 'firespray', 'lambda'],
   },
   scarif: {
-    alliance: ['starfighter', 'ywing', 'uwing'],
+    alliance: ['starfighter', 'ywing', 'uwing', 'xwing_t70', 'ravenclaw'],
     empire: ['tie_fighter', 'tie_interceptor', 'tie_bomber', 'lambda'],
   },
   endor_executor: {
-    alliance: ['starfighter', 'awing', 'ywing', 'bwing', 'yt1300'],
+    alliance: ['starfighter', 'awing', 'ywing', 'bwing', 'yt1300', 'xwing_t70', 'ravenclaw'],
     empire: ['tie_fighter', 'tie_interceptor', 'tie_bomber', 'lambda'],
   },
 };
@@ -543,6 +549,22 @@ export const ASSAULT_SHIPS: AssaultShipOption[] = [
     name: 'YT-1300 Falcon',
     role: 'Corellian Freighter',
     stats: 'Quad Turrets | Sublight Boost | Special Mods',
+  },
+  {
+    variant: asShipVariant('xwing_t70'),
+    faction: 'alliance',
+    era: 'gcw',
+    name: "Poe's Black One",
+    role: 'Hero T-70 X-Wing',
+    stats: 'BB-8 Repair | Black Leader Barrage | Player Exclusive',
+  },
+  {
+    variant: asShipVariant('ravenclaw'),
+    faction: 'alliance',
+    era: 'gcw',
+    name: "Raven's Claw",
+    role: 'Hero Jedi Courier',
+    stats: 'Courier Overdrive | Deflector Surge | Player Exclusive',
   },
   {
     variant: asShipVariant('cloud_car'),
@@ -5990,6 +6012,7 @@ export class StarshipAssaultMode {
   }
 
   isShipAvailable(variant: ShipVariant): boolean {
+    if (isPlayerOnlyHeroShip(variant)) return true;
     if (this.mapId === 'geonosis' && variant === 'delta7') return true;
     if (!isUniqueHeroShip(variant)) return true;
     return !this.claimedHeroShips.has(variant);
@@ -6030,7 +6053,7 @@ export class StarshipAssaultMode {
       : this.getDefaultStandardVariant(this.playerFaction);
     this.playerVariant = resolved;
     this.ensurePlayerShipStat(resolved);
-    if (isUniqueHeroShip(resolved) && !(this.mapId === 'geonosis' && resolved === 'delta7')) {
+    if (isUniqueHeroShip(resolved) && !isPlayerOnlyHeroShip(resolved) && !(this.mapId === 'geonosis' && resolved === 'delta7')) {
       this.claimedHeroShips.add(resolved);
     }
     this.syncGeonosisDelta7Uniqueness();
@@ -6141,14 +6164,17 @@ export class StarshipAssaultMode {
   }
 
   private deployP2Ship(variant: ShipVariant): void {
+    const exclusiveBlocked = isPlayerOnlyHeroShip(variant) && this.playerVariant === variant;
     const resolved =
-      isUniqueHeroShip(variant) &&
-      !(this.mapId === 'geonosis' && variant === 'delta7') &&
-      this.claimedHeroShips.has(variant)
+      exclusiveBlocked ||
+      (isUniqueHeroShip(variant) &&
+        !isPlayerOnlyHeroShip(variant) &&
+        !(this.mapId === 'geonosis' && variant === 'delta7') &&
+        this.claimedHeroShips.has(variant))
         ? this.getDefaultStandardVariant(this.p2Faction)
         : variant;
     this.p2Variant = resolved;
-    if (isUniqueHeroShip(resolved) && !(this.mapId === 'geonosis' && resolved === 'delta7')) {
+    if (isUniqueHeroShip(resolved) && !isPlayerOnlyHeroShip(resolved) && !(this.mapId === 'geonosis' && resolved === 'delta7')) {
       this.claimedHeroShips.add(resolved);
     }
     this.syncGeonosisDelta7Uniqueness();
@@ -26074,6 +26100,7 @@ export class StarshipAssaultMode {
     const v = f.variant;
     if (
       v === 'awing' ||
+      v === 'xwing_t70' ||
       v === 'tie_interceptor' ||
       v === 'tie_defender' ||
       v === 'tie_avenger' ||
@@ -26096,6 +26123,7 @@ export class StarshipAssaultMode {
       v === 'hyena' ||
       v === 'laat' ||
       v === 'yt1300' ||
+      v === 'ravenclaw' ||
       v === 'firespray' ||
       v === 'lambda' ||
       v === 'cis_shuttle'

@@ -4971,7 +4971,7 @@ export class Audio {
                   ? (this.sfxBufs.has('speeder_bike') ? 'speeder_bike' : 'eng_n1')
                   : v === 'n1'
                     ? 'eng_n1'
-                    : v === 'yt1300'
+                    : v === 'yt1300' || v === 'ravenclaw'
                       ? 'eng_falcon'
                       : v === 'lambda' || v === 'cis_shuttle'
                         ? 'eng_lambda'
@@ -5035,7 +5035,7 @@ export class Audio {
           ? (this.sfxBufs.has('speeder_bike') ? 'speeder_bike' : 'eng_n1')
           : v === 'n1'
             ? 'eng_n1'
-            : v === 'yt1300'
+            : v === 'yt1300' || v === 'ravenclaw'
               ? 'eng_falcon'
               : v === 'lambda' || v === 'cis_shuttle'
                 ? 'eng_lambda'

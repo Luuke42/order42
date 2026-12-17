@@ -66,6 +66,7 @@ export interface LockableTarget {
 
 export type ShipVariant =
   | 'starfighter'
+  | 'xwing_t70'
   | 'awing'
   | 'tie_fighter'
   | 'tie_interceptor'
@@ -75,6 +76,7 @@ export type ShipVariant =
   | 'bwing'
   | 'ewing'
   | 'yt1300'
+  | 'ravenclaw'
   | 'tie_bomber'
   | 'lambda'
   | 'arc170'
@@ -127,6 +129,13 @@ export const SHIP_SPECS: Record<ShipVariant, ShipSpec> = {
     cruiseMin: 18, cruiseSpan: 131, boostSpeed: 242, agility: 1.12,
     maxShields: 110, shieldRegen: 13, maxHull: 110,
     fireCD: 0.092, heatPerShot: 0.044, laserColor: 0xff463c, laserDmg: 10.5, missileCD: 2.8,
+    camDist: 12.4, camHeight: 3.25,
+  },
+  xwing_t70: {
+    name: "Black One (Poe's T-70 X-Wing)",
+    cruiseMin: 20, cruiseSpan: 156, boostSpeed: 278, agility: 1.34,
+    maxShields: 135, shieldRegen: 17, maxHull: 128,
+    fireCD: 0.080, heatPerShot: 0.038, laserColor: 0xff4a2a, laserDmg: 12.2, missileCD: 2.2,
     camDist: 12.4, camHeight: 3.25,
   },
   awing: {
@@ -191,6 +200,13 @@ export const SHIP_SPECS: Record<ShipVariant, ShipSpec> = {
     maxShields: 210, shieldRegen: 20, maxHull: 225,
     fireCD: 0.105, heatPerShot: 0.038, laserColor: 0xff4c38, laserDmg: 16.5, missileCD: 1.8,
     camDist: 33.5, camHeight: 8.8,
+  },
+  ravenclaw: {
+    name: "Raven's Claw",
+    cruiseMin: 18, cruiseSpan: 152, boostSpeed: 274, agility: 1.18,
+    maxShields: 185, shieldRegen: 20, maxHull: 195,
+    fireCD: 0.095, heatPerShot: 0.038, laserColor: 0xff4c38, laserDmg: 15.5, missileCD: 1.85,
+    camDist: 20.5, camHeight: 4.8,
   },
   tie_bomber: {
     name: 'TIE Bomber',
@@ -881,7 +897,7 @@ export class Ship {
       fotgBuilt ?? (
         variant === 'awing' || variant === 'vwing' || variant === 'n1' || variant === 'ewing' || variant === 'cloud_car' || variant === 'snowspeeder' || variant === 'v19' || variant === 'delta7' || variant === 'eta2_anakin' || variant === 'eta2_obiwan' || variant === 'eta2_ahsoka' || variant === 'eta2_mace' || variant === 'eta2_mustafar' || variant === 'eta2_utapau' ? buildAWingMesh() :
         variant === 'tie_fighter' || variant === 'tie_interceptor' || variant === 'tie_phantom' || variant === 'vulture' || variant === 'vulture_tpm' || variant === 'tridroid' ? buildTieInterceptorMesh({ eliteStripe: false }) :
-        variant === 'ywing' || variant === 'uwing' || variant === 'bwing' || variant === 'yt1300' || variant === 'firespray' || variant === 'laat' ? buildYWingMesh() :
+        variant === 'ywing' || variant === 'uwing' || variant === 'bwing' || variant === 'yt1300' || variant === 'ravenclaw' || variant === 'firespray' || variant === 'laat' ? buildYWingMesh() :
         variant === 'tie_bomber' || variant === 'lambda' ? buildTieBomberMesh() :
         variant === 'arc170' ? buildArc170Mesh() :
         buildXWingMesh()
@@ -2322,7 +2338,7 @@ export class Ship {
       if (this.heat >= 1) { this.overheated = true; this.heat = 1; this.game.audio.overheatVent(); this.game.hud.toast('Lasers overheated!', '#ff8040'); }
     }
     const extA = this.game.audio as unknown as { awingLaser?: () => void; yt1300Laser?: () => void };
-    if (this.variant === 'yt1300' && extA.yt1300Laser) {
+    if ((this.variant === 'yt1300' || this.variant === 'ravenclaw') && extA.yt1300Laser) {
       extA.yt1300Laser();
     } else if (this.variant === 'tie_fighter' || this.variant === 'tie_interceptor' || this.variant === 'tie_bomber' || this.variant === 'tie_phantom' || this.variant === 'tie_defender' || this.variant === 'tie_avenger' || this.variant === 'vulture' || this.variant === 'vulture_tpm' || this.variant === 'tridroid' || this.variant === 'nantex') {
       this.game.audio.tieLaser();
@@ -4251,7 +4267,8 @@ export class Ship {
         this.variant === 'firespray' ||
         this.variant === 'bwing' ||
         this.variant === 'lambda' ||
-        this.variant === 'yt1300';
+        this.variant === 'yt1300' ||
+        this.variant === 'ravenclaw';
       const distMult = isCloseCam ? 0.56 : 1.0;
       const heightMult = isCloseCam ? (isTallHull ? 0.84 : 0.66) : 1.0;
       const effDist = this.spec.camDist * distMult;

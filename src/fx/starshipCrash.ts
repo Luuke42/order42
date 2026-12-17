@@ -178,6 +178,7 @@ function getArchetype(variant: ShipVariant): CrashArchetype {
     case 'tie_phantom':
       return 'tie';
     case 'starfighter':
+    case 'xwing_t70':
     case 'arc170':
     case 'v19':
     case 'ewing':
@@ -213,6 +214,7 @@ function getArchetype(variant: ShipVariant): CrashArchetype {
     case 'tie_avenger':
       return 'tie';
     case 'yt1300':
+    case 'ravenclaw':
     case 'firespray':
     case 'laat':
       return 'heavy_gunship';
@@ -236,6 +238,7 @@ function getEngineFireOffset(variant: ShipVariant, side: number): THREE.Vector3 
     case 'tie_avenger':
       return new THREE.Vector3(s * 0.64, 0.05, -2.96);
     case 'starfighter':
+    case 'xwing_t70':
       return new THREE.Vector3(s * 1.25, 1.15, -5.8);
     case 'arc170':
       return new THREE.Vector3(s * 2.35, -0.52, -6.1);
@@ -279,6 +282,8 @@ function getEngineFireOffset(variant: ShipVariant, side: number): THREE.Vector3 
       return new THREE.Vector3(s * 2.4, -2.05, -9.12);
     case 'yt1300':
       return new THREE.Vector3(s * 2.1, 0.3, -7.4);
+    case 'ravenclaw':
+      return new THREE.Vector3(s * 3.55, 0.1, -7.85);
     case 'firespray':
       return new THREE.Vector3(s * 1.45, 0.96, -2.25);
     case 'cloud_car':
@@ -354,6 +359,8 @@ function getPlaneCutSpec(variant: ShipVariant, preferProcedural: boolean): { axi
     case 'v19':
       return { axis: 'x', threshold: 2.15 };
     case 'laat':
+      return { axis: 'x', threshold: 3.15 };
+    case 'ravenclaw':
       return { axis: 'x', threshold: 3.15 };
     default:
       return null;

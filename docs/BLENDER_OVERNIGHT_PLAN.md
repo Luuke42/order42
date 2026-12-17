@@ -1,6 +1,11 @@
 # Escape Order 42 -- Overnight Blender, AI Texture & Photogrammetry Asset Pipeline
 
-Hand this document to the Blender PC overnight workstation (`bpy` + Cycles Baker + AI Upscaler).
+Run the ready-to-execute headless script directly on the Blender PC workstation:
+
+```powershell
+blender --background --python scripts/blender_overnight.py -- --assets "C:\Users\<user>\Claude_Code\order42_assets"
+```
+
 Every target filename, triangle count, texture resolution, and multi-biome reuse path below has been audited directly against `public/assets/` and `C:\Users\lroesele.IVV5NET\Claude_Code\order42_assets`.
 
 ---
@@ -163,15 +168,15 @@ Convert these unintegrated archives in `C:\Users\lroesele.IVV5NET\Claude_Code\or
 3. **`hammerhead_corvette.zip` (2.02 MB)**:
    - Clean transforms + `2048` PBR atlas (`< 1.8 MB`, ~15k tris) -> Rogue One Scarif Shield Gate ramming / Rebel escort ship (`public/assets/fotg/hammerhead.glb`).
 4. **`darth_mauls_sith_infiltrator_scimitar.zip` (4.08 MB)**:
-   - Clean curved folding wings as separate pivot nodes (`WingL`, `WingR`), bake `2048` normal/metallic (`< 2.2 MB`, ~16k tris) -> `public/assets/fotg/scimitar.glb`.
+   - Clean curved folding wings as separate pivot nodes (`WingL`, `WingR`), bake `2048` normal/metallic (`< 2.2 MB`, ~16k tris) -> `public/assets/fotg/scimitar.glb` (Naboo / Showcase).
 5. **`star_wars_galaxies_-_belbullab-22.zip` (3.02 MB)**:
-   - General Grievous / CIS heavy starfighter (`public/assets/fotg/belbullab22.glb`), `1024/2048` bronze+steel PBR + normal bake (`< 1.8 MB`, ~12k tris).
+   - General Grievous / CIS heavy starfighter (`public/assets/fotg/belbullab22.glb`), `1024/2048` bronze+steel PBR + normal bake (`< 1.8 MB`, ~12k tris) -> Clone Wars CIS Hero.
 6. **`star_wars_galaxies_-_tie_advanced.zip` (2.74 MB)**:
-   - Darth Vader's TIE Advanced x1 (`public/assets/fotg/tie_advanced.glb`), `2048` solar-grid & steel normal bake (`< 1.8 MB`, ~14k tris) -> Death Star Trench pursuit & Endor/Bespin boss fighter!
+   - Darth Vader's TIE Advanced x1 (`public/assets/fotg/tie_advanced.glb`), `2048` solar-grid & steel normal bake (`< 1.8 MB`, ~14k tris) -> Death Star Trench pursuit & Endor/Bespin Imperial hero fighter.
 7. **`poe_damerons_black_x-wing_the_force_awakens.zip` (2.70 MB)**:
-   - T-70 Black One (`public/assets/fotg/xwing_t70.glb`), keep 4 split S-foils as distinct pivot nodes (`< 2.0 MB`, ~16k tris).
+   - Poe Dameron's T-70 Black One (`public/assets/fotg/xwing_t70.glb`), player-only Galactic Civil War Hero Ship (merged & decimated from 196k -> ~18k tris + 2K PBR). Already playable via stealth-painted T-65 base; overnight run swaps in dedicated T-70 hull!
 8. **`ravenclaw.zip` (0.81 MB)**:
-   - Inspect contents (`FBX`/`OBJ`/textures) and convert to clean Y-up GLB + preview render in staging folder for placement review.
+   - Kyle Katarn's *Raven's Claw* (`public/assets/fotg/ravenclaw.glb`), already packed & playable as player-only GCW Hero Ship; Phase 1 + Phase 4 upscale its JPEGs to 2K + add tangent-space normals.
 
 ---
 
@@ -188,9 +193,15 @@ For each tile:
 
 ---
 
-## 6. Recommended Overnight Execution Order & Headless `bpy` Batch Recipe
+## 6. Recommended Overnight Execution Order & Headless `bpy` Batch Command
 
-Run on the Blender workstation overnight using `blender --background --python run_overnight.py`:
+Run on the Blender workstation overnight using the included script (`scripts/blender_overnight.py`):
+
+```powershell
+blender --background --python scripts/blender_overnight.py -- --assets "C:\Users\lroesele.IVV5NET\Claude_Code\order42_assets"
+```
+
+Optional flags: `--phases 1,4` (to run specific phases), `--upscaler C:\tools\realesrgan-ncnn-vulkan.exe`, `--dry-run`, `--skip-backup`. All overwritten originals are backed up automatically under `_blender_backups/`.
 
 1. **Step 1 (Fastest Win -- ~45 min GPU)**: Run AI 4x super-resolution + batch normal/roughness generator on all 15 `cockpits/*.glb` textures, `thrawn.glb`, `atpt.glb`, `mace_windu.glb`, and `terrain/*.jpg`. Re-pack GLBs with embedded `2048x2048` textures.
 2. **Step 2 (~1.5 hrs)**: Bake High->Low tangent Normal + AO maps & Decimate heavy walkers/cockpits (`atte.glb` 61k->22k, `atst.glb` 57k->20k, `bwing.glb` 67k->18k, `falcon.glb` 48k->22k, `core_ship.glb` 40k->24k). Verify all bone weights on `atte.glb` and `atst.glb` (`Armature` deformation intact!).
