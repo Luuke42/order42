@@ -3990,8 +3990,9 @@ export class Ship {
     if (c.position.y < floor) c.position.y = floor;
     c.up.lerp(this.towing ? UP : this.up, 1 - Math.exp(-6 * dt)).normalize();
     c.lookAt(_v.copy(this.pos).add(this.towCamLook));
+    const prevFov = c.fov;
     c.fov = damp(c.fov, 70, 6, dt);
-    c.updateProjectionMatrix();
+    if (Math.abs(c.fov - prevFov) > 0.01) c.updateProjectionMatrix();
     if (!this.towing && this.towCamOutT <= 0) {
       this.towCamOn = false;
       cam.resetUp(); // the chase rig re-seeds from the current heading, matching this pose
@@ -4036,8 +4037,9 @@ export class Ship {
       const fwd = this.forward, up = this.up;
       if (!vrAnchored) {
         const baseFov = this.zooming ? 36 : 74 + speedNorm * 3.2 + this.boostVis * 6.5 + (inHyperTunnel ? 7 : 0);
+        const prevFov = cam.camera.fov;
         cam.camera.fov = damp(cam.camera.fov, baseFov, this.zooming ? 11 : 6.0, dt);
-        cam.camera.updateProjectionMatrix();
+        if (Math.abs(cam.camera.fov - prevFov) > 0.01) cam.camera.updateProjectionMatrix();
       }
 
       if (this.cockpitRoot) {
@@ -4126,8 +4128,9 @@ export class Ship {
         .addScaledVector(fwd, -cosY * cosP * dist)
         .addScaledVector(right, sinY * cosP * dist)
         .addScaledVector(up, sinP * dist);
+      const prevFov = cam.camera.fov;
       cam.camera.fov = damp(cam.camera.fov, 64, 7, dt);
-      cam.camera.updateProjectionMatrix();
+      if (Math.abs(cam.camera.fov - prevFov) > 0.01) cam.camera.updateProjectionMatrix();
       cam.camera.position.lerp(_v, 1 - Math.exp(-12 * dt));
       cam.camera.up.lerp(up, 1 - Math.exp(-10 * dt)).normalize();
       cam.camera.lookAt(this.pos);
@@ -4138,8 +4141,9 @@ export class Ship {
       const dist = this.spec.camDist * 1.12;
       _v.copy(this.pos).addScaledVector(fwd, dist * 0.92).addScaledVector(up, this.spec.camHeight * 0.95);
       _v2.copy(this.pos).addScaledVector(fwd, -55);
+      const prevFov = cam.camera.fov;
       cam.camera.fov = damp(cam.camera.fov, 72, 9, dt);
-      cam.camera.updateProjectionMatrix();
+      if (Math.abs(cam.camera.fov - prevFov) > 0.01) cam.camera.updateProjectionMatrix();
       cam.camera.position.lerp(_v, 1 - Math.exp(-16 * dt));
       cam.camera.up.lerp(up, 1 - Math.exp(-12 * dt)).normalize();
       cam.camera.lookAt(_v2);
@@ -4149,8 +4153,9 @@ export class Ship {
       const up = this.up;
       const dist = this.spec.camDist * 1.55;
       _v.copy(this.pos).addScaledVector(up, dist).addScaledVector(fwd, -dist * 0.16);
+      const prevFov = cam.camera.fov;
       cam.camera.fov = damp(cam.camera.fov, 66, 9, dt);
-      cam.camera.updateProjectionMatrix();
+      if (Math.abs(cam.camera.fov - prevFov) > 0.01) cam.camera.updateProjectionMatrix();
       cam.camera.position.lerp(_v, 1 - Math.exp(-14 * dt));
       cam.camera.up.lerp(fwd, 1 - Math.exp(-12 * dt)).normalize();
       cam.camera.lookAt(this.pos);
@@ -4171,8 +4176,9 @@ export class Ship {
         : isCloseCam
           ? 68 + speedNorm * 0.8 + this.boostVis * 1.4 + (inHyperTunnel ? 4.5 : 0)
           : 72 + speedNorm * 4.5 + this.boostVis * 8.0 + (inHyperTunnel ? 8 : 0);
+      const prevFov = cam.camera.fov;
       cam.camera.fov = damp(cam.camera.fov, baseFov, this.zooming ? 11 : 6.0, dt);
-      cam.camera.updateProjectionMatrix();
+      if (Math.abs(cam.camera.fov - prevFov) > 0.01) cam.camera.updateProjectionMatrix();
       const zoomDist = this.zooming
         ? effDist * (isCloseCam ? 0.82 : 0.66)
         : isCloseCam

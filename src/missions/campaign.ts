@@ -340,10 +340,9 @@ export class EscapeOrderCampaign {
     this.worldGroup.visible = false;
     this.game.scene.add(this.worldGroup);
 
-    // Mount 2 persistent lights ONCE at scene root so scene light count NEVER changes during gameplay
-    this.fxLightA = new THREE.PointLight(0x80e4ff, 0, 95, 1.4);
-    this.fxLightB = new THREE.PointLight(0xff3844, 0, 95, 1.4);
-    this.game.scene.add(this.fxLightA, this.fxLightB);
+    // Borrow persistent pooled mission lights from Game (Rule 1 compliant -> drastically lower NUM_POINT_LIGHTS globally)
+    this.fxLightA = this.game.borrowPointLight(0);
+    this.fxLightB = this.game.borrowPointLight(1);
 
     // Act III & IV Explorable Planet Tython + Monolith Finale (reuses fxLightA & fxLightB -> zero added scene lights!)
     this.tythonWorld = new TythonWorld(this.game, this.fxLightA, this.fxLightB);
@@ -2537,6 +2536,25 @@ export class EscapeOrderCampaign {
       'Primary bridge & reactor breached - chain-reaction explosions tearing bow to stern!',
       'PRESS SPACE / A TO SKIP',
     );
+  }
+
+  public syncCameraUniforms(cam: THREE.Camera): void {
+    this.syncSkyboxesToCamera(cam);
+  }
+
+  public syncSkyboxesToCamera(cam: THREE.Camera): void {
+    if (!this.active) return;
+    this.spaceBackdropGroup.position.copy(cam.position);
+    if (this.phase === 'act3_tython' && this.tythonWorld.active) {
+      this.tythonWorld.syncCameraUniforms(cam);
+    }
+  }
+
+  public syncSunAfterVisuals(): void {
+    if (!this.active) return;
+    if (this.phase === 'act3_tython' && this.tythonWorld.active) {
+      this.tythonWorld.syncSunAfterVisuals();
+    }
   }
 
   // ---------------------------------------------------------------------------

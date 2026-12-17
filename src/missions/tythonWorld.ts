@@ -253,7 +253,31 @@ export function tythonFloorAt(x: number, z: number, fromY: number): number {
 const _v1 = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
 const _v3 = new THREE.Vector3();
+const _v4 = new THREE.Vector3();
 const _vUp = new THREE.Vector3(0, 1, 0);
+
+const MINOR_ECHO_REWARDS: Record<string, { title: string; color: string }> = {
+  venator_wreck: {
+    title: 'FORCE ECHO [VENATOR]: Clone Wars relic recovered! Workbench Republic Gold Hilt & +2 Resolve unlocked!',
+    color: '#ffe478',
+  },
+  relay_spire: {
+    title: 'FORCE ECHO [RELAY]: Imperial cipher decoded! Workbench Azure Signal Crystal & +2 Resolve unlocked!',
+    color: '#78e8ff',
+  },
+  lighthouse: {
+    title: 'FORCE ECHO [LIGHTHOUSE]: Ancient coastal beacon lit! Workbench Seafoam Emitter & +2 Resolve unlocked!',
+    color: '#68f2c8',
+  },
+  stone_circle: {
+    title: 'FORCE ECHO [STONES]: Je-daii balance resonates! Workbench Emerald Harmony Crystal & +2 Resolve unlocked!',
+    color: '#78ffa8',
+  },
+  ashla_moon: {
+    title: 'FORCE ECHO [ASHLA]: Moon Obelisk awakened! Workbench Ashla White Focus & Full Force restored!',
+    color: '#b8f4ff',
+  },
+};
 const _vEast = new THREE.Vector3(1, 0, 0);
 const _vNorth = new THREE.Vector3(0, 0, -1);
 const _vTang = new THREE.Vector3();
@@ -370,6 +394,7 @@ class TythonGroundUnit implements TythonAgent {
   private deathYawV = 0;
   private deathAge = 0;
   private settledNormal = new THREE.Vector3(0, 1, 0);
+  private poseFrameToggle = 0;
   private hpBarSpr: THREE.Sprite | null = null;
   private hpBarCtx: CanvasRenderingContext2D | null = null;
   private hpBarTex: THREE.CanvasTexture | null = null;
@@ -795,6 +820,12 @@ class TythonGroundUnit implements TythonAgent {
 
   update(dt: number): void {
     if (!this.enabled) return;
+    const distSq = this.pos.distanceToSquared(this.game.focusPos());
+    if (distSq > 220 * 220 && (this.alive || this.deathAge >= 5.0)) {
+      this.group.visible = false;
+      return;
+    }
+    this.group.visible = true;
     const t = this.game.time;
 
     if (!this.alive) {
@@ -852,7 +883,9 @@ class TythonGroundUnit implements TythonAgent {
       ).normalize();
       this.group.position.copy(this.pos);
       quatFromUpForward(this.settledNormal, _vLocalFwd, this.group.quaternion);
-      this.skin.syncPose(t, 'dead', dt);
+      if (this.deathAge < 5.2) {
+        this.skin.syncPose(t, 'dead', dt);
+      }
       return;
     }
 
@@ -1042,7 +1075,9 @@ class TythonGroundUnit implements TythonAgent {
     }
 
     alignGroupToSphere(this.group, TYTHON_SPHERE_CENTER, this.pos, this.yaw);
-    this.skin.syncPose(t, pose, dt);
+    if (distSq <= 95 * 95 || ((this.poseFrameToggle++ & 1) === 0)) {
+      this.skin.syncPose(t, pose, dt);
+    }
   }
 }
 
@@ -1970,6 +2005,10 @@ export class TythonWorld {
   private innerPatchBodyId: 'tython' | 'ashla' | null = null;
   private innerPatchDir = new THREE.Vector3(0, 1, 0);
   private innerPatchSnapped = false;
+  private innerElevGrid: Float32Array | null = null;
+  private pendingFoliageSnap = false;
+  private pendingFoliageAlt = 0;
+  private podraceVisSynced: boolean | null = null;
   private sphericalFoliage: TythonSphericalFoliage | null = null;
   private foliageClearings: { dir: THREE.Vector3; radiusM: number }[] = [];
 
@@ -2008,7 +2047,7 @@ export class TythonWorld {
   private allUnits: TythonAgent[] = [];
 
   // AOTC Phase I Clone Honor Guards (Tython Rebel Base tier >= 2 & Monolith summit approach)
-  private cloneGuards: { skin: CloneP1AotcSkin; baseYaw: number }[] = [];
+  private cloneGuards: { skin: CloneP1AotcSkin; baseYaw: number; anchorPos: THREE.Vector3 }[] = [];
 
   // Act IV: Mountain Monolith Arena, Thrawn Fakeout & Darth Jar Jar Boss Finale
   private act4Stage:
@@ -2222,6 +2261,9 @@ export class TythonWorld {
     this.discoveredPois.add('rebel_base');
     this.innerPatchSnapped = false;
     this.innerPatchBodyId = null;
+    this.pendingFoliageSnap = false;
+    this.pendingFoliageAlt = 0;
+    this.podraceVisSynced = null;
 
     if (freeRoam) {
       // Tython Free Roam: Full Samurai-Jedi armor, Battle-Droid arm, purified white staff, ALL Rebel ships unlocked,
@@ -2383,12 +2425,7 @@ export class TythonWorld {
     const duskAmt = Math.exp(-Math.pow((localSunElev - 0.03) / 0.16, 2));
     const nightAmt = 1 - dayAmt;
 
-    // Position the existing mounted sun light along the orbiting sun vector (ZERO lights created/removed!)
-    if (sun) {
-      sun.position.copy(fp).addScaledVector(this.sunDir, 620);
-      sun.target.position.copy(fp);
-      sun.target.updateMatrixWorld();
-    }
+    // Orbiting sun light position is updated once per frame after visuals via syncSunAfterVisuals() (snapped & inside frustum!)
 
     const monoDist = fp.distanceTo(TYTHON_MONOLITH_POS);
     const monoBlend =
@@ -2638,6 +2675,23 @@ export class TythonWorld {
     if (cliffArc < 160) out.lerp(_tyFlashCol.setHex(0x82888e), (1 - smoothstep(45, 160, cliffArc)) * 0.68);
   }
 
+  syncSunAfterVisuals(): void {
+    if (!this.active) return;
+    const fp = this.game.focusPos();
+    this.game.positionFollowSun(fp, this.sunDir, 240);
+  }
+
+  syncCameraUniforms(cam: THREE.Camera): void {
+    if (!this.active) return;
+    if (this.visShared) this.visShared.uCam.value.copy(cam.position);
+    if (this.cloudDeckSphere) {
+      const mat = this.cloudDeckSphere.material as THREE.ShaderMaterial;
+      const camR = cam.position.distanceTo(TYTHON_SPHERE_CENTER);
+      const wantSide = camR < TYTHON_SPHERE_RADIUS + 260 ? THREE.BackSide : THREE.FrontSide;
+      if (mat.side !== wantSide) mat.side = wantSide;
+    }
+  }
+
   private buildTerrainAndForests(isMobile: boolean): void {
     // Minimal heightfield for legacy shared uniform compatibility (all actual planet shaders use true 3D radial math)
     const field = buildTythonHeightField(32, tythonHeight, () => 1);
@@ -2664,6 +2718,7 @@ export class TythonWorld {
     });
     const planetMesh = new THREE.Mesh(sphereGeo, terrainMat);
     planetMesh.position.copy(TYTHON_SPHERE_CENTER);
+    planetMesh.renderOrder = 0;
     planetMesh.receiveShadow = true;
     planetMesh.frustumCulled = false;
     this.group.add(planetMesh);
@@ -2684,6 +2739,7 @@ export class TythonWorld {
       innerMat.polygonOffsetUnits = -1;
       upgradeTythonTerrainMaterial(innerMat, shared, false);
       this.innerTerrainMesh = new THREE.Mesh(innerGeo, innerMat);
+      this.innerTerrainMesh.renderOrder = -1;
       this.innerTerrainMesh.receiveShadow = true;
       this.innerTerrainMesh.frustumCulled = false;
       this.group.add(this.innerTerrainMesh);
@@ -2980,7 +3036,7 @@ export class TythonWorld {
           clone.group.position.set(gx, 0, gz);
           clone.group.rotation.y = gyaw;
           tg.add(clone.group);
-          this.cloneGuards.push({ skin: clone, baseYaw: gyaw });
+          this.cloneGuards.push({ skin: clone, baseYaw: gyaw, anchorPos: TYTHON_BASE_POS });
         }
       } else if (tier === 3) {
         // Tier 3: Weathered Durasteel Command Shelter & Dusty Canvas Medbay Canopy
@@ -3512,7 +3568,7 @@ export class TythonWorld {
       cg.group.position.set(ax, 0.7, az);
       cg.group.rotation.y = ayaw;
       g.add(cg.group);
-      this.cloneGuards.push({ skin: cg, baseYaw: ayaw });
+      this.cloneGuards.push({ skin: cg, baseYaw: ayaw, anchorPos: TYTHON_MONOLITH_POS });
     }
 
     // 8. Grand Admiral Thrawn in person (white Grand Admiral uniform) awaiting before the Monolith!
@@ -4251,6 +4307,8 @@ export class TythonWorld {
   }
 
   private syncPodraceCircuitVisibility(): void {
+    if (this.podraceVisSynced === this.podraceActive) return;
+    this.podraceVisSynced = this.podraceActive;
     for (const gm of this.podraceGateMeshes) {
       gm.ring.visible = this.podraceActive;
     }
@@ -5482,18 +5540,28 @@ export class TythonWorld {
     }
 
     mesh.visible = true;
-    const snapArcM = 32; // >= 30m coarse arc snap step (Rule 2!)
+    if (this.pendingFoliageSnap) {
+      this.pendingFoliageSnap = false;
+      this.sphericalFoliage?.updatePatch(body, this.innerPatchDir, this.foliageClearings, this.pendingFoliageAlt);
+    }
+    const snapArcM = 48; // >= 30m coarse arc snap step (Rule 2!)
     const movedArc = this.innerPatchSnapped && this.innerPatchBodyId === body.id
       ? greatCircleArcMeters(body, dom.up, this.innerPatchDir)
       : 1e9;
     if (movedArc < snapArcM) return;
 
+    const firstSnap = !this.innerPatchSnapped;
     this.innerPatchBodyId = body.id;
     this.innerPatchDir.copy(dom.up);
     this.innerPatchSnapped = true;
 
-    // Update spherical patch foliage on the exact same coarse >= 30m snap!
-    this.sphericalFoliage?.updatePatch(body, this.innerPatchDir, this.foliageClearings, dom.alt);
+    // Stagger foliage rebuild onto next frame after initial spawn so terrain + grass never spike together
+    if (firstSnap) {
+      this.sphericalFoliage?.updatePatch(body, this.innerPatchDir, this.foliageClearings, dom.alt);
+    } else {
+      this.pendingFoliageSnap = true;
+      this.pendingFoliageAlt = dom.alt;
+    }
 
     const geo = mesh.geometry;
     const pos = geo.attributes.position as THREE.BufferAttribute;
@@ -5513,7 +5581,10 @@ export class TythonWorld {
     const tmpC = _tyTmpCol;
 
     // 1. Place every curved patch vertex at center + dir * (surfaceRadiusAt(dir) + 0.06 - skirt)
-    const elevGrid = new Float32Array(n * n);
+    if (!this.innerElevGrid || this.innerElevGrid.length !== n * n) {
+      this.innerElevGrid = new Float32Array(n * n);
+    }
+    const elevGrid = this.innerElevGrid;
     for (let j = 0; j < n; j++) {
       const sOff = -half + j * step;
       for (let i = 0; i < n; i++) {
@@ -5617,7 +5688,7 @@ export class TythonWorld {
       }
       if (Math.random() < dt * 4 && this.seeingStoneGroup) {
         const sparkPos = this.seeingStoneGroup.localToWorld(
-          new THREE.Vector3((Math.random() - 0.5) * 7, 1.5, (Math.random() - 0.5) * 7),
+          _v4.set((Math.random() - 0.5) * 7, 1.5, (Math.random() - 0.5) * 7),
         );
         this.game.fx.burst(sparkPos, 0x8ceeff, 2, 4, { life: 0.9, gravity: 0 });
       }
@@ -5641,34 +5712,12 @@ export class TythonWorld {
     if (this.relayDishPivot) this.relayDishPivot.rotation.y += dt * 0.35;
 
     // 3. POI Discovery Toasts + Permanent Saber Workbench Unlocks & Whills Force-Echo Payoffs (ZERO spoilers!)
-    const minorEchoRewards: Record<string, { title: string; color: string }> = {
-      venator_wreck: {
-        title: 'FORCE ECHO [VENATOR]: Clone Wars relic recovered! Workbench Republic Gold Hilt & +2 Resolve unlocked!',
-        color: '#ffe478',
-      },
-      relay_spire: {
-        title: 'FORCE ECHO [RELAY]: Imperial cipher decoded! Workbench Azure Signal Crystal & +2 Resolve unlocked!',
-        color: '#78e8ff',
-      },
-      lighthouse: {
-        title: 'FORCE ECHO [LIGHTHOUSE]: Ancient coastal beacon lit! Workbench Seafoam Emitter & +2 Resolve unlocked!',
-        color: '#68f2c8',
-      },
-      stone_circle: {
-        title: 'FORCE ECHO [STONES]: Je-daii balance resonates! Workbench Emerald Harmony Crystal & +2 Resolve unlocked!',
-        color: '#78ffa8',
-      },
-      ashla_moon: {
-        title: 'FORCE ECHO [ASHLA]: Moon Obelisk awakened! Workbench Ashla White Focus & Full Force restored!',
-        color: '#b8f4ff',
-      },
-    };
     for (const pm of this.poiMarkers) {
       if (this.discoveredPois.has(pm.id)) continue;
       if (fp.distanceTo(pm.pos) <= pm.radius) {
         this.discoveredPois.add(pm.id);
         this.game.audio.dialogueChime(pm.kind === 'moon' || pm.kind === 'temple' ? 'light' : 'open');
-        const reward = minorEchoRewards[pm.id];
+        const reward = MINOR_ECHO_REWARDS[pm.id];
         if (reward) {
           p.addResolve(2.0);
           p.force = 100;
@@ -5680,7 +5729,7 @@ export class TythonWorld {
               localStorage.setItem('eo42_tython_poi_unlocks_v1', JSON.stringify(list));
             }
           } catch {}
-          this.game.fx.burst(p.pos.clone().addScaledVector(p.upVec(new THREE.Vector3()), 1.2), 0x80f4ff, 34, 8, { life: 0.55, gravity: 0 });
+          this.game.fx.burst(_v4.copy(p.pos).addScaledVector(p.upVec(_v1), 1.2), 0x80f4ff, 34, 8, { life: 0.55, gravity: 0 });
           this.game.hud.toast(reward.title, reward.color);
         } else {
           const col = pm.kind === 'moon' ? '#9cf4ff' : pm.kind === 'town' || pm.kind === 'spaceport' ? '#ff9466' : '#ffe484';
@@ -5723,8 +5772,8 @@ export class TythonWorld {
     if (this.firstTempleStage === 'salvage') {
       this.b1SalvageBeacon.rotation.y += dt * 0.8;
       const b1World = this.firstTempleGroup
-        ? this.firstTempleGroup.localToWorld(new THREE.Vector3(0, 1.4, 6.2))
-        : TYTHON_FIRST_TEMPLE_POS.clone();
+        ? this.firstTempleGroup.localToWorld(_v4.set(0, 1.4, 6.2))
+        : _v4.copy(TYTHON_FIRST_TEMPLE_POS);
       if (p.mode === 'foot' && !isDialogueOpen() && p.pos.distanceTo(b1World) < 6.4 && interactPressed) {
         this.triggerFirstTempleTransformation();
       }
@@ -5740,8 +5789,8 @@ export class TythonWorld {
     }
 
     // 3. Sith Temple Ambush Encounter + Thrawn Hologram & Crimson Force Conduits
-    if (this.thrawnHolo) {
-      this.thrawnHolo.syncPose(this.elapsed, 'idle', dt);
+    if (fp.distanceToSquared(TYTHON_SITH_TEMPLE_POS) < 160 * 160) {
+      this.thrawnHolo?.syncPose(this.elapsed, 'idle', dt);
     }
     if (fp.distanceTo(TYTHON_SITH_TEMPLE_POS) < 180) {
       for (const c of this.sithConduits) {
@@ -5749,7 +5798,10 @@ export class TythonWorld {
       }
       if (!this.sithHoloTriggered && !isDialogueOpen() && p.mode === 'foot') {
         const d = p.pos.distanceTo(TYTHON_SITH_TEMPLE_POS);
-        const sithAlive = this.sithGuards.filter((g) => g.alive).length;
+        let sithAlive = 0;
+        for (let i = 0; i < this.sithGuards.length; i++) {
+          if (this.sithGuards[i].alive) sithAlive++;
+        }
         if (sithAlive > 0) {
           if (d < 42 && !this.sithAmbushNotified) {
             this.sithAmbushNotified = true;
@@ -5772,17 +5824,20 @@ export class TythonWorld {
     }
 
     // 4. Whills Sanctuary Force Orbs & Resonance Pillar Trial (Force Push OR close interact / saber resonance!)
-    for (const o of this.whillsOrbs) {
-      o.angle += dt * 0.75;
-      o.mesh.position.set(
-        Math.cos(o.angle) * o.rad,
-        o.height + Math.sin(this.elapsed * 2 + o.angle) * 0.8,
-        Math.sin(o.angle) * o.rad,
-      );
+    const whillsDistSq = fp.distanceToSquared(TYTHON_WHILLS_TEMPLE_POS);
+    if (whillsDistSq < 220 * 220) {
+      for (const o of this.whillsOrbs) {
+        o.angle += dt * 0.75;
+        o.mesh.position.set(
+          Math.cos(o.angle) * o.rad,
+          o.height + Math.sin(this.elapsed * 2 + o.angle) * 0.8,
+          Math.sin(o.angle) * o.rad,
+        );
+      }
     }
     const whillsCenter = this.whillsGroup
-      ? this.whillsGroup.localToWorld(new THREE.Vector3(0, 4.2, 0))
-      : TYTHON_WHILLS_TEMPLE_POS.clone();
+      ? this.whillsGroup.localToWorld(_v4.set(0, 4.2, 0))
+      : _v4.copy(TYTHON_WHILLS_TEMPLE_POS);
     const whillsUp = POI_WHILLS_TEMPLE.dir;
     const distWhills = p.pos.distanceTo(TYTHON_WHILLS_TEMPLE_POS);
     if (!this.progress.whillsTempleDone && !this.whillsTrialNotified && distWhills < 36) {
@@ -5790,31 +5845,40 @@ export class TythonWorld {
       this.game.audio.dialogueChime('light');
       this.game.hud.toast('WHILLS FORCE PILLAR TRIAL: Force Push (PUSH + F/V) or press [F] near all 3 Crystal Pillars!', '#ffe478');
     }
+    let alignedCount = 0;
     for (let i = 0; i < this.whillsPillars.length; i++) {
       const pl = this.whillsPillars[i];
-      pl.crystal.rotation.y += dt * (pl.aligned ? 2.8 : 0.7);
+      if (whillsDistSq < 220 * 220) {
+        pl.crystal.rotation.y += dt * (pl.aligned ? 2.8 : 0.7);
+      }
       if (!pl.aligned && p.mode === 'foot' && !isDialogueOpen() && p.pos.distanceTo(pl.pos) < 5.6 && (interactPressed || (!!p.swing && p.swing.t < 0.14))) {
         pl.aligned = true;
         pl.crystalMat.color.setHex(0xffe47a);
         pl.crystalMat.emissive.setHex(0xffb838);
         this.whillsBeams[i].bolt.visible = true;
-        this.game.fx.burst(pl.pos.clone().addScaledVector(whillsUp, 4.8), 0xffe478, 38, 12, { life: 0.65 });
+        this.game.fx.burst(_v3.copy(pl.pos).addScaledVector(whillsUp, 4.8), 0xffe478, 38, 12, { life: 0.65 });
         this.game.audio.dialogueChime('light');
-        const count = this.whillsPillars.filter((x) => x.aligned).length;
+        let count = 0;
+        for (let k = 0; k < this.whillsPillars.length; k++) {
+          if (this.whillsPillars[k].aligned) count++;
+        }
         this.game.hud.toast(`Whills Resonance Pillar Aligned (${count}/3)!`, '#ffe478');
         if (count >= 3 && !this.whillsDialogueOpened) {
           this.openWhillsSanctuaryDialogue();
         }
       }
       if (pl.aligned) {
-        this.whillsBeams[i].bolt.setArc(
-          pl.pos.clone().addScaledVector(whillsUp, 4.9),
-          whillsCenter,
-          this.whillsBeams[i].pts,
-          0.28,
-          0.25,
-          1.0,
-        );
+        alignedCount++;
+        if (whillsDistSq < 220 * 220) {
+          this.whillsBeams[i].bolt.setArc(
+            _v3.copy(pl.pos).addScaledVector(whillsUp, 4.9),
+            whillsCenter,
+            this.whillsBeams[i].pts,
+            0.28,
+            0.25,
+            1.0,
+          );
+        }
       }
     }
     if (
@@ -5822,7 +5886,7 @@ export class TythonWorld {
       !this.whillsDialogueOpened &&
       !isDialogueOpen() &&
       p.mode === 'foot' &&
-      this.whillsPillars.every((x) => x.aligned) &&
+      alignedCount === this.whillsPillars.length &&
       distWhills < 18 &&
       (interactPressed || distWhills < 9.0)
     ) {
@@ -5830,11 +5894,14 @@ export class TythonWorld {
     }
 
     // 5. Wildlife (Soaring Birds, Swimming/Breaching Fish & Sculpted Stags) + AOTC Phase I Clone Guards
-    this.birds?.update(dt, this.elapsed);
-    this.fish?.update(dt, this.elapsed);
+    this.birds?.update(dt, this.elapsed, fp);
+    this.fish?.update(dt, this.elapsed, fp);
     this.stags?.update(dt, this.elapsed, fp, p.mode === 'ship' ? 65 : 22);
     for (let i = 0; i < this.cloneGuards.length; i++) {
-      this.cloneGuards[i].skin.syncPose(this.elapsed, 'idle', dt);
+      const cg = this.cloneGuards[i];
+      if (fp.distanceToSquared(cg.anchorPos) < 180 * 180) {
+        cg.skin.syncPose(this.elapsed, 'idle', dt);
+      }
     }
 
     // 6. Ground-Safe 4-Ship TIE Patrols + Water Wind Wake Ripples!
@@ -6357,7 +6424,7 @@ export class TythonWorld {
         wakes[wakeIdx++].set(surfW.x, surfW.y, surfW.z, strength * 1.15);
         if (Math.random() < 0.45 * strength) {
           this.game.fx.burst(
-            surfW.clone().addScaledVector(_vUp, 0.5),
+            _v4.copy(surfW).addScaledVector(_vUp, 0.5),
             0xd8f6ff,
             3,
             8,
@@ -6437,7 +6504,7 @@ export class TythonWorld {
         t.sprayAcc += dt;
         if (t.sprayAcc > 0.14) {
           t.sprayAcc = 0;
-          this.game.fx.burst(surfW.clone().addScaledVector(tieUp, 0.4), 0xdaf6ff, 2, 7, { life: 0.4, gravity: 0 });
+          this.game.fx.burst(_v4.copy(surfW).addScaledVector(tieUp, 0.4), 0xdaf6ff, 2, 7, { life: 0.4, gravity: 0 });
         }
       }
 
@@ -6826,54 +6893,54 @@ export class TythonWorld {
     if (this.act4Stage === 'monolith_epilogue') {
       const endKind = this.progress.act4Ending ?? 'light';
       this.fxLightA.color.setHex(endKind === 'dark' ? 0xd82868 : endKind === 'passive' ? 0xeef8ff : 0x72f4ff);
-      this.fxLightA.position.copy(TYTHON_MONOLITH_POS).add(new THREE.Vector3(0, 14, -12));
+      this.fxLightA.position.copy(TYTHON_MONOLITH_POS).add(_v4.set(0, 14, -12));
       this.fxLightA.intensity = 5.0;
       this.fxLightB.color.setHex(endKind === 'dark' ? 0x9c32ff : 0xffe488);
-      this.fxLightB.position.copy(this.game.player.pos).add(new THREE.Vector3(0, 4, 4));
+      this.fxLightB.position.copy(this.game.player.pos).add(_v4.set(0, 4, 4));
       this.fxLightB.intensity = 2.8;
       return;
     }
     if (this.isAct4Active() || fp.distanceTo(TYTHON_MONOLITH_POS) < 95) {
       this.fxLightA.color.setHex(0xff203c);
-      this.fxLightA.position.copy(
-        this.darthJarJar?.group.visible
-          ? this.darthJarJar.pos.clone().add(new THREE.Vector3(0, 2.4, 0))
-          : TYTHON_MONOLITH_POS.clone().add(new THREE.Vector3(0, 12, -12)),
-      );
+      if (this.darthJarJar?.group.visible) {
+        this.fxLightA.position.copy(this.darthJarJar.pos).add(_v4.set(0, 2.4, 0));
+      } else {
+        this.fxLightA.position.copy(TYTHON_MONOLITH_POS).add(_v4.set(0, 12, -12));
+      }
       this.fxLightA.intensity = 3.6 + this.monolithLightningFlash * 4.5;
       this.fxLightB.color.setHex(0x9c48ff);
-      this.fxLightB.position.copy(TYTHON_MONOLITH_POS).add(new THREE.Vector3(0, 18, 0));
+      this.fxLightB.position.copy(TYTHON_MONOLITH_POS).add(_v4.set(0, 18, 0));
       this.fxLightB.intensity = 2.8;
       return;
     }
     if (this.atatState === 'phase2_grab') {
       this.fxLightA.color.setHex(0x88f2ff);
-      this.fxLightA.position.copy(this.game.player.pos).add(new THREE.Vector3(0, 2.5, 0));
+      this.fxLightA.position.copy(this.game.player.pos).add(_v4.set(0, 2.5, 0));
       this.fxLightA.intensity = 4.2;
       this.fxLightB.color.setHex(0xff8438);
-      this.fxLightB.position.copy(this.atatPos).add(new THREE.Vector3(0, 10, 0));
+      this.fxLightB.position.copy(this.atatPos).add(_v4.set(0, 10, 0));
       this.fxLightB.intensity = 3.5 + this.atatLightningFlash * 4;
     } else if (fp.distanceTo(TYTHON_SITH_TEMPLE_POS) < 95) {
       this.fxLightA.color.setHex(0x48e0ff);
-      this.fxLightA.position.copy(TYTHON_SITH_TEMPLE_POS).add(new THREE.Vector3(0, 5.5, 0));
+      this.fxLightA.position.copy(TYTHON_SITH_TEMPLE_POS).add(_v4.set(0, 5.5, 0));
       this.fxLightA.intensity = 3.2;
       this.fxLightB.color.setHex(0xff2838);
-      this.fxLightB.position.copy(TYTHON_SITH_TEMPLE_POS).add(new THREE.Vector3(0, 12, 0));
+      this.fxLightB.position.copy(TYTHON_SITH_TEMPLE_POS).add(_v4.set(0, 12, 0));
       this.fxLightB.intensity = 2.8;
     } else if (fp.distanceTo(TYTHON_WHILLS_TEMPLE_POS) < 95) {
       this.fxLightA.color.setHex(0xffe078);
-      this.fxLightA.position.copy(TYTHON_WHILLS_TEMPLE_POS).add(new THREE.Vector3(0, 8, 0));
+      this.fxLightA.position.copy(TYTHON_WHILLS_TEMPLE_POS).add(_v4.set(0, 8, 0));
       this.fxLightA.intensity = 3.2;
       this.fxLightB.intensity = 0;
     } else if (fp.distanceTo(TYTHON_HOME_POS) < 42) {
       this.fxLightA.color.setHex(0x90eeff);
-      this.fxLightA.position.copy(TYTHON_WORKBENCH_POS).add(new THREE.Vector3(0, 3.2, 0));
+      this.fxLightA.position.copy(TYTHON_WORKBENCH_POS).add(_v4.set(0, 3.2, 0));
       this.fxLightA.intensity = 2.6;
       this.fxLightB.intensity = 0;
     } else {
       this.fxLightA.intensity = 0;
       this.fxLightB.color.setHex(0xcce8ff);
-      this.fxLightB.position.copy(fp).add(new THREE.Vector3(-40, 65, -20));
+      this.fxLightB.position.copy(fp).add(_v4.set(-40, 65, -20));
       this.fxLightB.intensity = this.atatLightningFlash * 5.0;
     }
   }

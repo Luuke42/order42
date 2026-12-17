@@ -328,6 +328,7 @@ class MaceClothSim {
   private readonly waistHalfZ: number;
   private initialized = false;
   private lastClock = 0;
+  private prevDt = 1 / 60;
 
   // Scratch vectors & matrices (zero per-frame heap allocations)
   private readonly vP = new THREE.Vector3();
@@ -355,7 +356,7 @@ class MaceClothSim {
     isMobile: boolean,
     env: MaceBodyEnvelope,
   ) {
-    this.iterations = isMobile ? 3 : 4;
+    this.iterations = isMobile ? 2 : 3;
     this.cloakBackGuardZ = env.minChestBackZ - 0.025;
     this.waistCenterZ = (env.maxWaistFrontZ + env.minWaistBackZ) * 0.5;
     this.waistHalfX = env.maxWaistHalfX;
@@ -465,10 +466,12 @@ class MaceClothSim {
 
     this.geo = new THREE.BufferGeometry();
     this.posAttr = new THREE.BufferAttribute(posBuf, 3);
+    this.posAttr.setUsage(THREE.DynamicDrawUsage);
     this.geo.setAttribute('position', this.posAttr);
     this.geo.setAttribute('uv', new THREE.BufferAttribute(uvBuf, 2));
     this.geo.setIndex(indices);
     this.geo.computeVertexNormals();
+    this.geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 1.0, 0), 2.8);
 
     this.mesh = new THREE.Mesh(this.geo, mat);
     this.mesh.name = 'MaceRoninVerletCloth';
@@ -553,6 +556,11 @@ class MaceClothSim {
 
     for (let i = 0; i < this.count; i++) {
       if (this.pinnedAnchor[i]) continue;
+      const o = i * 3;
+      const preX = this.cur[o];
+      const preY = this.cur[o + 1];
+      const preZ = this.cur[o + 2];
+
       // 1. World-space skeleton spheres (pelvis/hip cluster + knees/greaves) & capsules (torso, shoulders, arms, forearms, thighs, shins)
       for (let si = 0; si < nSphs; si++) {
         const so = si * 4;
@@ -564,7 +572,6 @@ class MaceClothSim {
       }
 
       // 2. Body-space guards: cloak back-plane, outward radial kama quadrant, and ground-floor hem clamp (y >= 0.04)
-      const o = i * 3;
       this.vQ.set(this.cur[o], this.cur[o + 1], this.cur[o + 2]).applyMatrix4(this.invGrp);
       let clamped = false;
       const kind = this.vertPatchKind[i];
@@ -611,15 +618,31 @@ class MaceClothSim {
         this.cur[o + 1] = this.vQ.y;
         this.cur[o + 2] = this.vQ.z;
       }
+
+      // Pull `prev` along collision push-out vector so normal constraint resolves never inject artificial bounce-buzz velocity
+      const dxC = this.cur[o] - preX;
+      const dyC = this.cur[o + 1] - preY;
+      const dzC = this.cur[o + 2] - preZ;
+      if (dxC * dxC + dyC * dyC + dzC * dzC > 1e-10) {
+        this.prev[o] += dxC * 0.85;
+        this.prev[o + 1] += dyC * 0.85;
+        this.prev[o + 2] += dzC * 0.85;
+      }
     }
   }
 
-  update(col: ClothBodyColliders): void {
+  update(col: ClothBodyColliders, simDt?: number): void {
     if (!this.mesh.visible) return;
+    if (simDt !== undefined && simDt <= 0.0001) return;
     const rootGroup = col.rootGroup;
     rootGroup.updateMatrixWorld(true);
     const now = typeof performance !== 'undefined' ? performance.now() * 0.001 : 0;
-    const dt = this.lastClock > 0 ? Math.max(0.004, Math.min(0.036, now - this.lastClock)) : 1 / 60;
+    const dt =
+      simDt !== undefined
+        ? Math.max(0.002, Math.min(0.036, simDt))
+        : this.lastClock > 0
+          ? Math.max(0.004, Math.min(0.036, now - this.lastClock))
+          : 1 / 60;
     this.lastClock = now;
 
     rootGroup.getWorldQuaternion(_qTarget);
@@ -754,7 +777,6 @@ class MaceClothSim {
       }
       this.posAttr.needsUpdate = true;
       this.geo.computeVertexNormals();
-      this.geo.computeBoundingSphere();
       return;
     }
 
@@ -768,8 +790,12 @@ class MaceClothSim {
     const gy = this.vDown.y * 13.8 + windY;
     const gz = this.vDown.z * 13.8 + windZ;
     const damp = 0.89;
+    const velScale = damp * Math.max(0.55, Math.min(1.45, dt / Math.max(0.004, this.prevDt)));
+    this.prevDt = dt;
+    const maxStep = 0.11;
+    const maxStepSq = maxStep * maxStep;
 
-    // 1. Verlet step
+    // 1. Time-corrected Verlet step
     for (let i = 0; i < this.count; i++) {
       const o = i * 3;
       const anc = this.pinnedAnchor[i];
@@ -782,9 +808,16 @@ class MaceClothSim {
         const cx = this.cur[o];
         const cy = this.cur[o + 1];
         const cz = this.cur[o + 2];
-        const vx = (cx - this.prev[o]) * damp;
-        const vy = (cy - this.prev[o + 1]) * damp;
-        const vz = (cz - this.prev[o + 2]) * damp;
+        let vx = (cx - this.prev[o]) * velScale;
+        let vy = (cy - this.prev[o + 1]) * velScale;
+        let vz = (cz - this.prev[o + 2]) * velScale;
+        const vSq = vx * vx + vy * vy + vz * vz;
+        if (vSq > maxStepSq) {
+          const s = maxStep / Math.sqrt(vSq);
+          vx *= s;
+          vy *= s;
+          vz *= s;
+        }
         this.prev[o] = cx;
         this.prev[o + 1] = cy;
         this.prev[o + 2] = cz;
@@ -846,7 +879,6 @@ class MaceClothSim {
     }
     this.posAttr.needsUpdate = true;
     this.geo.computeVertexNormals();
-    this.geo.computeBoundingSphere();
   }
 }
 
@@ -1061,6 +1093,7 @@ export class MaceWinduSkin {
   private missingRightArm = false;
   private prostheticDroidArm = false;
   private samuraiJediOutfit = false;
+  private smoothAntiSinkLift = 0;
   private stumpWrap: THREE.Group | null = null;
   private droidArmUpperMount: THREE.Group | null = null;
   private droidForeArmProxy: THREE.Group | null = null;
@@ -1937,7 +1970,7 @@ export class MaceWinduSkin {
   }
 
   /** Align Mace Windu's Mixamo skeleton in real time to `av`'s locomotion, Force-cast, and combat IK pose. */
-  syncFromAvatar(av: Avatar, footGround?: MaceFootGroundInfo): void {
+  syncFromAvatar(av: Avatar, footGround?: MaceFootGroundInfo, dt = 1 / 60): void {
     for (const b of this.controlledBones) {
       const rq = this.restLocalQuats.get(b);
       if (rq) b.quaternion.copy(rq);
@@ -2083,11 +2116,16 @@ export class MaceWinduSkin {
         const toeClrR = _vSoleCheck.dot(up) - toeOff - footGround!.rightGroundH;
         if (toeClrR < worstClr) worstClr = toeClrR;
       }
-      if (worstClr < -0.002) {
-        const lift = clamp(-worstClr, 0, 0.48);
-        this.hips.position.y += lift / this.hipsParentWorldScale;
+      const wantLift = worstClr < -0.002 ? clamp(-worstClr, 0, 0.48) : 0;
+      const liftRate = wantLift > this.smoothAntiSinkLift ? 28 : 14;
+      const liftAlpha = dt > 0 ? 1 - Math.exp(-liftRate * dt) : 1;
+      this.smoothAntiSinkLift += (wantLift - this.smoothAntiSinkLift) * liftAlpha;
+      if (this.smoothAntiSinkLift > 0.0005) {
+        this.hips.position.y += this.smoothAntiSinkLift / this.hipsParentWorldScale;
         this.group.updateMatrixWorld(true);
       }
+    } else {
+      this.smoothAntiSinkLift = 0;
     }
 
     // Sync Battle-Droid prosthetic forearm proxy to live retargeted foreArmR before collapsing organic skin
@@ -2100,7 +2138,7 @@ export class MaceWinduSkin {
     this.applyArmVisualState();
     if (this.samuraiJediOutfit && this.clothSim) {
       this.clothColliders.skipRightForearm = this.missingRightArm && !this.prostheticDroidArm;
-      this.clothSim.update(this.clothColliders);
+      this.clothSim.update(this.clothColliders, dt);
     }
   }
 

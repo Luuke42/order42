@@ -494,14 +494,11 @@ export class JediStarfighterMission {
     this.worldGroup.add(this.boltGroup, this.lightningGroup);
     this.game.scene.add(this.group);
 
-    // Mount all hangar lights permanently at scene root with intensity = 0 so entering/leaving hangar never recompiles shaders
-    this.deckCeilingKey = new THREE.PointLight(0xe4f0ff, 0, 240, 0);
-    this.deckCeilingKey.position.set(HANGAR_ORIGIN.x, HANGAR_ORIGIN.y + 19, HANGAR_ORIGIN.z + 6);
-    this.deckWarmBack = new THREE.PointLight(0xffcf9e, 0, 220, 0);
-    this.deckWarmBack.position.set(HANGAR_ORIGIN.x, HANGAR_ORIGIN.y + 15, HANGAR_ORIGIN.z + 38);
-    this.hangarSpot = new THREE.PointLight(0xffe4c4, 0, 54, 0);
-    this.hangarFill = new THREE.PointLight(0x78c8ff, 0, 48, 0);
-    this.game.scene.add(this.deckCeilingKey, this.deckWarmBack, this.hangarSpot, this.hangarFill);
+    // Borrow pooled scene-root PointLights (Rule 1 compliant, lowers global NUM_POINT_LIGHTS)
+    this.deckCeilingKey = this.game.borrowPointLight(0);
+    this.deckWarmBack = this.game.borrowPointLight(1);
+    this.hangarSpot = this.game.borrowPointLight(2);
+    this.hangarFill = this.game.borrowPointLight(3);
   }
 
   get inHangar(): boolean {
@@ -922,10 +919,28 @@ export class JediStarfighterMission {
       else scene.background.setHex(0x04050a);
       const launchFog = this.phase === 'hangar_launch' ? 0.00008 : 0.00045;
       this.game.setSceneFog(0x070912, launchFog);
+      this.deckCeilingKey.color.setHex(0xe4f0ff);
+      this.deckCeilingKey.distance = 240;
+      this.deckCeilingKey.decay = 0;
+      this.deckCeilingKey.position.set(HANGAR_ORIGIN.x, HANGAR_ORIGIN.y + 19, HANGAR_ORIGIN.z + 6);
       this.deckCeilingKey.intensity = 1.25;
+      this.deckWarmBack.color.setHex(0xffcf9e);
+      this.deckWarmBack.distance = 220;
+      this.deckWarmBack.decay = 0;
+      this.deckWarmBack.position.set(HANGAR_ORIGIN.x, HANGAR_ORIGIN.y + 15, HANGAR_ORIGIN.z + 38);
       this.deckWarmBack.intensity = 0.85;
-      this.hangarSpot.intensity = 0.85;
-      this.hangarFill.intensity = 0.45;
+      if (this.hangarSpot !== this.deckCeilingKey) {
+        this.hangarSpot.color.setHex(0xffe4c4);
+        this.hangarSpot.distance = 54;
+        this.hangarSpot.decay = 0;
+        this.hangarSpot.intensity = 0.85;
+      }
+      if (this.hangarFill !== this.deckWarmBack) {
+        this.hangarFill.color.setHex(0x78c8ff);
+        this.hangarFill.distance = 48;
+        this.hangarFill.decay = 0;
+        this.hangarFill.intensity = 0.45;
+      }
       if (this.game.world?.sun) {
         const sun = this.game.world.sun;
         sun.color.setHex(0xfff2e0);
@@ -2315,8 +2330,12 @@ export class JediStarfighterMission {
     cam.lookAt(this.hangarCamLook);
 
     const bayPos = this.hangarBayPositions[this.hangarIdx] ?? HANGAR_ORIGIN;
-    if (this.hangarSpot) this.hangarSpot.position.set(bayPos.x - 3, HANGAR_ORIGIN.y + 9.5, bayPos.z - 5);
-    if (this.hangarFill) this.hangarFill.position.set(bayPos.x + 6, HANGAR_ORIGIN.y + 4.5, bayPos.z + 5);
+    if (this.hangarSpot && this.hangarSpot !== this.deckCeilingKey) {
+      this.hangarSpot.position.set(bayPos.x - 3, HANGAR_ORIGIN.y + 9.5, bayPos.z - 5);
+    }
+    if (this.hangarFill && this.hangarFill !== this.deckWarmBack) {
+      this.hangarFill.position.set(bayPos.x + 6, HANGAR_ORIGIN.y + 4.5, bayPos.z + 5);
+    }
   }
 
   private updateHangarLaunch(dt: number): void {

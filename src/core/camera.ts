@@ -6,6 +6,7 @@ import {
   parallelTransportBasis,
   resolveDominantSphericalBody,
   surfaceBasis,
+  type DominantSphericalResult,
   type SphericalBody,
 } from '../missions/tythonSphere';
 
@@ -15,6 +16,16 @@ const _v3 = new THREE.Vector3();
 const _sFwd = new THREE.Vector3();
 const _sRight = new THREE.Vector3();
 const _sSouth = new THREE.Vector3();
+const _camDomRes: DominantSphericalResult = {
+  body: null as unknown as SphericalBody,
+  up: new THREE.Vector3(0, 1, 0),
+  dist: 0,
+  surfaceR: 0,
+  walkableR: 0,
+  alt: 0,
+  walkableAlt: 0,
+  gravityStrength: 0,
+};
 
 /** Third-person camera: orbit (foot/combat), low Skate-3 follow, and smooth vehicle chase, with trauma shake. */
 export class CameraRig {
@@ -38,6 +49,7 @@ export class CameraRig {
   /** Optional provider for active 3D spherical bodies (set by Game, empty outside Tython). */
   sphericalBodiesProvider?: () => readonly SphericalBody[];
   private sphInit = false;
+  private sphClearBoost = 0;
   private sphUp = new THREE.Vector3(0, 1, 0);
   private sphSouth = new THREE.Vector3(0, 0, 1);
   private sphEast = new THREE.Vector3(1, 0, 0);
@@ -104,8 +116,19 @@ export class CameraRig {
     const cp = Math.cos(this.pitch);
     const sp = Math.sin(this.pitch);
 
-    this.lookTarget.lerp(target, 1 - Math.exp(-22 * dt));
-    if (this.lookTarget.distanceToSquared(target) > 100) this.lookTarget.copy(target);
+    // Keep target lock crisp along horizontal travel (eliminates dt-jittered fore/aft character twitch)
+    if (this.lookTarget.distanceToSquared(target) > 100) {
+      this.lookTarget.copy(target);
+    } else if (dt > 0) {
+      // Smooth only subtle vertical step jitter along local radial up, follow horizontal XY tightly
+      _v.copy(this.lookTarget).sub(target);
+      const radErr = _v.dot(this.sphUp);
+      const radRate = 1 - Math.exp(-26 * dt);
+      const smoothedRadErr = radErr * (1 - radRate);
+      this.lookTarget.copy(target).addScaledVector(this.sphUp, smoothedRadErr);
+    } else {
+      this.lookTarget.copy(target);
+    }
 
     const cam = this.camera.position;
     cam
@@ -114,16 +137,23 @@ export class CameraRig {
       .addScaledVector(this.sphUp, sp * this.curDist)
       .addScaledVector(_sRight, shoulder);
 
-    // Radial terrain clearance clamp against dominant spherical body
+    // Smooth radial terrain clearance clamp against dominant spherical body (zero per-frame alloc & zero hard-snap pops)
     const bodies = this.sphericalBodiesProvider?.();
     if (bodies && bodies.length > 0) {
-      const dom = resolveDominantSphericalBody(cam, bodies);
+      const dom = resolveDominantSphericalBody(cam, bodies, _camDomRes);
       if (dom) {
-        const minR = Math.max(dom.surfaceR, dom.walkableR) + 0.45;
-        if (dom.dist < minR) {
-          cam.copy(dom.up).multiplyScalar(minR).add(dom.body.center);
+        const minR = Math.max(dom.surfaceR, dom.walkableR) + 0.52;
+        const neededBoost = Math.max(0, minR - dom.dist);
+        const boostRate = neededBoost > this.sphClearBoost ? 28 : 11;
+        this.sphClearBoost = dt > 0 ? damp(this.sphClearBoost, neededBoost, boostRate, dt) : neededBoost;
+        if (this.sphClearBoost > 0.002) {
+          cam.addScaledVector(dom.up, this.sphClearBoost);
         }
+      } else {
+        this.sphClearBoost = 0;
       }
+    } else {
+      this.sphClearBoost = 0;
     }
 
     this.camera.up.copy(this.sphUp);
@@ -274,7 +304,7 @@ export class CameraRig {
       .addScaledVector(this.chaseUp, this.chaseHeight);
     const sphBodies = this.sphericalBodiesProvider?.();
     if (sphBodies && sphBodies.length > 0) {
-      const dom = resolveDominantSphericalBody(cam, sphBodies);
+      const dom = resolveDominantSphericalBody(cam, sphBodies, _camDomRes);
       if (dom) {
         const minR = Math.max(dom.surfaceR, dom.walkableR) + 0.65;
         if (dom.dist < minR) {

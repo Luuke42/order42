@@ -331,6 +331,7 @@ const _q1 = new THREE.Quaternion();
 const _e1 = new THREE.Euler();
 const _m4 = new THREE.Matrix4();
 const _sc = new THREE.Vector3();
+const _zAxis = new THREE.Vector3(0, 0, 1);
 const UP = new THREE.Vector3(0, 1, 0);
 
 function cellHash32(gx: number, gz: number, salt = 0): number {
@@ -1601,12 +1602,15 @@ export class CoruscantSpeederMode {
   private cruiserEngineInst!: THREE.InstancedMesh;
 
   private bolts: SpeederBolt[] = [];
+  private boltMeshPool: THREE.Mesh[] = [];
   private boltGeo = new THREE.CylinderGeometry(0.14, 0.14, 5.4, 6).rotateX(Math.PI / 2);
+  private playerBoltMat = new THREE.MeshBasicMaterial({ color: 0x48e8ff });
+  private zamBoltMat = new THREE.MeshBasicMaterial({ color: 0xff4234 });
 
-  // Player 3D Airspeeder state (lights kept permanently on scene with intensity=0 when inactive)
+  // Player 3D Airspeeder state (borrowed shared PointLights from Game pool)
   playerGroup = new THREE.Group();
-  private playerLight = new THREE.PointLight(0xffe8cc, 0, 24);
-  private zamBeacon = new THREE.PointLight(0x52ff8a, 0, 26);
+  private playerLight: THREE.PointLight;
+  private zamBeacon: THREE.PointLight;
   private playerThrusters: THREE.Mesh[] = [];
   private playerStrobeL?: THREE.Mesh;
   private playerStrobeR?: THREE.Mesh;
@@ -1657,11 +1661,9 @@ export class CoruscantSpeederMode {
   constructor(private game: Game) {
     this.group.visible = false;
     this.game.scene.add(this.group);
-    // Constant scene light count for WebGL2/ANGLE: keep both PointLights permanently on scene
-    // and modulate intensity to 0 when inactive instead of toggling visibility or group membership.
-    this.playerLight.intensity = 0;
-    this.zamBeacon.intensity = 0;
-    this.game.scene.add(this.playerLight, this.zamBeacon);
+    // Borrow permanent scene-root pooled PointLights (Rule 1 compliant, minimizes NUM_POINT_LIGHTS)
+    this.playerLight = game.borrowPointLight(0);
+    this.zamBeacon = game.borrowPointLight(1);
   }
 
   enter(modeKind: CoruscantModeKind = 'chase', speederId: AirspeederId = 'xj6') {
@@ -1694,9 +1696,16 @@ export class CoruscantSpeederMode {
       this.game.world.hemi.intensity = 0.45;
     }
 
-    // Rebuild selected player 3D speeder mesh (hero key light stays permanently on scene)
+    // Rebuild selected player 3D speeder mesh (hero key light borrowed from scene pool)
     this.rebuildPlayerSpeederMesh();
+    this.playerBoltMat.color.setHex(this.spec.laserHex);
+    this.playerLight.color.setHex(0xffe8cc);
+    this.playerLight.distance = 24;
+    this.playerLight.decay = 1;
     this.playerLight.intensity = 2.2;
+    this.zamBeacon.color.setHex(0x52ff8a);
+    this.zamBeacon.distance = 26;
+    this.zamBeacon.decay = 1;
 
     // If any hero speeder GLBs (xj6, koro2, laat) were not cached yet, load them now and hot-swap
     if (!cloneFotgModel('xj6') || !cloneFotgModel('koro2') || !cloneFotgModel('laat')) {
@@ -3933,11 +3942,10 @@ export class CoruscantSpeederMode {
 
     for (const s of [-1, 1]) {
       const muz = this.pos.clone().addScaledVector(fwd, 3.6).addScaledVector(right, s * 0.75);
-      const mesh = new THREE.Mesh(this.boltGeo, new THREE.MeshBasicMaterial({ color: this.spec.laserHex }));
+      const mesh = this.spawnSpeederBoltMesh(this.playerBoltMat);
       mesh.position.copy(muz);
       const bVel = aimDir.clone().multiplyScalar(this.speed + 420);
-      mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), aimDir);
-      this.group.add(mesh);
+      mesh.quaternion.setFromUnitVectors(_zAxis, aimDir);
       this.bolts.push({
         mesh,
         pos: muz,
@@ -4254,10 +4262,9 @@ export class CoruscantSpeederMode {
       dir.x += (Math.random() - 0.5) * 0.10;
       dir.y += (Math.random() - 0.5) * 0.08;
       dir.normalize();
-      const mesh = new THREE.Mesh(this.boltGeo, new THREE.MeshBasicMaterial({ color: 0xff4234 }));
+      const mesh = this.spawnSpeederBoltMesh(this.zamBoltMat);
       mesh.position.copy(this.zamPos);
-      mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir);
-      this.group.add(mesh);
+      mesh.quaternion.setFromUnitVectors(_zAxis, dir);
       this.bolts.push({
         mesh,
         pos: this.zamPos.clone(),
@@ -4328,13 +4335,21 @@ export class CoruscantSpeederMode {
     }
   }
 
+  private spawnSpeederBoltMesh(mat: THREE.MeshBasicMaterial): THREE.Mesh {
+    const mesh = this.boltMeshPool.pop() ?? new THREE.Mesh(this.boltGeo, mat);
+    mesh.material = mat;
+    mesh.visible = true;
+    if (mesh.parent !== this.group) this.group.add(mesh);
+    return mesh;
+  }
+
   private updateBolts(h: number) {
     for (let i = this.bolts.length - 1; i >= 0; i--) {
       const b = this.bolts[i];
       b.life -= h;
       if (b.life <= 0) {
-        this.group.remove(b.mesh);
-        (b.mesh.material as THREE.Material).dispose();
+        b.mesh.visible = false;
+        this.boltMeshPool.push(b.mesh);
         this.bolts.splice(i, 1);
         continue;
       }
@@ -4375,8 +4390,8 @@ export class CoruscantSpeederMode {
       }
 
       if (hit) {
-        this.group.remove(b.mesh);
-        (b.mesh.material as THREE.Material).dispose();
+        b.mesh.visible = false;
+        this.boltMeshPool.push(b.mesh);
         this.bolts.splice(i, 1);
       }
     }
@@ -4384,8 +4399,8 @@ export class CoruscantSpeederMode {
 
   private clearBolts() {
     for (const b of this.bolts) {
-      this.group.remove(b.mesh);
-      (b.mesh.material as THREE.Material).dispose();
+      b.mesh.visible = false;
+      this.boltMeshPool.push(b.mesh);
     }
     this.bolts.length = 0;
   }

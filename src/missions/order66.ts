@@ -361,24 +361,14 @@ export class Order66Mission {
     this.group.visible = false;
     this.game.scene.add(this.group);
 
-    // Mount all mission PointLights ONCE permanently at scene root (intensity = 0 when inactive, visible = true forever)
-    const firePositions: [number, number, number][] = this.game.input.isMobile
-      ? [[0, 26.5, 345]]
-      : [
-          [-10, 26.5, 362],
-          [10, 26.5, 312],
-        ];
-    for (const [lx, ly, lz] of firePositions) {
-      const pl = new THREE.PointLight(0xff6a28, 0, 68, 1.6);
-      pl.position.set(lx, ly, lz);
-      this.game.scene.add(pl);
-      this.fireLights.push(pl);
+    // Borrow permanent scene-root pooled PointLights (Rule 1 compliant, minimizes NUM_POINT_LIGHTS)
+    const isMobile = this.game.input.isMobile;
+    this.fireLights.push(this.game.borrowPointLight(0));
+    if (!isMobile) {
+      this.fireLights.push(this.game.borrowPointLight(1));
     }
-    this.padLight = new THREE.PointLight(0xffdfa0, 0, 58, 1.5);
-    this.padLight.position.set(this.arc170Pos.x, 25, this.arc170Pos.z);
-    this.sanctuaryLight = new THREE.PointLight(0xffc864, 0, 36, 1.5);
-    this.sanctuaryLight.position.set(this.iceMoonPos.x, this.iceMoonPos.y + 6.5, this.iceMoonPos.z - 75.5);
-    this.game.scene.add(this.padLight, this.sanctuaryLight);
+    this.padLight = this.game.borrowPointLight(isMobile ? 1 : 2);
+    this.sanctuaryLight = this.game.borrowPointLight(isMobile ? 1 : 3);
   }
 
   // ---------------------------------------------------------------------------
@@ -487,10 +477,32 @@ export class Order66Mission {
 
     this.group.visible = true;
     this.group.updateMatrixWorld(true);
-    this.padLight.intensity = 3.2;
-    this.sanctuaryLight.intensity = 3.5;
+    const onMoonAct = this.act >= 5;
+    const firePositions: [number, number][] = this.fireLights.length === 1
+      ? [[0, 345]]
+      : [[-10, 362], [10, 312]];
     for (let i = 0; i < this.fireLights.length; i++) {
-      this.fireLights[i].intensity = 3.4;
+      const fl = this.fireLights[i];
+      const [fx, fz] = firePositions[i];
+      fl.color.setHex(0xff6a28);
+      fl.distance = 68;
+      fl.decay = 1.6;
+      fl.position.set(fx, 26.5, fz);
+      fl.intensity = onMoonAct ? 0 : 3.4;
+    }
+    if (!onMoonAct || this.sanctuaryLight !== this.padLight) {
+      this.padLight.color.setHex(0xffdfa0);
+      this.padLight.distance = 58;
+      this.padLight.decay = 1.5;
+      this.padLight.position.set(this.arc170Pos.x, 25, this.arc170Pos.z);
+      this.padLight.intensity = onMoonAct ? 0 : 3.2;
+    }
+    if (onMoonAct || this.sanctuaryLight !== this.padLight) {
+      this.sanctuaryLight.color.setHex(0xffc864);
+      this.sanctuaryLight.distance = 36;
+      this.sanctuaryLight.decay = 1.5;
+      this.sanctuaryLight.position.set(this.iceMoonPos.x, this.iceMoonPos.y + 6.5, this.iceMoonPos.z - 75.5);
+      this.sanctuaryLight.intensity = onMoonAct ? 3.5 : 0;
     }
 
     // Wire Physics alternate-map hooks cleanly
@@ -1993,7 +2005,11 @@ export class Order66Mission {
       this.holocronRingB.rotation.z = -t * 1.5;
       this.holocronRingB.rotation.y = -t * 1.1;
       this.holocronHaloMat.opacity = 0.34 + 0.16 * Math.sin(t * 3.8);
-      if (this.sanctuaryLight) {
+      if (!this.completed && this.act >= 5 && this.sanctuaryLight) {
+        this.sanctuaryLight.color.setHex(0xffc864);
+        this.sanctuaryLight.distance = 36;
+        this.sanctuaryLight.decay = 1.5;
+        this.sanctuaryLight.position.set(this.iceMoonPos.x, this.iceMoonPos.y + 6.5, this.iceMoonPos.z - 75.5);
         this.sanctuaryLight.intensity = 3.4 + Math.sin(t * 3.2) * 0.7;
       }
 

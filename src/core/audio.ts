@@ -460,6 +460,13 @@ export class Audio {
   private flashOsc2!: OscillatorNode;
   private flashOscGain!: GainNode;
 
+  // Cached continuous parameter states to avoid redundant WebAudio IPC when idle or steady
+  private lastHumState = '';
+  private lastRainState = '';
+  private lastSpeedForceState = '';
+  private lastEngineState = '';
+  private lastShipEngineState = '';
+
   listener = new THREE.Vector3();
   muted = false;
   musicMuted = false;
@@ -2359,9 +2366,12 @@ export class Audio {
   /** Continuous movie-authentic twin-motor plasma hum: 92 Hz sawtooth + 95 Hz triangle beating pair + harmonic buzz modulated smoothly by swing velocity Doppler. */
   hum(ext: number, tipSpeed = 0) {
     if (!this.ctx || !this.humGain) return;
-    const t = this.ctx.currentTime;
     const lvl = Math.max(0, Math.min(1.2, ext));
     const spd = Math.max(0, Math.min(1, tipSpeed / 18));
+    const key = lvl <= 0.001 ? '0' : `${Math.round(lvl * 200)}|${Math.round(spd * 200)}`;
+    if (key === this.lastHumState) return;
+    this.lastHumState = key;
+    const t = this.ctx.currentTime;
     const doppler = 1 + spd * 0.27;
     const beatSpread = 3.0 + spd * 3.8;
 
@@ -3870,8 +3880,12 @@ export class Audio {
     this.rainTargetLvl = lvl;
     if (!this.ctx) return;
     const c = this.ctx;
-    const t = c.currentTime;
     const buf = this.sfxBufs.get('rain_heavy');
+    const needStartLoop = lvl > 0.004 && !!buf && !this.rainLoopSrc;
+    const key = `${lvl <= 0.004 ? 0 : Math.round(lvl * 200)}|${muffled ? 1 : 0}`;
+    if (!needStartLoop && key === this.lastRainState) return;
+    this.lastRainState = key;
+    const t = c.currentTime;
 
     if (lvl > 0.004) {
       if (buf) {
@@ -4502,8 +4516,11 @@ export class Audio {
 
   speedForce(intensity: number) {
     if (!this.ctx || !this.flashGain || !this.flashOscGain) return;
-    const t = this.ctx.currentTime;
     const lvl = Math.max(0, Math.min(1, intensity));
+    const key = lvl <= 0.001 ? '0' : String(Math.round(lvl * 200));
+    if (key === this.lastSpeedForceState) return;
+    this.lastSpeedForceState = key;
+    const t = this.ctx.currentTime;
     this.flashFilter.frequency.setTargetAtTime(320 + lvl * 1050, t, 0.065);
     this.flashGain.gain.setTargetAtTime(lvl * 0.18, t, 0.065);
     this.flashOsc.frequency.setTargetAtTime(138 + lvl * 225, t, 0.065);
@@ -4514,8 +4531,11 @@ export class Audio {
   /** Grittier V8 GT3 exhaust growl with cross-plane harmonics & throttle overdrive. */
   engine(on: boolean, rpm: number, throttle: number) {
     if (!this.ctx || !this.engineOsc1 || !this.engineOsc2 || !this.engineOsc3 || !this.engineSub) return;
-    const t = this.ctx.currentTime;
     const thr = Math.max(0, Math.min(1, throttle));
+    const key = !on ? 'off' : `${Math.round(rpm * 0.1)}|${Math.round(thr * 200)}`;
+    if (key === this.lastEngineState) return;
+    this.lastEngineState = key;
+    const t = this.ctx.currentTime;
     const f = 32 + (Math.max(0, rpm) / 60) * 1.42;
 
     this.engineSub.frequency.setTargetAtTime(f * 0.5, t, 0.032);     // deep V8 burble
@@ -4586,14 +4606,37 @@ export class Audio {
    */
   shipEngine(on: boolean, speed: number, boosting: boolean, variant?: string, gravityClimb = 0) {
     if (!this.ctx || !this.boostGain || !this.turbineGain) return;
-    const t = this.ctx.currentTime;
     const spd = Math.max(0, speed);
     const normSpd = Math.min(1, spd / 215);
     const gClimb = Math.max(-1, Math.min(1, gravityClimb));
+    const v = (variant ?? '').toLowerCase();
+    const engHint = !on ? 'off' : v === 'laat' ? 'laat' : v;
+    const hasBufNow = on && (
+      v === 'laat'
+        ? this.sfxBufs.has('eng_laat') || this.sfxBufs.has('eng_lambda')
+        : this.sfxBufs.has(
+            v.startsWith('tie')
+              ? 'eng_tie'
+              : v.includes('vulture') || v.includes('tridroid') || v.includes('hyena') || v.includes('nantex')
+                ? 'eng_vulture'
+                : v === 'n1'
+                  ? 'eng_n1'
+                  : v === 'yt1300'
+                    ? 'eng_falcon'
+                    : v === 'lambda' || v === 'cis_shuttle'
+                      ? 'eng_lambda'
+                      : 'eng_xwing',
+          )
+    );
+    const key = !on
+      ? 'off'
+      : `${engHint}|${boosting ? 1 : 0}|${Math.round(normSpd * 200)}|${Math.round(gClimb * 100)}|${hasBufNow ? 1 : 0}`;
+    const needStartLoop = on && hasBufNow && !this.shipLoopSrc;
+    if (!needStartLoop && key === this.lastShipEngineState) return;
+    this.lastShipEngineState = key;
+    const t = this.ctx.currentTime;
     // Climbing nose-up under gravity raises turbine strain; diving dips smoothly
     const gravPitchDelta = gClimb >= 0 ? gClimb * 0.115 : gClimb * 0.068;
-
-    const v = (variant ?? '').toLowerCase();
     // Dedicated Republic LAAT/i Gunship twin-repulsor engine: sample-first (eng_laat -> eng_lambda pitched low)
     if (v === 'laat') {
       const laatKey = this.sfxBufs.has('eng_laat')

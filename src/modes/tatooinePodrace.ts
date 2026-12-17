@@ -21,6 +21,8 @@ export interface PodraceCircuitMeta {
   galaxyFocus: 'tatooine' | 'malastare';
 }
 
+const TATOOINE_SUN_DIR = new THREE.Vector3(225, 210, 415).normalize();
+
 export const PODRACE_CIRCUITS: PodraceCircuitMeta[] = [
   {
     id: 'boonta_eve',
@@ -1170,11 +1172,7 @@ export class TatooinePodraceMode {
       sceneRef.onBeforeRender = (...args: Parameters<THREE.Scene['onBeforeRender']>) => {
         if (prevHook) prevHook.apply(sceneRef, args);
         if (this.active && this.game.world?.sun) {
-          const sun = this.game.world.sun;
-          const tp = sun.target.position;
-          // Align directional sunlight & real-time shadows directly with Tatooine's Twin Binary Suns
-          sun.position.set(tp.x + 225, tp.y + 210, tp.z + 415);
-          sun.updateMatrixWorld();
+          this.game.positionFollowSun(this.game.focusPos(), TATOOINE_SUN_DIR, 420);
         }
       };
     }

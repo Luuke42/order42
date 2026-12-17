@@ -2896,7 +2896,7 @@ export class Player {
   private footFixedSpherical(h: number): void {
     const game = this.game;
     const inp = game.input;
-    const dom = resolveDominantSphericalBody(this.pos, game.activeSphericalBodies);
+    const dom = resolveDominantSphericalBody(this.pos, game.activeSphericalBodies, _pDomRes);
     if (!dom) return;
 
     if (!this.sphInit) {
@@ -3178,6 +3178,9 @@ export class Player {
       if (!this.grounded && this.swing?.kind === 'dfa') this.dfaImpact();
       this.pos.copy(newUp).multiplyScalar(walkR).add(dom.body.center);
       vRad = 0;
+      parallelTransportBasis(this.surfUp, newUp, this.surfFwd, this.surfRight);
+      this.surfUp.copy(newUp);
+      _pTang.addScaledVector(newUp, -_pTang.dot(newUp));
       this.vel.copy(_pTang);
       this.grounded = true;
     } else {
@@ -4071,7 +4074,7 @@ export class Player {
       }
     }
 
-    av.syncMaceWinduSkin(this.footGroundInfo);
+    av.syncMaceWinduSkin(this.footGroundInfo, dt);
     if (av.maceWinduSkin && !this.saberThrow && swingPose && !this.saberLocked) {
       // Lock Mace Windu's purple saber hilt precisely onto his animated Mixamo hand (or prosthetic claw / left hand)
       if (av.maceWinduMissingArm) {

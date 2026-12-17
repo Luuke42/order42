@@ -194,10 +194,8 @@ export class HyperspaceTunnelFX {
     this.innerTubeMesh.frustumCulled = false;
     this.group.add(this.innerTubeMesh);
 
-    // 3. Dynamic cyan-white lightspeed bounce light mounted at scene root (intensity=0 when inactive) so light count stays constant
-    this.tunnelLight = new THREE.PointLight(0x8ceaff, 0, 56, 0);
-    this.tunnelLight.position.set(0, 4.5, 10);
-    this.game.scene.add(this.tunnelLight);
+    // 3. Dynamic cyan-white lightspeed bounce light borrowed from shared scene pool
+    this.tunnelLight = this.game.borrowPointLight(3);
 
     // 4. 360 bright white-cyan 3D hyper-starlines streaming past the hull along -Z inside the vortex
     const count = 360;
@@ -323,6 +321,8 @@ export class HyperspaceTunnelFX {
     this.enclosureMat.uniforms.uRedMix.value = redMix;
     this.innerTubeMat.uniforms.uRedMix.value = redMix;
     this.tunnelLight.color.setHex(isRed ? 0xff3a48 : 0x8ceaff);
+    this.tunnelLight.distance = 56;
+    this.tunnelLight.decay = 0;
     (this.streakLines.material as THREE.LineBasicMaterial).color.setHex(isRed ? 0xffcdd4 : 0xecfcff);
     this.apexMat.color.setHex(isRed ? 0xff7082 : 0xd4f7ff);
     this.flashMat.color.setHex(isRed ? 0xff5a6e : 0xd8f8ff);
@@ -414,8 +414,12 @@ export class HyperspaceTunnelFX {
     this.innerTubeMesh.visible = env > 0.01;
 
     this.group.updateMatrixWorld();
-    this.tunnelLight.position.copy(this.group.localToWorld(_tmpLightVec.set(0, 4.5, 10)));
-    this.tunnelLight.intensity = this.active ? env * 3.8 : 0;
+    if (this.active) {
+      this.tunnelLight.position.copy(this.group.localToWorld(_tmpLightVec.set(0, 4.5, 10)));
+      this.tunnelLight.intensity = env * 3.8;
+    } else {
+      this.tunnelLight.intensity = 0;
+    }
 
     if (this.tunnelModel) {
       const spinRate = inTunnel ? 4.4 : 2.2 + (1 - exitU) * 2.2;

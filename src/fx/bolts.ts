@@ -25,6 +25,7 @@ export interface Bolt {
 }
 
 const _p0 = new THREE.Vector3();
+const _pFrom = new THREE.Vector3();
 const _fwd = new THREE.Vector3(0, 0, 1);
 
 /**
@@ -210,8 +211,7 @@ export class Bolts {
           b.vel.lerp(want, Math.min(1, b.homing.turn * dt)).setLength(speed);
         }
       }
-      const from = _p0.copy(b.pos);
-      const fromC = from.clone();
+      const from = _pFrom.copy(b.pos);
       b.pos.addScaledVector(b.vel, dt);
       if (b.kind === 'missile' && onMissileTrail) {
         b.trailAcc += dt;
@@ -220,7 +220,7 @@ export class Bolts {
           onMissileTrail(b.pos, b.trailColor);
         }
       }
-      if (collide(b, fromC, b.pos)) {
+      if (collide(b, from, b.pos)) {
         const cb = b.onHit;
         b.onHit = undefined;
         if (cb) cb(b.pos);

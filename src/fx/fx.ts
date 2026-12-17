@@ -1,9 +1,16 @@
 import * as THREE from 'three';
 
 interface SmokePuff {
-  sprite: THREE.Sprite;
-  mat: THREE.SpriteMaterial;
-  vel: THREE.Vector3;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  r: number;
+  g: number;
+  b: number;
+  spin: number;
   age: number;
   life: number;
   startSize: number;
@@ -17,7 +24,7 @@ const _burstDir = new THREE.Vector3();
 const _burstU = new THREE.Vector3();
 const _burstV = new THREE.Vector3();
 
-/** Cheap pooled particle system for sparks, explosions, dust, and volumetric smoke. */
+/** Cheap pooled particle system for sparks, explosions, dust, and instanced billboarded volumetric smoke. */
 export class FX {
   private max = 3000;
   private pos = new Float32Array(this.max * 3);
@@ -28,13 +35,23 @@ export class FX {
   private drag = new Float32Array(this.max);
   private grav = new Float32Array(this.max);
   private next = 0;
+  private activeSparks = 0;
   points: THREE.Points;
   private flashes: { m: THREE.Mesh; t: number; dur: number; size: number }[] = [];
   private flashPool: THREE.Mesh[] = [];
+  private flashGeo = new THREE.SphereGeometry(1, 12, 8);
   private smokePool: SmokePuff[] = [];
   private smokeNext = 0;
+  private activeSmokeCount = 0;
   private smokeTex: THREE.CanvasTexture;
   private readonly maxSmoke = 160;
+  private smokeOffsetSize = new Float32Array(this.maxSmoke * 4);
+  private smokeColorAlpha = new Float32Array(this.maxSmoke * 4);
+  private smokeSpin = new Float32Array(this.maxSmoke);
+  private smokeOffsetAttr: THREE.InstancedBufferAttribute;
+  private smokeColorAttr: THREE.InstancedBufferAttribute;
+  private smokeSpinAttr: THREE.InstancedBufferAttribute;
+  readonly smokeMesh: THREE.Mesh;
 
   constructor(private scene: THREE.Scene) {
     const g = new THREE.BufferGeometry();
@@ -66,22 +83,87 @@ export class FX {
       x.fillStyle = gr; x.fillRect(0, 0, 64, 64);
       return new THREE.CanvasTexture(c);
     })();
+
+    // Single InstancedBufferGeometry billboard mesh replaces 160 separate THREE.Sprite draw calls
+    const baseQuad = new THREE.PlaneGeometry(1, 1);
+    const smokeGeo = new THREE.InstancedBufferGeometry();
+    smokeGeo.index = baseQuad.index;
+    smokeGeo.setAttribute('position', baseQuad.getAttribute('position'));
+    smokeGeo.setAttribute('uv', baseQuad.getAttribute('uv'));
+    this.smokeOffsetAttr = new THREE.InstancedBufferAttribute(this.smokeOffsetSize, 4);
+    this.smokeOffsetAttr.setUsage(THREE.DynamicDrawUsage);
+    this.smokeColorAttr = new THREE.InstancedBufferAttribute(this.smokeColorAlpha, 4);
+    this.smokeColorAttr.setUsage(THREE.DynamicDrawUsage);
+    this.smokeSpinAttr = new THREE.InstancedBufferAttribute(this.smokeSpin, 1);
+    this.smokeSpinAttr.setUsage(THREE.DynamicDrawUsage);
+    smokeGeo.setAttribute('aOffsetSize', this.smokeOffsetAttr);
+    smokeGeo.setAttribute('aColorAlpha', this.smokeColorAttr);
+    smokeGeo.setAttribute('aSpin', this.smokeSpinAttr);
+    smokeGeo.instanceCount = this.maxSmoke;
+
+    const smokeMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uMap: { value: this.smokeTex },
+      },
+      vertexShader: `
+        attribute vec4 aOffsetSize;
+        attribute vec4 aColorAlpha;
+        attribute float aSpin;
+        varying vec2 vUv;
+        varying vec4 vColorAlpha;
+        void main() {
+          vUv = uv;
+          vColorAlpha = aColorAlpha;
+          if (aOffsetSize.w <= 0.0001 || aColorAlpha.a <= 0.001) {
+            gl_Position = vec4(0.0, 0.0, -2.0, 1.0);
+            return;
+          }
+          float cs = cos(aSpin);
+          float sn = sin(aSpin);
+          vec2 rot = vec2(
+            position.x * cs - position.y * sn,
+            position.x * sn + position.y * cs
+          ) * aOffsetSize.w;
+          vec4 mvPos = viewMatrix * vec4(aOffsetSize.xyz, 1.0);
+          mvPos.xy += rot;
+          gl_Position = projectionMatrix * mvPos;
+        }
+      `,
+      fragmentShader: `
+        uniform sampler2D uMap;
+        varying vec2 vUv;
+        varying vec4 vColorAlpha;
+        void main() {
+          vec4 tex = texture2D(uMap, vUv);
+          float a = tex.a * vColorAlpha.a;
+          if (a < 0.004) discard;
+          gl_FragColor = vec4(tex.rgb * vColorAlpha.rgb, a);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      fog: false,
+    });
+
+    this.smokeMesh = new THREE.Mesh(smokeGeo, smokeMat);
+    this.smokeMesh.frustumCulled = false;
+    this.smokeMesh.visible = false;
+    scene.add(this.smokeMesh);
+
     for (let i = 0; i < this.maxSmoke; i++) {
-      const mat = new THREE.SpriteMaterial({
-        map: this.smokeTex,
-        color: 0x262a30,
-        transparent: true,
-        opacity: 0,
-        depthWrite: false,
-      });
-      const sprite = new THREE.Sprite(mat);
-      sprite.visible = false;
-      sprite.frustumCulled = false;
-      scene.add(sprite);
       this.smokePool.push({
-        sprite,
-        mat,
-        vel: new THREE.Vector3(),
+        x: 0,
+        y: -9999,
+        z: 0,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        r: 0.15,
+        g: 0.16,
+        b: 0.19,
+        spin: 0,
         age: 0,
         life: 1,
         startSize: 1,
@@ -100,34 +182,54 @@ export class FX {
     opts: { color?: THREE.ColorRepresentation; life?: number; startSize?: number; endSize?: number; opacity?: number; spread?: number } = {},
   ) {
     const spread = opts.spread ?? 2.2;
+    _burstCol.set(opts.color ?? 0x20242a);
+    let spawned = false;
     for (let k = 0; k < count; k++) {
-      const s = this.smokePool[this.smokeNext];
+      const idx = this.smokeNext;
       this.smokeNext = (this.smokeNext + 1) % this.maxSmoke;
-      s.active = true;
+      const s = this.smokePool[idx];
+      if (!s.active) {
+        s.active = true;
+        this.activeSmokeCount++;
+      }
       s.age = 0;
       s.life = (opts.life ?? 0.9) * (0.78 + Math.random() * 0.44);
       s.startSize = (opts.startSize ?? 1.0) * (0.85 + Math.random() * 0.3);
       s.endSize = (opts.endSize ?? 3.8) * (0.85 + Math.random() * 0.3);
       s.baseOpacity = opts.opacity ?? 0.62;
-      s.mat.color.set(opts.color ?? 0x20242a);
-      s.mat.opacity = s.baseOpacity;
-      s.mat.rotation = Math.random() * Math.PI * 2;
-      s.sprite.position.set(
-        p.x + (Math.random() - 0.5) * 0.45,
-        p.y + (Math.random() - 0.5) * 0.45,
-        p.z + (Math.random() - 0.5) * 0.45,
-      );
-      s.sprite.scale.setScalar(s.startSize);
-      s.sprite.visible = true;
+      s.r = _burstCol.r;
+      s.g = _burstCol.g;
+      s.b = _burstCol.b;
+      s.spin = Math.random() * Math.PI * 2;
+      s.x = p.x + (Math.random() - 0.5) * 0.45;
+      s.y = p.y + (Math.random() - 0.5) * 0.45;
+      s.z = p.z + (Math.random() - 0.5) * 0.45;
       if (driftVel) {
-        s.vel.set(
-          driftVel.x + (Math.random() - 0.5) * spread,
-          driftVel.y + (Math.random() - 0.5) * spread + 0.8,
-          driftVel.z + (Math.random() - 0.5) * spread,
-        );
+        s.vx = driftVel.x + (Math.random() - 0.5) * spread;
+        s.vy = driftVel.y + (Math.random() - 0.5) * spread + 0.8;
+        s.vz = driftVel.z + (Math.random() - 0.5) * spread;
       } else {
-        s.vel.set((Math.random() - 0.5) * spread, 1.4 + Math.random() * spread * 0.5, (Math.random() - 0.5) * spread);
+        s.vx = (Math.random() - 0.5) * spread;
+        s.vy = 1.4 + Math.random() * spread * 0.5;
+        s.vz = (Math.random() - 0.5) * spread;
       }
+      const o4 = idx * 4;
+      this.smokeOffsetSize[o4] = s.x;
+      this.smokeOffsetSize[o4 + 1] = s.y;
+      this.smokeOffsetSize[o4 + 2] = s.z;
+      this.smokeOffsetSize[o4 + 3] = s.startSize;
+      this.smokeColorAlpha[o4] = s.r;
+      this.smokeColorAlpha[o4 + 1] = s.g;
+      this.smokeColorAlpha[o4 + 2] = s.b;
+      this.smokeColorAlpha[o4 + 3] = 0;
+      this.smokeSpin[idx] = s.spin;
+      spawned = true;
+    }
+    if (spawned) {
+      this.smokeMesh.visible = true;
+      this.smokeOffsetAttr.needsUpdate = true;
+      this.smokeColorAttr.needsUpdate = true;
+      this.smokeSpinAttr.needsUpdate = true;
     }
   }
 
@@ -149,6 +251,7 @@ export class FX {
     }
     for (let k = 0; k < count; k++) {
       const i = this.next; this.next = (this.next + 1) % this.max;
+      if (this.life[i] <= 0) this.activeSparks++;
       const s = speed * (0.35 + Math.random() * 0.65);
       this.pos[i * 3] = p.x; this.pos[i * 3 + 1] = p.y; this.pos[i * 3 + 2] = p.z;
       if (hasDir) {
@@ -179,7 +282,7 @@ export class FX {
   flash(p: THREE.Vector3, color: THREE.ColorRepresentation, size: number, dur = 0.25) {
     let m = this.flashPool.pop();
     if (!m) {
-      m = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), new THREE.MeshBasicMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+      m = new THREE.Mesh(this.flashGeo, new THREE.MeshBasicMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
       this.scene.add(m);
     }
     (m.material as THREE.MeshBasicMaterial).color.set(color);
@@ -194,19 +297,28 @@ export class FX {
   }
 
   update(dt: number) {
-    for (let i = 0; i < this.max; i++) {
-      if (this.life[i] <= 0) continue;
-      this.life[i] -= dt;
-      if (this.life[i] <= 0) { this.pos[i * 3 + 1] = -9999; continue; }
-      const d = Math.exp(-this.drag[i] * dt);
-      this.vel[i * 3] *= d; this.vel[i * 3 + 1] = this.vel[i * 3 + 1] * d - this.grav[i] * dt; this.vel[i * 3 + 2] *= d;
-      this.pos[i * 3] += this.vel[i * 3] * dt; this.pos[i * 3 + 1] += this.vel[i * 3 + 1] * dt; this.pos[i * 3 + 2] += this.vel[i * 3 + 2] * dt;
-      const f = this.life[i] / this.maxLife[i];
-      this.col[i * 3] *= 0.5 + 0.5 * Math.min(1, f * 2) ** (dt * 4);
+    if (this.activeSparks > 0) {
+      for (let i = 0; i < this.max; i++) {
+        if (this.life[i] <= 0) continue;
+        this.life[i] -= dt;
+        if (this.life[i] <= 0) {
+          this.pos[i * 3 + 1] = -9999;
+          this.activeSparks = Math.max(0, this.activeSparks - 1);
+          continue;
+        }
+        const d = Math.exp(-this.drag[i] * dt);
+        this.vel[i * 3] *= d; this.vel[i * 3 + 1] = this.vel[i * 3 + 1] * d - this.grav[i] * dt; this.vel[i * 3 + 2] *= d;
+        this.pos[i * 3] += this.vel[i * 3] * dt; this.pos[i * 3 + 1] += this.vel[i * 3 + 1] * dt; this.pos[i * 3 + 2] += this.vel[i * 3 + 2] * dt;
+        const f = this.life[i] / this.maxLife[i];
+        const dim = Math.max(0.82, 1 - dt * 1.4 * (1 - Math.min(1, f * 2)));
+        this.col[i * 3] *= dim;
+        this.col[i * 3 + 1] *= dim;
+        this.col[i * 3 + 2] *= dim;
+      }
+      const g = this.points.geometry;
+      (g.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+      (g.getAttribute('color') as THREE.BufferAttribute).needsUpdate = true;
     }
-    const g = this.points.geometry;
-    (g.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
-    (g.getAttribute('color') as THREE.BufferAttribute).needsUpdate = true;
     for (let k = this.flashes.length - 1; k >= 0; k--) {
       const f = this.flashes[k];
       f.t += dt;
@@ -215,25 +327,41 @@ export class FX {
       f.m.scale.setScalar(f.size * (0.4 + a * 0.8));
       (f.m.material as THREE.MeshBasicMaterial).opacity = 1 - a;
     }
-    for (let i = 0; i < this.smokePool.length; i++) {
-      const s = this.smokePool[i];
-      if (!s.active) continue;
-      s.age += dt;
-      const t = s.age / s.life;
-      if (t >= 1) {
-        s.active = false;
-        s.sprite.visible = false;
-        continue;
-      }
+    if (this.activeSmokeCount > 0) {
       const drag = Math.exp(-1.6 * dt);
-      s.vel.multiplyScalar(drag);
-      s.sprite.position.addScaledVector(s.vel, dt);
-      const sz = s.startSize + (s.endSize - s.startSize) * Math.sqrt(t);
-      s.sprite.scale.setScalar(sz);
-      // Smooth quick fade-in then gradual billowy dissipation
-      const fade = t < 0.12 ? t / 0.12 : 1 - (t - 0.12) / 0.88;
-      s.mat.opacity = s.baseOpacity * fade * fade;
-      s.mat.rotation += dt * 0.45;
+      for (let i = 0; i < this.maxSmoke; i++) {
+        const s = this.smokePool[i];
+        if (!s.active) continue;
+        s.age += dt;
+        const t = s.age / s.life;
+        const o4 = i * 4;
+        if (t >= 1) {
+          s.active = false;
+          this.activeSmokeCount = Math.max(0, this.activeSmokeCount - 1);
+          this.smokeOffsetSize[o4 + 3] = 0;
+          this.smokeColorAlpha[o4 + 3] = 0;
+          continue;
+        }
+        s.vx *= drag;
+        s.vy *= drag;
+        s.vz *= drag;
+        s.x += s.vx * dt;
+        s.y += s.vy * dt;
+        s.z += s.vz * dt;
+        s.spin += dt * 0.45;
+        const sz = s.startSize + (s.endSize - s.startSize) * Math.sqrt(t);
+        const fade = t < 0.12 ? t / 0.12 : 1 - (t - 0.12) / 0.88;
+        this.smokeOffsetSize[o4] = s.x;
+        this.smokeOffsetSize[o4 + 1] = s.y;
+        this.smokeOffsetSize[o4 + 2] = s.z;
+        this.smokeOffsetSize[o4 + 3] = sz;
+        this.smokeColorAlpha[o4 + 3] = s.baseOpacity * fade * fade;
+        this.smokeSpin[i] = s.spin;
+      }
+      this.smokeOffsetAttr.needsUpdate = true;
+      this.smokeColorAttr.needsUpdate = true;
+      this.smokeSpinAttr.needsUpdate = true;
+      this.smokeMesh.visible = this.activeSmokeCount > 0;
     }
   }
 }

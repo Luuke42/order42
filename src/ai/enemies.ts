@@ -22,6 +22,10 @@ const _vMuzzle = new THREE.Vector3(), _vTgt = new THREE.Vector3(), _vFace = new 
 const _yAxis = new THREE.Vector3(0, 1, 0), _xAxis = new THREE.Vector3(1, 0, 0);
 const _qTmp = new THREE.Quaternion(), _qTmp2 = new THREE.Quaternion();
 const _basisM = new THREE.Matrix4();
+const _fDes = new THREE.Vector3(), _fPrev = new THREE.Vector3(), _fNeg = new THREE.Vector3();
+const _fZero = new THREE.Vector3(), _fZAxis = new THREE.Vector3(0, 0, 1);
+const _fM4 = new THREE.Matrix4(), _fQ1 = new THREE.Quaternion();
+const _fMuz = new THREE.Vector3(), _fDir = new THREE.Vector3();
 const _rdFwd = new THREE.Vector3(), _rdLeft = new THREE.Vector3(), _rdUp = new THREE.Vector3();
 const _rdBounceP = new THREE.Vector3();
 const _g = { h: 0, normal: new THREE.Vector3(), structure: false };
@@ -2297,7 +2301,7 @@ export class Fighter {
     const toS = _d.copy(ship.pos).sub(this.pos);
     const dist = toS.length();
     this.modeT -= dt;
-    const desired = new THREE.Vector3();
+    const desired = _fDes;
     if (this.mode === 'patrol') {
       this.phase += (this.speed / this.radius) * dt;
       const tgt = _a.set(this.cx + Math.cos(this.phase + 0.3) * this.radius, this.alt + Math.sin(this.phase * 2) * 20, this.cz + Math.sin(this.phase + 0.3) * this.radius);
@@ -2328,23 +2332,30 @@ export class Fighter {
     desired.normalize();
     const turn = 1.25 * dt;
     const ang = this.fwd.angleTo(desired);
-    const prev = this.fwd.clone();
+    const prev = _fPrev.copy(this.fwd);
     if (ang > 1e-4) this.fwd.lerp(desired, Math.min(1, turn / ang)).normalize();
     const turnSide = prev.cross(this.fwd).y;
     this.bankV = THREE.MathUtils.lerp(this.bankV, clamp(-turnSide * 60, -1.2, 1.2), 1 - Math.exp(-4 * dt));
     this.vel.copy(this.fwd).multiplyScalar(this.speed);
     this.pos.addScaledVector(this.vel, dt);
-    if (this.pos.y < game.phys.floorAt(this.pos.x, this.pos.z) + 8) this.pos.y = game.phys.floorAt(this.pos.x, this.pos.z) + 8;
-    const m = new THREE.Matrix4().lookAt(new THREE.Vector3(), this.fwd.clone().negate(), new THREE.Vector3(0, 1, 0));
-    this.group.quaternion.setFromRotationMatrix(m).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), this.bankV));
+    const floorHere = game.phys.floorAt(this.pos.x, this.pos.z);
+    if (this.pos.y < floorHere + 8) this.pos.y = floorHere + 8;
+    _fNeg.copy(this.fwd).negate();
+    _fM4.lookAt(_fZero, _fNeg, _yAxis);
+    _fQ1.setFromAxisAngle(_fZAxis, this.bankV);
+    this.group.quaternion.setFromRotationMatrix(_fM4).multiply(_fQ1);
     this.group.position.copy(this.pos);
   }
 
   private fire() {
     const ship = this.game.ship;
-    const muzzle = this.pos.clone().addScaledVector(this.fwd, 3.8);
-    const dir = ship.pos.clone().add(new THREE.Vector3((rnd() - 0.5) * 6, (rnd() - 0.5) * 6, (rnd() - 0.5) * 6)).sub(muzzle).normalize();
-    this.game.bolts.fire(muzzle, dir.multiplyScalar(400), 'enemy', { damage: 6, life: 2.2, length: 4.5, width: 1.6, color: 0x3eff5c });
+    const muzzle = _fMuz.copy(this.pos).addScaledVector(this.fwd, 3.8);
+    const dir = _fDir.copy(ship.pos);
+    dir.x += (rnd() - 0.5) * 6;
+    dir.y += (rnd() - 0.5) * 6;
+    dir.z += (rnd() - 0.5) * 6;
+    dir.sub(muzzle).normalize().multiplyScalar(400);
+    this.game.bolts.fire(muzzle, dir, 'enemy', { damage: 6, life: 2.2, length: 4.5, width: 1.6, color: 0x3eff5c });
     this.game.audio.blaster(this.pos);
   }
 }

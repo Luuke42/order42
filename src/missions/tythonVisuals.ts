@@ -229,36 +229,15 @@ export function upgradeTythonTerrainMaterial(
       : `vec3 tyTri(sampler2D t, vec3 p, vec3 bw, float s) {
           return texture2D(t, p.zy * s).rgb * bw.x + texture2D(t, p.xz * s).rgb * bw.y + texture2D(t, p.xy * s).rgb * bw.z;
         }
-        // Dual-scale rotated/offset 3D tri-planar sampler (zero stretching on equator, poles, or vertical cliffs!)
+        // Dual-scale rotated/offset 3D tri-planar sampler (cuts to single-scale far sample when distant!)
         vec3 tyTriAntiTile(sampler2D t, vec3 p, vec3 bw, float sNear, float sFar, float nearMix) {
-          vec3 cNear = tyTri(t, p, bw, sNear);
           vec3 pRot = vec3(TY_ROT_A * p.xz, p.y + 4.3);
           vec3 cFar = tyTri(t, pRot + vec3(11.3, 4.7, -7.9), bw, sFar);
+          if (nearMix <= 0.04) return cFar;
+          vec3 cNear = tyTri(t, p, bw, sNear);
           float farL = dot(cFar, vec3(0.299, 0.587, 0.114));
           return mix(cFar, cNear * (0.76 + 0.48 * farL), 0.34 + 0.60 * nearMix);
         }`;
-    const sampleBlock = isMobile
-      ? `float nearMix = 1.0 - smoothstep(42.0, 220.0, vTyDist);
-          tyBumpNear = 0.0;
-          vec3 meadowT = tyTri(uTexMeadow, P, bw, 0.105);
-          vec3 forestT = tyTri(uTexForest, P, bw, 0.115);
-          vec3 graniteT = tyTri(uTexGranite, P, bw, 0.075);
-          vec3 sandT = graniteT * vec3(1.16, 1.05, 0.86);
-          vec3 stoneT = graniteT * vec3(0.98, 0.94, 0.88);
-          vec3 snowT = vec3(0.86, 0.89, 0.93) * (0.88 + 0.12 * tyNoise3D(P * 0.05));`
-      : `// fwidth orbital AA damping: eliminates micro-sparkle when viewing the planet from orbit!
-          float fw = length(fwidth(P));
-          float aaFade = 1.0 - smoothstep(0.22, 1.85, fw);
-          float nearMix = (1.0 - smoothstep(42.0, 260.0, vTyDist)) * aaFade;
-          tyBumpNear = (1.0 - smoothstep(18.0, 145.0, vTyDist)) * aaFade;
-
-          // Sample genuine photogrammetry ground albedos in 3D tri-planar space across the entire globe
-          vec3 meadowT = tyTriAntiTile(uTexMeadow, P, bw, 0.135, 0.026, nearMix);
-          vec3 forestT = tyTriAntiTile(uTexForest, P, bw, 0.145, 0.028, nearMix);
-          vec3 graniteT = tyTriAntiTile(uTexGranite, P, bw, 0.095, 0.020, nearMix);
-          vec3 sandT = tyTriAntiTile(uTexSand, P, bw, 0.165, 0.032, nearMix);
-          vec3 stoneT = tyTriAntiTile(uTexStone, P, bw, 0.125, 0.026, nearMix);
-          vec3 snowT = tyTri(uTexSnow, P, bw, 0.044);`;
     const normalBlock = isMobile
       ? '#include <normal_fragment_maps>'
       : `#include <normal_fragment_maps>
@@ -274,6 +253,97 @@ export function upgradeTythonTerrainMaterial(
             normal = normalize(abs(det) * normal - bumpStr * grad);
           }
         }`;
+    const sampleCompositeBlock = isMobile
+      ? `float nearMix = 1.0 - smoothstep(42.0, 220.0, vTyDist);
+          tyBumpNear = 0.0;
+
+          float macroA = tyNoise3D(P * 0.014 + vec3(4.2, -1.5, -2.7));
+          float macroB = tyNoise3D(P * 0.052 - vec3(7.1, 2.3, 3.4));
+          float detailN = tyNoise3D(P * 0.34 + vec3(1.4, -2.1, 5.8)) * 0.68 + macroB * 0.32;
+          vec3 biome = diffuseColor.rgb;
+          float eastSithW = smoothstep(0.18, 0.72, rDir.x) * smoothstep(8.0, 52.0, h);
+          float westStormW = smoothstep(0.18, 0.72, -rDir.x);
+          float southJungleW = smoothstep(0.05, 0.58, -rDir.y);
+          vec3 continentTint = vec3(1.0);
+          continentTint = mix(continentTint, vec3(0.76, 0.74, 0.82), eastSithW * 0.55);
+          continentTint = mix(continentTint, vec3(1.10, 0.94, 0.78), westStormW * 0.42);
+          continentTint = mix(continentTint, vec3(0.76, 1.09, 0.82), southJungleW * 0.48);
+          biome *= continentTint;
+
+          float groveField = macroA * 0.58 + macroB * 0.42;
+          float valleyShade = clamp((1.0 - vTyAO) * 2.2, 0.0, 1.0);
+          float forestElev = smoothstep(8.0, 21.0, h) * (1.0 - smoothstep(58.0, 86.0, h));
+          float baseDist = length(P - uBaseWorldPos);
+          float baseClear = smoothstep(46.0, 86.0, baseDist);
+          float wForest = clamp((smoothstep(0.42, 0.72, groveField) * 0.82 + valleyShade * 0.55) * forestElev * baseClear, 0.0, 0.92);
+
+          float wCliff = smoothstep(0.17, 0.39, slope + (detailN - 0.5) * 0.11);
+          float outcropN = macroB * 0.62 + tyNoise3D(P * 0.14 - vec3(2.4, 4.1, 8.1)) * 0.38;
+          float wOutcrop = smoothstep(0.64, 0.84, outcropN) * smoothstep(14.0, 34.0, h) * (1.0 - wCliff) * baseClear * 0.68;
+
+          float courtCore = 1.0 - smoothstep(26.0, 58.0, baseDist + (macroB - 0.5) * 14.0);
+          tyPlazaW = courtCore * 0.76 * (1.0 - detailN * 0.25) * (1.0 - wCliff);
+          float wSand = 1.0 - smoothstep(2.0, 5.4, h + detailN * 1.5);
+          tySnowW = smoothstep(86.0, 118.0, h + detailN * 9.0) * (1.0 - wCliff * 0.66);
+
+          float shoreFactor = wSand * (1.0 - wCliff);
+          float wBaseMeadow = max(0.0, 1.0 - wCliff) * (1.0 - shoreFactor) * (1.0 - tyPlazaW) * (1.0 - tySnowW);
+
+          vec3 meadowT = (wBaseMeadow > 0.01 || (wCliff > 0.01 && h > 6.0)) ? tyTri(uTexMeadow, P, bw, 0.105) : vec3(0.28, 0.32, 0.22);
+          vec3 forestT = wForest > 0.01 ? tyTri(uTexForest, P, bw, 0.115) : meadowT;
+          vec3 graniteT = (wCliff + wOutcrop + tyPlazaW + shoreFactor) > 0.01 ? tyTri(uTexGranite, P, bw, 0.075) : vec3(0.45);
+          vec3 sandT = graniteT * vec3(1.16, 1.05, 0.86);
+          vec3 stoneT = graniteT * vec3(0.98, 0.94, 0.88);
+          vec3 snowT = vec3(0.86, 0.89, 0.93) * (0.88 + 0.12 * macroB);`
+      : `float fw = length(fwidth(P));
+          float aaFade = 1.0 - smoothstep(0.22, 1.85, fw);
+          float nearMix = (1.0 - smoothstep(42.0, 260.0, vTyDist)) * aaFade;
+          tyBumpNear = (1.0 - smoothstep(18.0, 145.0, vTyDist)) * aaFade;
+
+          float macroA = tyNoise3D(P * 0.014 + vec3(4.2, -1.5, -2.7));
+          float macroB = tyNoise3D(P * 0.052 - vec3(7.1, 2.3, 3.4));
+          float fineN = tyNoise3D(P * 0.34 + vec3(1.4, -2.1, 5.8));
+          float detailN = fineN * 0.62 + tyNoise3D(P * 1.4 - vec3(3.2, 1.7, 2.1)) * 0.38;
+          vec3 biome = diffuseColor.rgb;
+          float eastSithW = smoothstep(0.18, 0.72, rDir.x) * smoothstep(8.0, 52.0, h);
+          float westStormW = smoothstep(0.18, 0.72, -rDir.x);
+          float southJungleW = smoothstep(0.05, 0.58, -rDir.y);
+          vec3 continentTint = vec3(1.0);
+          continentTint = mix(continentTint, vec3(0.76, 0.74, 0.82), eastSithW * 0.55);
+          continentTint = mix(continentTint, vec3(1.10, 0.94, 0.78), westStormW * 0.42);
+          continentTint = mix(continentTint, vec3(0.76, 1.09, 0.82), southJungleW * 0.48);
+          biome *= continentTint;
+
+          float groveField = macroA * 0.62 + macroB * 0.38;
+          float valleyShade = clamp((1.0 - vTyAO) * 2.2, 0.0, 1.0);
+          float forestElev = smoothstep(8.0, 21.0, h) * (1.0 - smoothstep(58.0, 86.0, h));
+          float baseDist = length(P - uBaseWorldPos);
+          float baseClear = smoothstep(46.0, 86.0, baseDist);
+          float wForest = clamp((smoothstep(0.42, 0.72, groveField) * 0.82 + valleyShade * 0.55) * forestElev * baseClear, 0.0, 0.92);
+
+          float wCliff = smoothstep(0.17, 0.39, slope + (detailN - 0.5) * 0.11);
+          float outcropN = macroB * 0.62 + tyNoise3D(P * 0.14 - vec3(2.4, 4.1, 8.1)) * 0.38;
+          float wOutcrop = smoothstep(0.64, 0.84, outcropN) * smoothstep(14.0, 34.0, h) * (1.0 - wCliff) * baseClear * 0.68;
+
+          float courtCore = 1.0 - smoothstep(26.0, 58.0, baseDist + (macroB - 0.5) * 14.0);
+          tyPlazaW = courtCore * 0.76 * (1.0 - smoothstep(0.62, 0.85, fineN) * 0.34) * (1.0 - wCliff);
+          float wSand = 1.0 - smoothstep(2.0, 5.4, h + detailN * 1.5);
+          tySnowW = smoothstep(86.0, 118.0, h + detailN * 9.0) * (1.0 - wCliff * 0.66);
+
+          float shoreFactor = wSand * (1.0 - wCliff);
+          float wBaseMeadow = max(0.0, 1.0 - wCliff) * (1.0 - shoreFactor) * (1.0 - tyPlazaW) * (1.0 - tySnowW);
+
+          // Sample ONLY active biome photogrammetry textures per fragment (6..12 fetches vs 33 unconditional!)
+          vec3 meadowT = (wBaseMeadow > 0.01 || (wCliff > 0.01 && h > 6.0))
+            ? tyTriAntiTile(uTexMeadow, P, bw, 0.135, 0.026, nearMix)
+            : vec3(0.28, 0.32, 0.22);
+          vec3 forestT = wForest > 0.01 ? tyTriAntiTile(uTexForest, P, bw, 0.145, 0.028, nearMix) : meadowT;
+          vec3 graniteT = (wCliff + wOutcrop + tyPlazaW + shoreFactor) > 0.01
+            ? tyTriAntiTile(uTexGranite, P, bw, 0.095, 0.020, nearMix)
+            : vec3(0.45);
+          vec3 sandT = shoreFactor > 0.01 ? tyTriAntiTile(uTexSand, P, bw, 0.165, 0.032, nearMix) : graniteT;
+          vec3 stoneT = tyPlazaW > 0.01 ? tyTriAntiTile(uTexStone, P, bw, 0.125, 0.026, nearMix) : graniteT;
+          vec3 snowT = tySnowW > 0.01 ? tyTri(uTexSnow, P, bw, 0.044) : vec3(0.88);`;
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
@@ -329,21 +399,7 @@ export function upgradeTythonTerrainMaterial(
           vec3 bw = pow(abs(Nw), vec3(4.0));
           bw /= (bw.x + bw.y + bw.z + 1e-4);
 
-          ${sampleBlock}
-
-          // 3D organic macro landscape breakup (zero pole seams) + Subtle Continent Visual Identity via radial direction
-          float macroA = tyNoise3D(P * 0.014 + vec3(4.2, -1.5, -2.7));
-          float macroB = tyNoise3D(P * 0.052 - vec3(7.1, 2.3, 3.4));
-          float detailN = tyNoise3D(P * 0.34 + vec3(1.4, -2.1, 5.8)) * 0.62 + tyNoise3D(P * 1.4 - vec3(3.2, 1.7, 2.1)) * 0.38;
-          vec3 biome = diffuseColor.rgb;
-          float eastSithW = smoothstep(0.18, 0.72, rDir.x) * smoothstep(8.0, 52.0, h);
-          float westStormW = smoothstep(0.18, 0.72, -rDir.x);
-          float southJungleW = smoothstep(0.05, 0.58, -rDir.y);
-          vec3 continentTint = vec3(1.0);
-          continentTint = mix(continentTint, vec3(0.76, 0.74, 0.82), eastSithW * 0.55);
-          continentTint = mix(continentTint, vec3(1.10, 0.94, 0.78), westStormW * 0.42);
-          continentTint = mix(continentTint, vec3(0.76, 1.09, 0.82), southJungleW * 0.48);
-          biome *= continentTint;
+          ${sampleCompositeBlock}
 
           // 1. Highland Meadow (deep Scottish/Pacific-NW olive-moss, earthy heather & natural soil PBR reflectance)
           vec3 heatherTint = mix(vec3(0.70, 0.72, 0.56), vec3(0.82, 0.74, 0.54), smoothstep(0.32, 0.78, macroA));
@@ -351,58 +407,38 @@ export function upgradeTythonTerrainMaterial(
           vec3 meadowCol = meadowT * (biome * 0.88) * heatherTint * soilPatch;
 
           // 2. Highland Forest Floor (damp umber soil, pine needles, humus, rich moss in wooded valleys & groves)
-          float groveField = tyNoise3D(P * 0.019 + vec3(-9.2, 3.4, 5.6)) * 0.62 + tyNoise3D(P * 0.064 + vec3(3.1, -2.2, -6.4)) * 0.38;
-          float valleyShade = clamp((1.0 - vTyAO) * 2.2, 0.0, 1.0);
-          float forestElev = smoothstep(8.0, 21.0, h) * (1.0 - smoothstep(58.0, 86.0, h));
-          float baseDist = length(P - uBaseWorldPos);
-          float baseClear = smoothstep(46.0, 86.0, baseDist);
-          float wForest = clamp((smoothstep(0.42, 0.72, groveField) * 0.82 + valleyShade * 0.55) * forestElev * baseClear, 0.0, 0.92);
           vec3 forestCol = forestT * mix(vec3(0.68, 0.64, 0.54), biome * 0.82, 0.42);
 
           // 3. Granite Cliffs, Stratified Escarpments & Neutral Slate Highland Outcrops
-          float strata = 0.5 + 0.5 * sin(h * 1.05 + tyNoise3D(P * 0.032) * 5.8);
-          float crevice = smoothstep(0.28, 0.76, tyNoise3D(P * 0.32));
+          float strata = 0.5 + 0.5 * sin(h * 1.05 + macroA * 5.8);
+          float crevice = smoothstep(0.28, 0.76, detailN);
           vec3 graniteTint = mix(vec3(0.66, 0.66, 0.64), biome * 0.86, 0.24);
           vec3 cliffCol = graniteT * graniteTint * (0.72 + 0.28 * strata) * (0.80 + 0.24 * crevice);
           float rockMoss = smoothstep(0.66, 0.90, radialUpDot) * smoothstep(6.0, 34.0, h) * smoothstep(0.36, 0.74, macroB);
           cliffCol = mix(cliffCol, meadowT * vec3(0.56, 0.62, 0.46), rockMoss * 0.48);
 
-          float wCliff = smoothstep(0.17, 0.39, slope + (detailN - 0.5) * 0.11);
-          float outcropN = tyNoise3D(P * 0.044 + vec3(6.3, -1.8, 2.2)) * 0.62 + tyNoise3D(P * 0.14 - vec3(2.4, 4.1, 8.1)) * 0.38;
-          float wOutcrop = smoothstep(0.64, 0.84, outcropN) * smoothstep(14.0, 34.0, h) * (1.0 - wCliff) * baseClear * 0.68;
-
           // 4. Sanctuary Courtyard Stone & Highland Gravel around Rebel Base
-          float courtNoise = tyNoise3D(P * 0.095) * 0.6 + tyNoise3D(P * 0.28) * 0.4;
-          float courtCore = 1.0 - smoothstep(26.0, 58.0, baseDist + (courtNoise - 0.5) * 14.0);
-          float flagstoneTuft = smoothstep(0.62, 0.85, tyNoise3D(P * 0.48));
-          tyPlazaW = courtCore * 0.76 * (1.0 - flagstoneTuft * 0.34) * (1.0 - wCliff);
           vec3 gravelCol = mix(stoneT * vec3(0.68, 0.64, 0.58), graniteT * vec3(0.70, 0.69, 0.65), smoothstep(0.32, 0.72, detailN));
-          gravelCol *= 0.84 + 0.18 * tyNoise3D(P * 0.62);
+          gravelCol *= 0.84 + 0.18 * detailN;
 
           // 5. Rocky Shoreline, Wet Swash Sand & Coastal Pebble Transition near sea level (h ~ 0..3m)
-          float swashWave = sin(uTime * 1.45 + tyNoise3D(P * 0.075) * 5.2) * 0.22;
+          float swashWave = sin(uTime * 1.45 + macroB * 5.2) * 0.22;
           tySwash = 1.0 - smoothstep(-0.15, 0.82 + swashWave, h);
           tyWet = 1.0 - smoothstep(0.10, 2.35 + swashWave * 0.45, h);
           vec3 sandCol = sandT * vec3(0.78, 0.73, 0.64) * mix(1.0, 0.44, tyWet) * mix(1.0, 0.80, tySwash);
-          float pebField = tyNoise3D(P * 3.1 + vec3(1.7)) * 0.56 + tyNoise3D(P * 9.2 - vec3(3.3)) * 0.44;
           float pebZone = (1.0 - smoothstep(2.4, 5.8, h + (macroB - 0.5) * 1.6)) * smoothstep(-1.4, 0.35, h);
-          tyPebble = smoothstep(0.36, 0.76, pebField) * pebZone;
+          tyPebble = shoreFactor > 0.01 ? smoothstep(0.36, 0.76, detailN) * pebZone : 0.0;
           vec3 pebbleCol = graniteT * mix(vec3(0.56, 0.55, 0.52), vec3(0.72, 0.68, 0.61), detailN) * mix(1.0, 0.50, tyWet);
           sandCol = mix(sandCol, pebbleCol, tyPebble * 0.72);
-          float wSand = 1.0 - smoothstep(2.0, 5.4, h + detailN * 1.5);
-
-          // 6. High-altitude Alpine Snow (elev > 88m on Seeing Stone, Monolith & high mountain peaks)
-          tySnowW = smoothstep(86.0, 118.0, h + detailN * 9.0) * (1.0 - wCliff * 0.66);
 
           // Composite all layers naturally
           vec3 col = mix(meadowCol, forestCol, wForest);
           col = mix(col, cliffCol, wOutcrop);
           col = mix(col, gravelCol, tyPlazaW);
-          col = mix(col, sandCol, wSand * (1.0 - wCliff));
+          col = mix(col, sandCol, shoreFactor);
           col = mix(col, cliffCol, wCliff);
           col = mix(col, snowT * vec3(0.86, 0.89, 0.92), tySnowW);
 
-          float shoreFactor = wSand * (1.0 - wCliff);
           tyWet *= shoreFactor;
           tySwash *= shoreFactor;
           tyPebble *= shoreFactor;
@@ -450,7 +486,7 @@ export function upgradeTythonTerrainMaterial(
         #include <opaque_fragment>`,
       );
   };
-  mat.customProgramCacheKey = () => (isMobile ? 'tython-terrain-sphere-triplanar-mob-v1' : 'tython-terrain-sphere-triplanar-v6');
+  mat.customProgramCacheKey = () => (isMobile ? 'tython-terrain-sphere-triplanar-mob-v2' : 'tython-terrain-sphere-triplanar-v7');
   mat.needsUpdate = true;
   protectCustomShaderMaterial(mat);
 }
@@ -1838,6 +1874,38 @@ function applyCanopySway(mat: THREE.MeshStandardMaterial, shared: TythonSharedUn
   protectCustomShaderMaterial(mat);
 }
 
+function makeTreeDepthMaterial(tex: THREE.Texture, shared: TythonSharedUniforms, key: string): THREE.MeshDepthMaterial {
+  const dm = new THREE.MeshDepthMaterial({
+    depthPacking: THREE.RGBADepthPacking,
+    map: tex,
+    alphaTest: 0.46,
+    side: THREE.DoubleSide,
+  });
+  dm.onBeforeCompile = (shader) => {
+    shader.uniforms.uCam = shared.uCam;
+    shader.uniforms.uSpaceBlend = shared.uSpaceBlend;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>\nuniform vec3 uCam;\nuniform float uSpaceBlend;`)
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        #ifdef USE_INSTANCING
+          vec3 tyO = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
+        #else
+          vec3 tyO = vec3(0.0);
+        #endif
+        vec3 tyTreeWorld = (modelMatrix * vec4(tyO, 1.0)).xyz;
+        float tyTreeDist = length(tyTreeWorld - uCam);
+        // Collapse trees beyond the 150m shadow frustum so far trees across the 5.2km globe cost zero depth pixels!
+        float tyTreeShadowFade = (1.0 - step(132.0, tyTreeDist)) * (1.0 - smoothstep(0.55, 0.65, uSpaceBlend));
+        transformed *= tyTreeShadowFade;`,
+      );
+  };
+  dm.customProgramCacheKey = () => key;
+  protectCustomShaderMaterial(dm);
+  return dm;
+}
+
 /** Instanced botanical multi-card broadleaf & tiered conifer trees (2 draw calls each, alpha-cutout canopy cards, gentle wind sway + orbital/distance culling). */
 export function buildTythonTrees(
   transforms: THREE.Matrix4[],
@@ -1871,6 +1939,8 @@ export function buildTythonTrees(
     side: THREE.DoubleSide,
   });
   applyCanopySway(coniferLeafMat, shared, 0.032, 'tython-conifer-sway-v3');
+  const leafDepthMat = !isMobile ? makeTreeDepthMaterial(broadleafTex, shared, 'tython-canopy-depth-v1') : null;
+  const coniferDepthMat = !isMobile ? makeTreeDepthMaterial(coniferTex, shared, 'tython-conifer-depth-v1') : null;
 
   const broad = buildBroadleafTree(rnd);
   const conif = buildConiferTree(rnd);
@@ -1900,6 +1970,7 @@ export function buildTythonTrees(
     idx: number[],
     shadow: boolean,
     palette?: THREE.Color[],
+    depthMat?: THREE.Material | null,
   ) => {
     if (idx.length === 0) return;
     const m = new THREE.InstancedMesh(geo, mat, idx.length);
@@ -1910,14 +1981,17 @@ export function buildTythonTrees(
     m.instanceMatrix.needsUpdate = true;
     if (m.instanceColor) m.instanceColor.needsUpdate = true;
     m.castShadow = shadow && !isMobile;
+    if (shadow && !isMobile && depthMat) {
+      m.customDepthMaterial = depthMat;
+    }
     m.receiveShadow = true;
     m.computeBoundingSphere();
     out.push(m);
   };
   make(broad.bark, barkMat, broadIdx, false);
-  make(broad.leaves, leafMat, broadIdx, true, broadPalette);
+  make(broad.leaves, leafMat, broadIdx, true, broadPalette, leafDepthMat);
   make(conif.bark, barkMat, conifIdx, false);
-  make(conif.leaves, coniferLeafMat, conifIdx, true, conifPalette);
+  make(conif.leaves, coniferLeafMat, conifIdx, true, conifPalette, coniferDepthMat);
   return out;
 }
 
@@ -1993,7 +2067,7 @@ export function buildTythonScrubBushes(
   }
   mesh.instanceMatrix.needsUpdate = true;
   if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-  mesh.castShadow = !isMobile;
+  mesh.castShadow = false;
   mesh.receiveShadow = true;
   mesh.computeBoundingSphere();
   return mesh;
@@ -3128,6 +3202,7 @@ export function createTythonSphericalWaterMaterial(
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
+        if (vGroundElev > 2.5) discard;
         float tyDepth = max(0.0, -vGroundElev);
         vec3 tyAbsorb = exp(-vec3(0.42, 0.082, 0.068) * tyDepth * 0.55);
         vec3 tyDeep = mix(vec3(0.012, 0.072, 0.095), vec3(0.022, 0.056, 0.088), uStorm);
@@ -3173,9 +3248,58 @@ export function createTythonSphericalWaterMaterial(
   return mat;
 }
 
+let _cachedTythonCloudNoiseTex: THREE.DataTexture | null = null;
+function getTythonCloudNoiseTexture(): THREE.DataTexture {
+  if (_cachedTythonCloudNoiseTex) return _cachedTythonCloudNoiseTex;
+  const sz = 256;
+  const data = new Uint8Array(sz * sz * 4);
+  const TWO_PI = Math.PI * 2;
+  const pHarm = (u: number, v: number, fx: number, fz: number, ph: number) =>
+    Math.sin((u * fx + v * fz) * TWO_PI + ph);
+  const tileFbm = (u: number, v: number, baseFreq: number, seed: number) => {
+    let sum = 0;
+    let amp = 0.5;
+    let norm = 0;
+    for (let o = 0; o < 4; o++) {
+      const f = baseFreq * (1 << o);
+      const a =
+        pHarm(u, v, f, f * 0.5, seed + o * 1.37) * 0.35 +
+        pHarm(u, v, -f * 0.5, f, seed * 1.7 + o * 2.13) * 0.35 +
+        pHarm(u, v, f * 1.5, -f, seed * 2.3 + o * 3.07) * 0.30;
+      sum += (a * 0.5 + 0.5) * amp;
+      norm += amp;
+      amp *= 0.52;
+    }
+    return sum / norm;
+  };
+  for (let y = 0; y < sz; y++) {
+    const v = y / sz;
+    for (let x = 0; x < sz; x++) {
+      const u = x / sz;
+      const w = tileFbm(u, v, 2, 0.7);
+      const n1 = tileFbm(u + w * 0.08, v - w * 0.08, 3, 1.9);
+      const n2 = tileFbm(u - w * 0.05, v + w * 0.06, 6, 3.4);
+      const o = (y * sz + x) * 4;
+      data[o] = Math.max(0, Math.min(255, Math.round(n1 * 255)));
+      data[o + 1] = Math.max(0, Math.min(255, Math.round(n2 * 255)));
+      data[o + 2] = Math.max(0, Math.min(255, Math.round(w * 255)));
+      data[o + 3] = 255;
+    }
+  }
+  const tex = new THREE.DataTexture(data, sz, sz, THREE.RGBAFormat);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = true;
+  tex.needsUpdate = true;
+  _cachedTythonCloudNoiseTex = tex;
+  return tex;
+}
+
 /**
  * Global Spherical Cloud Deck (`R = 2860m`) around Planet Tython.
- * Visible as drifting high-altitude clouds from the ground AND dramatic planetary cloud bands from orbit & Moon Ashla!
+ * Uses a pre-baked seamless 256x256 FBM DataTexture + single-sided dynamic winding (zero 240-hash sky bottleneck!).
  */
 export function createTythonSphericalCloudDeck(shared: TythonSharedUniforms, isMobile: boolean): THREE.Mesh {
   const cloudRadius = TYTHON_SPHERE_RADIUS + 260; // 2860m
@@ -3190,10 +3314,11 @@ export function createTythonSphericalCloudDeck(shared: TythonSharedUniforms, isM
       uCam: shared.uCam,
       uPlanetCenter: shared.uPlanetCenter,
       uCloudRadius: { value: cloudRadius },
+      uCloudNoise: { value: getTythonCloudNoiseTexture() },
     },
     transparent: true,
     depthWrite: false,
-    side: THREE.DoubleSide,
+    side: THREE.BackSide,
     fog: false,
     vertexShader: /* glsl */ `
       varying vec3 vDir;
@@ -3214,20 +3339,27 @@ export function createTythonSphericalCloudDeck(shared: TythonSharedUniforms, isM
       uniform vec3 uCam;
       uniform vec3 uPlanetCenter;
       uniform float uCloudRadius;
+      uniform sampler2D uCloudNoise;
       varying vec3 vDir;
       varying vec3 vWPos;
-      ${CELESTIAL_GLSL_NOISE}
       void main() {
         vec3 d = normalize(vDir);
         float drift = uTime * 0.0045;
         float ca = cos(drift), sa = sin(drift);
         vec3 rd = vec3(d.x * ca - d.z * sa, d.y, d.x * sa + d.z * ca);
-        // Planetary swirling cumulus & subtropical weather bands
-        float warp = cFbm3(rd * 2.4 + vec3(0.0, uTime * 0.002, 0.0));
-        float n1 = cFbm3(rd * 4.2 + warp * 1.15);
-        float n2 = cFbm3(rd * 10.5 - warp * 0.85);
-        float cov = mix(0.54, 0.36, uStorm);
-        float dens = smoothstep(cov, cov + 0.24, n1 * 0.68 + n2 * 0.32);
+        // Fast tri-planar blend of seamless pre-baked 4-octave FBM noise (2..6 fetches vs 120-240 3D hashes!)
+        vec3 bw = abs(rd);
+        bw = bw * bw;
+        bw /= max(1e-4, bw.x + bw.y + bw.z);
+        vec2 uvA = vec2(atan(rd.z, rd.x) * 0.31831 + 0.5, rd.y * 0.65 + 0.5);
+        vec3 nA = texture2D(uCloudNoise, uvA + vec2(drift * 0.4, 0.0)).rgb;
+        vec3 nB = texture2D(uCloudNoise, (rd.xz * 0.5 + 0.5) * 1.45 + vec2(-drift * 0.65, drift * 0.35)).rgb;
+        float macroWarp = nA.b * (1.0 - bw.y) + nB.b * bw.y;
+        vec3 nDetail = texture2D(uCloudNoise, uvA * 2.1 + vec2(macroWarp * 0.14 - drift * 0.35, macroWarp * 0.10)).rgb;
+        float n1 = mix(nA.r, nB.r, bw.y);
+        float n2 = nDetail.g;
+        float cov = mix(0.50, 0.34, uStorm);
+        float dens = smoothstep(cov, cov + 0.24, n1 * 0.66 + n2 * 0.34);
         if (dens < 0.01) discard;
 
         // Smooth fade when flying right inside the cloud stratum so there is no hard clipping edge

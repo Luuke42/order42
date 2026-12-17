@@ -152,24 +152,15 @@ export function walkableNormalAt(
   _sNormProbe.copy(dir).addScaledVector(_sNormNorth, -stepAng).normalize();
   const rNm = body.walkableRadiusAt(_sNormProbe);
 
-  const maxStep = 0.45;
-  let slopeE = 0;
-  if (Math.abs(rEp - r0) < maxStep && Math.abs(rEm - r0) < maxStep) {
-    slopeE = (rEp - rEm) / (2 * eps);
-  } else if (Math.abs(rEp - r0) < maxStep) {
-    slopeE = (rEp - r0) / eps;
-  } else if (Math.abs(rEm - r0) < maxStep) {
-    slopeE = (r0 - rEm) / eps;
-  }
+  const wEp = 1 - smoothstep(0.24, 0.52, Math.abs(rEp - r0));
+  const wEm = 1 - smoothstep(0.24, 0.52, Math.abs(rEm - r0));
+  const wESum = wEp + wEm;
+  let slopeE = wESum > 1e-4 ? (wEp * (rEp - r0) + wEm * (r0 - rEm)) / (wESum * eps) : 0;
 
-  let slopeN = 0;
-  if (Math.abs(rNp - r0) < maxStep && Math.abs(rNm - r0) < maxStep) {
-    slopeN = (rNp - rNm) / (2 * eps);
-  } else if (Math.abs(rNp - r0) < maxStep) {
-    slopeN = (rNp - r0) / eps;
-  } else if (Math.abs(rNm - r0) < maxStep) {
-    slopeN = (r0 - rNm) / eps;
-  }
+  const wNp = 1 - smoothstep(0.24, 0.52, Math.abs(rNp - r0));
+  const wNm = 1 - smoothstep(0.24, 0.52, Math.abs(rNm - r0));
+  const wNSum = wNp + wNm;
+  let slopeN = wNSum > 1e-4 ? (wNp * (rNp - r0) + wNm * (r0 - rNm)) / (wNSum * eps) : 0;
 
   slopeE = clamp(slopeE, -0.88, 0.88);
   slopeN = clamp(slopeN, -0.88, 0.88);

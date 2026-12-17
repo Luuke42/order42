@@ -105,6 +105,13 @@ const _boltDomRes: DominantSphericalResult = {
 const _deflectUp = new THREE.Vector3(0, 1, 0);
 const _deflectChest = new THREE.Vector3();
 const _deflectTargetUp = new THREE.Vector3(0, 1, 0);
+const _camTarget = new THREE.Vector3();
+const _followSunDir = new THREE.Vector3();
+const _followSunRight = new THREE.Vector3();
+const _followSunUp = new THREE.Vector3();
+const _followSunSnap = new THREE.Vector3();
+const _worldUpTmp = new THREE.Vector3(0, 1, 0);
+const _altUpTmp = new THREE.Vector3(0, 0, 1);
 
 export class Game {
   renderer: THREE.WebGLRenderer;
@@ -200,6 +207,7 @@ export class Game {
   private perfToastShown = false;
   private hudFrameToggle = 0;
   private clothFrameToggle = 0;
+  private renderFrameIdx = 0;
   private appliedShadowRes = 0;
   private appliedAniso = 0;
   private mobileDrsRatio = 1.0;
@@ -239,6 +247,7 @@ export class Game {
   private openWorldCombatMood: 'sith_encounter' | 'open_world_foot_combat' | null = null;
   private openWorldCombatHoldT = 0;
   private sunOffset = new THREE.Vector3();
+  private sunDirUnit = new THREE.Vector3(0.45, 0.72, -0.52).normalize();
 
   // Full-screen interactive 3D Showcase stage (reuses existing renderer & loaded GLBs)
   public showcaseActive = false;
@@ -267,13 +276,67 @@ export class Game {
     airbrakeBlend: 0,
   };
 
-  // Persistent scene-level cockpit & player saber lights (kept always visible with intensity=0 when inactive so toggling Cockpit view or saber NEVER changes NUM_POINT_LIGHTS or triggers WebGL2 shader recompiles)
+  // Persistent scene-level cockpit & player saber lights + shared mission light pool (NEVER dynamically add/remove lights or toggle .visible -> zero NUM_POINT_LIGHTS changes)
   private cockpitDashLight = new THREE.PointLight(0xa8dcff, 0, 4.5, 0);
   private cockpitRimLight = new THREE.PointLight(0xdce8ff, 0, 4.5, 0);
   private cockpitMuzzleLight = new THREE.PointLight(0xffffff, 0, 5.2, 1.5);
   private playerSaberLight = new THREE.PointLight(0xa84cff, 0, 8.8, 1.75);
+  public readonly sharedPointLights: THREE.PointLight[] = [];
   private _ckLightTmp = new THREE.Vector3();
   private _saberLightPos = new THREE.Vector3();
+
+  /** Borrow one of the permanent scene-root pooled PointLights (Rule 1 compliant). */
+  public borrowPointLight(slot = 0): THREE.PointLight {
+    const n = this.sharedPointLights.length;
+    if (n === 0) return this.cockpitMuzzleLight;
+    return this.sharedPointLights[((slot % n) + n) % n];
+  }
+
+  /** Zero intensity on all pooled mission lights without toggling .visible or mutating scene graph. */
+  public resetSharedPointLights(): void {
+    for (let i = 0; i < this.sharedPointLights.length; i++) {
+      this.sharedPointLights[i].intensity = 0;
+    }
+  }
+
+  /**
+   * Position the directional follow-sun onto a light-space texel grid around `focusPos`
+   * so shadow edges stay rock-solid without crawling/shimmering, keeping `sun` inside [near, far].
+   */
+  public positionFollowSun(focusPos: THREE.Vector3, dirTowardSun: THREE.Vector3, dist = 240): void {
+    const sun = this.world?.sun;
+    if (!sun) return;
+    _followSunDir.copy(dirTowardSun);
+    const lenSq = _followSunDir.lengthSq();
+    if (lenSq < 1e-6) _followSunDir.set(0.45, 0.72, -0.52).normalize();
+    else if (Math.abs(lenSq - 1) > 1e-4) _followSunDir.divideScalar(Math.sqrt(lenSq));
+
+    const refUp = Math.abs(_followSunDir.y) > 0.96 ? _altUpTmp : _worldUpTmp;
+    _followSunRight.crossVectors(refUp, _followSunDir).normalize();
+    _followSunUp.crossVectors(_followSunDir, _followSunRight).normalize();
+
+    const sc = sun.shadow.camera;
+    const frustumW = Math.max(20, sc.right - sc.left);
+    const shadowMapW = Math.max(256, sun.shadow.mapSize.width || 1024);
+    const texelSize = frustumW / shadowMapW;
+
+    const u = Math.round(focusPos.dot(_followSunRight) / texelSize) * texelSize;
+    const v = Math.round(focusPos.dot(_followSunUp) / texelSize) * texelSize;
+    const w = focusPos.dot(_followSunDir);
+
+    _followSunSnap
+      .copy(_followSunRight)
+      .multiplyScalar(u)
+      .addScaledVector(_followSunUp, v)
+      .addScaledVector(_followSunDir, w);
+
+    const safeFar = Math.max(320, sc.far || 600);
+    const safeDist = Math.min(dist, safeFar - 140);
+    sun.target.position.copy(_followSunSnap);
+    sun.position.copy(_followSunSnap).addScaledVector(_followSunDir, safeDist);
+    sun.target.updateMatrixWorld();
+    sun.updateMatrixWorld();
+  }
 
   /** Mutate the single permanent THREE.FogExp2 in-place (zero fog-type WebGL2 shader recompiles). */
   public setSceneFog(color: THREE.Color | number, density: number): void {
@@ -304,6 +367,8 @@ export class Game {
     this.renderer.setSize(innerWidth, innerHeight);
     this.renderer.shadowMap.enabled = !this.input.isMobile;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = true;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.96;
     this.camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.1, 38000);
@@ -326,13 +391,26 @@ export class Game {
     this.phys = new Physics(this.terrain);
     this.world = new WorldBuilder(this.scene, this.phys, this.terrain, this.input.isMobile).build();
     this.world.sun.target.userData.isLightTarget = true;
-    this.scene.add(this.cockpitDashLight, this.cockpitRimLight, this.cockpitMuzzleLight, this.playerSaberLight);
+    const poolCount = this.input.isMobile ? 2 : 4;
+    for (let i = 0; i < poolCount; i++) {
+      const pl = new THREE.PointLight(0xffffff, 0, 95, 1.5);
+      pl.userData.isSharedPoolLight = true;
+      this.sharedPointLights.push(pl);
+    }
+    this.scene.add(
+      this.cockpitDashLight,
+      this.cockpitRimLight,
+      this.cockpitMuzzleLight,
+      this.playerSaberLight,
+      ...this.sharedPointLights,
+    );
     // Snapshot Meridian Isle surface meshes ONLY (ALWAYS exempt all Lights & light targets so NUM_*_LIGHTS never changes!)
     this.islandObjects = this.scene.children.filter(
       (c) => !(c as THREE.Light).isLight && !c.userData?.isLightTarget && c !== this.world.sun.target && c !== this.world.sky,
     );
     this.scene.updateMatrixWorld(true);
     this.sunOffset.copy(this.world.sun.position).normalize().multiplyScalar(250);
+    this.sunDirUnit.copy(this.sunOffset).normalize();
     this.cam = new CameraRig(this.camera, this.phys);
     this.cam.sphericalBodiesProvider = () => this.activeSphericalBodies;
     this.cam2 = new CameraRig(this.camera2, this.phys);
@@ -550,6 +628,15 @@ export class Game {
     });
   }
 
+  private computePcBasePixelRatio(): number {
+    const dpr = window.devicePixelRatio || 1;
+    const cssPixels = Math.max(320 * 200, innerWidth * innerHeight);
+    const prBudgetPc = Math.sqrt(2_250_000 / cssPixels);
+    return this.input.isMobile
+      ? Math.min(dpr, 1.0)
+      : Math.min(Math.max(dpr, 1.0), 1.15, Math.max(0.84, prBudgetPc));
+  }
+
   private applyShadowResolution(res: number) {
     const sun = this.world?.sun;
     if (!sun || this.appliedShadowRes === res) return;
@@ -593,10 +680,7 @@ export class Game {
       targetAniso = maxHwAniso;
     } else if (this.perfTier === 3) {
       // PC High (Native Crisp Resolution + Hardware 4x MSAA + Brushed Metal HDR IBL + Panavision Kodak 2383 Grade)
-      const prBudgetPc = Math.sqrt(2_950_000 / cssPixels);
-      const basePcPr = this.input.isMobile
-        ? Math.min(dpr, 1.0)
-        : Math.min(Math.max(dpr, 1.0), 1.25, Math.max(0.88, prBudgetPc));
+      const basePcPr = this.computePcBasePixelRatio();
       targetPR = basePcPr * this.pcDrsScale;
       allowBloom = true;
       photoreal = false;
@@ -740,18 +824,15 @@ export class Game {
       }
     }
 
-    // Smooth PC Dynamic Resolution Guardrail (0.68..1.00) with generous hysteresis so render targets never churn
+    // Smooth PC Dynamic Resolution Guardrail (0.72..1.00) with unified base budget so render targets never cliff-drop
     if (!this.input.isMobile && (this.graphicsMode === 'pc' || this.perfTier === 3)) {
-      const dpr = window.devicePixelRatio || 1;
-      const cssPixels = Math.max(320 * 200, innerWidth * innerHeight);
-      const prBudgetPc = Math.sqrt(1_520_000 / cssPixels);
-      const basePcPr = Math.min(Math.max(dpr, 0.92), 1.00, Math.max(0.72, prBudgetPc));
-      if (this.fps < 50 && this.pcDrsScale > 0.68) {
+      const basePcPr = this.computePcBasePixelRatio();
+      if (this.fps < 50 && this.pcDrsScale > 0.72) {
         this.pcDrsLowSec += rawDt;
         this.pcDrsHighSec = 0;
         if (this.pcDrsLowSec >= 2.5) {
           this.pcDrsLowSec = 0;
-          this.pcDrsScale = Math.max(0.68, +(this.pcDrsScale - 0.06).toFixed(2));
+          this.pcDrsScale = Math.max(0.72, +(this.pcDrsScale - 0.06).toFixed(2));
           this.cinematic.setDynamicPixelRatio(basePcPr * this.pcDrsScale);
         }
       } else if (this.fps > 57 && this.pcDrsScale < 1.0) {
@@ -852,6 +933,7 @@ export class Game {
     const yieldFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
     onStep?.(72, 'Constructing mission geometry & squadrons...');
     await yieldFrame();
+    this.resetSharedPointLights();
     setupFn();
 
     // 1. Pre-warm WebAudio context, waveshapers & noise/reverb impulse buffers behind loader (zero first-keypress stall)
@@ -1013,6 +1095,7 @@ export class Game {
     this.renderer.compile(this.scene, this.camera);
     // One unmasked warm-up frame behind the opaque loader: uploads geometry buffers & textures for the
     // whole map + capital fleet (and cockpit interiors) before hyperspace masking can hide them.
+    if (this.renderer.shadowMap.enabled) this.renderer.shadowMap.needsUpdate = true;
     this.cinematic.render();
     for (const st of savedCockpitStates) {
       st.root.visible = st.vis;
@@ -1036,6 +1119,8 @@ export class Game {
           rehidden.push(sv.grp);
         }
       }
+      this.syncSkyboxesToCamera(this.camera);
+      if (this.renderer.shadowMap.enabled) this.renderer.shadowMap.needsUpdate = true;
       this.cinematic.render();
       for (const grp of rehidden) grp.visible = false;
     }
@@ -1403,6 +1488,7 @@ export class Game {
     this.cinematic.setBloom(false);
     if (restoreMeridian) {
       this.setIslandVisible(true);
+    this.resetSharedPointLights();
       for (const c of this.cars) c.group.visible = true;
       for (const hv of this.hovers) hv.group.visible = true;
       const islandShips = new Set<string>(['starfighter', 'awing', 'tie_interceptor', 'ywing', 'tie_bomber', 'arc170']);
@@ -1450,6 +1536,7 @@ export class Game {
       this.cinematic.setBloom(false);
     }
     this.setIslandVisible(true);
+    this.resetSharedPointLights();
     for (const c of this.cars) c.group.visible = true;
     this.hovers.forEach((hv, idx) => {
       hv.group.visible = true;
@@ -2243,6 +2330,8 @@ export class Game {
       this.assault.syncSkyboxesToCamera(cam);
     } else if (this.podrace?.active) {
       this.podrace.syncSkyToCamera(cam);
+    } else if (this.campaign?.active) {
+      this.campaign.syncSkyboxesToCamera(cam);
     } else if (this.world?.sky?.visible) {
       this.world.sky.position.copy(cam.position);
     }
@@ -2281,9 +2370,9 @@ export class Game {
 
   // ------------------------------------------------------------------ main loop
   start() {
-    this.renderer.setAnimationLoop(() => {
-      const now = performance.now();
-      const raw = (now - this.last) / 1000;
+    this.renderer.setAnimationLoop((time?: number) => {
+      const now = typeof time === 'number' && time > 0 ? time : performance.now();
+      const raw = Math.max(0.0005, (now - this.last) / 1000);
       this.last = now;
       this.updateAdaptivePerf(raw);
       this.frame(Math.min(raw, 0.05));
@@ -2553,7 +2642,25 @@ export class Game {
       }
     }
     this.visuals(running && this.hitStopT <= 0 ? simDt : 0);
+    if (this.campaign?.active) {
+      this.campaign.syncSunAfterVisuals();
+    }
     this.cinematic.updateCameraAndSun(this.world?.sun);
+    this.renderFrameIdx++;
+    if (this.renderer.shadowMap.enabled) {
+      const highSpeedAerial = !!(
+        this.assault?.active ||
+        this.nonnah?.active ||
+        this.sullust?.active ||
+        this.corellia?.active ||
+        this.kile2?.active ||
+        this.jediStarfighter?.active
+      );
+      const cadenced = highSpeedAerial || this.perfTier <= 2;
+      if (!cadenced || (this.renderFrameIdx & 1) === 0) {
+        this.renderer.shadowMap.needsUpdate = true;
+      }
+    }
     // During the enclosed 1s lightspeed tunnel, completely mask external planetary clouds/sky/maps
     // so Bespin clouds or capital ships never bleed inside the hyperspace vortex before the exit flash!
     const maskForHyperspace = !!this.hyperspace?.isInTunnel();
@@ -2600,6 +2707,7 @@ export class Game {
         this.camera.aspect = fullAspect;
         this.camera.updateProjectionMatrix();
       }
+      this.syncSkyboxesToCamera(this.camera);
       this.cinematic.render();
     }
     for (let i = 0; i < maskedGroups.length; i++) {
@@ -3052,7 +3160,8 @@ export class Game {
       }
       const stepDt = this.perfTier <= 1 ? 1 / 60 : FIXED;
       const maxSteps = this.perfTier === 0 ? 1 : this.perfTier === 1 ? 2 : 5;
-      const steps = Math.min(maxSteps, Math.max(1, Math.ceil(dt / stepDt - 1e-6)));
+      // 15% substep hysteresis prevents 60 Hz 2-vs-3 substep frame-pacing oscillation
+      const steps = Math.min(maxSteps, Math.max(1, Math.ceil(dt / (stepDt * 1.15))));
       const h = dt / steps;
       for (let i = 0; i < steps; i++) {
         switch (p.mode) {
@@ -3063,7 +3172,7 @@ export class Game {
           case 'ship': p.pos.copy(this.ship.pos); break;
         }
         for (const c of this.cars) if (c.group.visible && (c.occupied || c.speed > 0.05 || c.airborne)) c.fixed(h);
-        for (const hv of this.hovers) if (hv.group.visible) hv.fixed(h);
+        for (const hv of this.hovers) if (hv.group.visible && (hv.occupied || Math.abs(hv.speed) > 0.05 || hv.vel.lengthSq() > 0.01)) hv.fixed(h);
         for (const s of this.ships) if (s.group.visible) s.fixed(h);
         if (p.mode !== 'foot') p.updateForceProps(h);
       }
@@ -3192,11 +3301,12 @@ export class Game {
         p.footFrame(dt);
         const orbitDist = (p.saberOn ? 3.5 : 4.2) - p.blockZoom * 0.85;
         if (this.isInSphericalMode()) {
-          const t = p.pos.clone().addScaledVector(p.surfUp, 1.5);
-          this.cam.orbitSpherical(t, p.surfUp, orbitDist, dt || 1 / 60, p.saberOn ? 0.28 + p.blockZoom * 0.16 : 0, p.getCameraTrackTarget()?.pos ?? null);
+          _camTarget.copy(p.pos).addScaledVector(p.surfUp, 1.5);
+          this.cam.orbitSpherical(_camTarget, p.surfUp, orbitDist, dt || 1 / 60, p.saberOn ? 0.28 + p.blockZoom * 0.16 : 0, p.getCameraTrackTarget()?.pos ?? null);
         } else {
-          const t = p.pos.clone(); t.y += 1.5;
-          this.cam.orbit(t, orbitDist, dt || 1 / 60, p.saberOn ? 0.28 + p.blockZoom * 0.16 : 0, p.getCameraTrackTarget()?.pos ?? null);
+          _camTarget.copy(p.pos);
+          _camTarget.y += 1.5;
+          this.cam.orbit(_camTarget, orbitDist, dt || 1 / 60, p.saberOn ? 0.28 + p.blockZoom * 0.16 : 0, p.getCameraTrackTarget()?.pos ?? null);
         }
         break;
       }
@@ -3216,30 +3326,40 @@ export class Game {
             av.setVisible(false);
             hv.setFirstPersonMode(true);
             hv.getCockpitCameraPose(_a, _b, _v);
-            this.camera.fov = 76;
-            if (this.camera.near !== 0.04) this.camera.near = 0.04;
-            this.camera.updateProjectionMatrix();
+            const wantFov = 76;
+            const wantNear = 0.04;
+            if (Math.abs(this.camera.fov - wantFov) > 0.01 || this.camera.near !== wantNear) {
+              this.camera.fov = wantFov;
+              this.camera.near = wantNear;
+              this.camera.updateProjectionMatrix();
+            }
             this.cam.firstPerson(_a, _b, _v, dt || 1 / 60);
           } else {
             hv.setFirstPersonMode(false);
             hv.poseRider(av, dt || 1 / 60);
-            if (this.camera.near !== 0.1) this.camera.near = 0.1;
             const closeCam = effPodCam === 'close';
             const wantFov = THREE.MathUtils.clamp(
               (closeCam ? 69 : 72) + hv.speed * (closeCam ? 0.12 : 0.22) + (hv.boosting ? (closeCam ? 5 : 9) : 0),
               69,
               92,
             );
-            this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, wantFov, 1 - Math.exp(-4 * (dt || 1 / 60)));
-            this.camera.updateProjectionMatrix();
+            const nextFov = THREE.MathUtils.lerp(this.camera.fov, wantFov, 1 - Math.exp(-4 * (dt || 1 / 60)));
+            if (Math.abs(nextFov - this.camera.fov) > 0.01 || this.camera.near !== 0.1) {
+              this.camera.fov = nextFov;
+              this.camera.near = 0.1;
+              this.camera.updateProjectionMatrix();
+            }
             this.cam.chase(hv.pos, hv.forward, this.isInSphericalMode() ? hv.up : UP, closeCam ? 6.8 : 9.5, closeCam ? 2.0 : 2.6, 18, dt || 1 / 60, closeCam ? 12 : 8.5);
           }
         } else {
           hv.poseRider(av, dt || 1 / 60);
-          if (this.camera.near !== 0.1) this.camera.near = 0.1;
           const wantFov = THREE.MathUtils.clamp(72 + hv.speed * 0.22 + (hv.boosting ? 9 : 0), 72, 92);
-          this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, wantFov, 1 - Math.exp(-4 * (dt || 1 / 60)));
-          this.camera.updateProjectionMatrix();
+          const nextFov = THREE.MathUtils.lerp(this.camera.fov, wantFov, 1 - Math.exp(-4 * (dt || 1 / 60)));
+          if (Math.abs(nextFov - this.camera.fov) > 0.01 || this.camera.near !== 0.1) {
+            this.camera.fov = nextFov;
+            this.camera.near = 0.1;
+            this.camera.updateProjectionMatrix();
+          }
           this.cam.chase(hv.pos, hv.forward, this.isInSphericalMode() ? hv.up : UP, 5.4, 1.9, 11, dt || 1 / 60, 8.5);
         }
         break;
@@ -3287,20 +3407,25 @@ export class Game {
       if (this.p2CamMode === 'cockpit') {
         p2Pod.setFirstPersonMode(true);
         p2Pod.getCockpitCameraPose(_a, _b, _v);
-        this.camera2.fov = 76;
-        if (this.camera2.near !== 0.04) this.camera2.near = 0.04;
-        this.camera2.updateProjectionMatrix();
+        if (Math.abs(this.camera2.fov - 76) > 0.01 || this.camera2.near !== 0.04) {
+          this.camera2.fov = 76;
+          this.camera2.near = 0.04;
+          this.camera2.updateProjectionMatrix();
+        }
         this.cam2.firstPerson(_a, _b, _v, dt || 1 / 60);
       } else {
         p2Pod.setFirstPersonMode(false);
-        if (this.camera2.near !== 0.1) this.camera2.near = 0.1;
         const close2 = this.p2CamMode === 'close';
-        this.camera2.fov = THREE.MathUtils.clamp(
+        const wantFov2 = THREE.MathUtils.clamp(
           (close2 ? 69 : 72) + p2Pod.speed * 0.18 + (p2Pod.boosting ? 7 : 0),
           69,
           90,
         );
-        this.camera2.updateProjectionMatrix();
+        if (Math.abs(this.camera2.fov - wantFov2) > 0.01 || this.camera2.near !== 0.1) {
+          this.camera2.fov = wantFov2;
+          this.camera2.near = 0.1;
+          this.camera2.updateProjectionMatrix();
+        }
         this.cam2.chase(p2Pod.pos, p2Pod.forward, UP, close2 ? 6.8 : 9.5, close2 ? 2.0 : 2.6, 18, dt || 1 / 60, close2 ? 12 : 8.5);
       }
     }
@@ -3331,12 +3456,7 @@ export class Game {
       this.space.updateEnvironment(fp.y, dt, shipSpd, climbRate);
 
       // Only drive Meridian Isle default sun offset when not in Starship Assault / Nonnah / Tatooine Podrace
-      // (those modes control their own directional solar key light and tight 4096x4096 follow-cam shadow frustum!)
-      const sun = this.world.sun;
-      sun.target.position.copy(fp);
-      sun.position.copy(fp).add(this.sunOffset);
-      sun.target.updateMatrixWorld();
-      sun.updateMatrixWorld();
+      this.positionFollowSun(fp, this.sunDirUnit, 250);
     }
 
     if (!inDedicatedMode && !this.order66?.active) {

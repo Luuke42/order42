@@ -34,6 +34,7 @@ export class LensFX {
   private w = 0;
   private h = 0;
   private dirty = false;
+  private lastDrawKey = '';
   private isMobile: boolean;
 
   constructor(private game: Game, parent: HTMLElement) {
@@ -61,6 +62,7 @@ export class LensFX {
     this.h = Math.max(160, Math.min(maxH, Math.round(window.innerHeight * scale)));
     this.canvas.width = this.w;
     this.canvas.height = this.h;
+    this.lastDrawKey = '';
   }
 
   private spawnDrop(randomAge = false): RainDrop {
@@ -103,6 +105,7 @@ export class LensFX {
       if (this.dirty) {
         ctx.clearRect(0, 0, w, h);
         this.dirty = false;
+        this.lastDrawKey = '';
       }
       if (this.canvas.style.display !== 'none') {
         this.canvas.style.display = 'none';
@@ -143,8 +146,19 @@ export class LensFX {
       if (this.dirty) {
         ctx.clearRect(0, 0, w, h);
         this.dirty = false;
+        this.lastDrawKey = '';
       }
       return;
+    }
+
+    // Skip 2D canvas redraw when static ignited saber / boost glow state is unchanged frame-to-frame
+    if (this.rainBlend <= 0.015 && this.flares.length === 0) {
+      const saberKey = saberGlow > 0 ? (g.player.avatar.saber.staffMode ? 2 : 1) : 0;
+      const staticKey = `${saberKey}|${boltGlow > 0 ? 1 : 0}|${boostGlow > 0 ? 1 : 0}`;
+      if (staticKey === this.lastDrawKey && this.dirty) return;
+      this.lastDrawKey = staticKey;
+    } else {
+      this.lastDrawKey = '';
     }
 
     ctx.clearRect(0, 0, w, h);

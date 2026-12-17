@@ -11,6 +11,7 @@ import {
   resolveDominantSphericalBody,
   surfaceBasis,
   walkablePos,
+  type DominantSphericalResult,
   type SphericalBody,
 } from '../missions/tythonSphere';
 import { TRACK_WIDTH } from '../world/layout';
@@ -116,6 +117,16 @@ const _qChassis = new THREE.Quaternion();
 const _qTmp = new THREE.Quaternion();
 const _cPlumeA = new THREE.Color();
 const _cPlumeB = new THREE.Color();
+const _hvDomRes: DominantSphericalResult = {
+  body: null as unknown as SphericalBody,
+  up: new THREE.Vector3(0, 1, 0),
+  dist: 0,
+  surfaceR: 0,
+  walkableR: 0,
+  alt: 0,
+  walkableAlt: 0,
+  gravityStrength: 0,
+};
 
 function enableToonShadows(root: THREE.Object3D) {
   root.traverse((o) => {
@@ -342,7 +353,7 @@ abstract class HoverBase implements HoverCraft {
   }
 
   fixed(h: number): void {
-    const sub = 2;
+    const sub = h > 1 / 85 ? 2 : 1;
     const dt = h / sub;
     const inp = this.inp;
     this.rumbleCD = Math.max(0, this.rumbleCD - h);
@@ -864,14 +875,13 @@ abstract class HoverBase implements HoverCraft {
   /** Opt-in 3D spherical repulsorlift hover physics (transports heading, velocity & suspension around curved planets/moons). */
   protected stepSpherical(dt: number, steerIn: number, carve: boolean): void {
     const cfg = this.cfg;
-    const dom = resolveDominantSphericalBody(this.pos, this.game.activeSphericalBodies);
+    const dom = resolveDominantSphericalBody(this.pos, this.game.activeSphericalBodies, _hvDomRes);
     if (!dom) return;
 
     if (!this.sphInit) {
       this.sphUp.copy(dom.up);
-      const e = new THREE.Vector3(), n = new THREE.Vector3();
-      surfaceBasis(this.sphUp, e, n);
-      this.sphFwd.copy(n).negate();
+      surfaceBasis(this.sphUp, _vA, _vB);
+      this.sphFwd.copy(_vB).negate();
       this.sphRight.crossVectors(this.sphFwd, this.sphUp).normalize();
       this.sphInit = true;
     } else {
@@ -1352,7 +1362,7 @@ export class SpeederBike extends HoverBase {
     let terrainPitch = 0;
     if (!this.airborne) {
       if (isSph) {
-        const dom = resolveDominantSphericalBody(this.pos, this.game.activeSphericalBodies);
+        const dom = resolveDominantSphericalBody(this.pos, this.game.activeSphericalBodies, _hvDomRes);
         if (dom) {
           const dF = _vA.copy(dom.up).addScaledVector(this.sphFwd, 1.4 / dom.body.radius).normalize();
           const dB = _vB.copy(dom.up).addScaledVector(this.sphFwd, -1.4 / dom.body.radius).normalize();
@@ -3124,7 +3134,7 @@ export class Podracer extends HoverBase {
     let terrainPitch = 0;
     if (!this.airborne) {
       if (this.game.isInSphericalMode() && this.sphInit) {
-        const dom = resolveDominantSphericalBody(this.pos, this.game.activeSphericalBodies);
+        const dom = resolveDominantSphericalBody(this.pos, this.game.activeSphericalBodies, _hvDomRes);
         if (dom) {
           const dF = _vA.copy(dom.up).addScaledVector(this.sphFwd, 2.5 / dom.body.radius).normalize();
           const dB = _vB.copy(dom.up).addScaledVector(this.sphFwd, -2.5 / dom.body.radius).normalize();
@@ -3159,7 +3169,7 @@ export class Podracer extends HoverBase {
     this.roll = damp(this.roll, targetRoll, 11.5, h);
     this.tilt = clamp(this.roll / PODRACER_MAX_TILT, -1, 1);
 
-    const sub = 2;
+    const sub = h > 1 / 85 ? 2 : 1;
     const dt = h / sub;
     for (let i = 0; i < sub; i++) {
       this.step(dt, steerIn, carveIn);
@@ -3434,7 +3444,7 @@ export class Podracer extends HoverBase {
       this.dialNeedleR.rotation.z = angR;
     }
     this.dashAcc += dt;
-    if (this.dashCtx && this.dashTex && (dt === 0 || this.dashAcc >= 0.065)) {
+    if (this.dashCtx && this.dashTex && (dt === 0 || (this.occupied && this.dashAcc >= 0.065))) {
       this.dashAcc = 0;
       this.drawCockpitTelemetry(t);
     }

@@ -1749,6 +1749,122 @@ function buildDeathStarTextures(): { diffuse: THREE.CanvasTexture; bump: THREE.C
   return { diffuse: _deathStarDeckTex, bump: _deathStarBumpTex };
 }
 
+let _kaminoStormNoiseTex: THREE.DataTexture | null = null;
+function getKaminoStormNoiseTex(): THREE.DataTexture {
+  if (_kaminoStormNoiseTex) return _kaminoStormNoiseTex;
+  const sz = 256;
+  const pHash = (ix: number, iy: number, p: number): number => {
+    const wx = ((ix % p) + p) % p;
+    const wy = ((iy % p) + p) % p;
+    const s = Math.sin(wx * 127.1 + wy * 311.7 + p * 19.19) * 43758.5453123;
+    return s - Math.floor(s);
+  };
+  const pNoise = (u: number, v: number, p: number): number => {
+    const px = u * p;
+    const py = v * p;
+    const ix = Math.floor(px);
+    const iy = Math.floor(py);
+    const fx = px - ix;
+    const fy = py - iy;
+    const sx = fx * fx * (3 - 2 * fx);
+    const sy = fy * fy * (3 - 2 * fy);
+    const a = pHash(ix, iy, p);
+    const b = pHash(ix + 1, iy, p);
+    const c = pHash(ix, iy + 1, p);
+    const d = pHash(ix + 1, iy + 1, p);
+    return (a + (b - a) * sx) + ((c + (d - c) * sx) - (a + (b - a) * sx)) * sy;
+  };
+  const lowGrid = new Float32Array(sz * sz);
+  const fineGrid = new Float32Array(sz * sz);
+  for (let y = 0; y < sz; y++) {
+    const v = y / sz;
+    for (let x = 0; x < sz; x++) {
+      const u = x / sz;
+      const idx = y * sz + x;
+      lowGrid[idx] =
+        pNoise(u, v, 8) * 0.52 +
+        pNoise(u + 0.13, v + 0.29, 16) * 0.25 +
+        pNoise(u + 0.41, v + 0.07, 32) * 0.12 +
+        pNoise(u + 0.67, v + 0.53, 64) * 0.06;
+      fineGrid[idx] =
+        pNoise(u + 0.37, v + 0.61, 16) * 0.52 +
+        pNoise(u + 0.19, v + 0.83, 32) * 0.25 +
+        pNoise(u + 0.53, v + 0.11, 64) * 0.12 +
+        pNoise(u + 0.79, v + 0.43, 128) * 0.06;
+    }
+  }
+  const data = new Uint8Array(sz * sz * 4);
+  for (let y = 0; y < sz; y++) {
+    const yp = ((y + 1) & 255) * sz;
+    const ym = ((y + 255) & 255) * sz;
+    const yr = y * sz;
+    for (let x = 0; x < sz; x++) {
+      const xp = (x + 1) & 255;
+      const xm = (x + 255) & 255;
+      const idx = yr + x;
+      const dhx = lowGrid[yr + xp] - lowGrid[yr + xm];
+      const dhz = lowGrid[yp + x] - lowGrid[ym + x];
+      const o = idx * 4;
+      data[o] = Math.max(0, Math.min(255, Math.round(lowGrid[idx] * 255)));
+      data[o + 1] = Math.max(0, Math.min(255, Math.round(fineGrid[idx] * 255)));
+      data[o + 2] = Math.max(0, Math.min(255, Math.round((0.5 + dhx * 2.2) * 255)));
+      data[o + 3] = Math.max(0, Math.min(255, Math.round((0.5 + dhz * 2.2) * 255)));
+    }
+  }
+  const tex = new THREE.DataTexture(data, sz, sz, THREE.RGBAFormat);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  _kaminoStormNoiseTex = tex;
+  return tex;
+}
+
+let _kaminoTipocaMapTex: THREE.DataTexture | null = null;
+function buildKaminoTipocaMapTex(platforms: readonly { x: number; z: number; r: number }[]): THREE.DataTexture {
+  if (_kaminoTipocaMapTex) return _kaminoTipocaMapTex;
+  const sz = 256;
+  const data = new Uint8Array(sz * sz * 4);
+  for (let iy = 0; iy < sz; iy++) {
+    const z = (iy / (sz - 1)) * 1280 - 640;
+    for (let ix = 0; ix < sz; ix++) {
+      const x = (ix / (sz - 1)) * 1280 - 640;
+      let stilt = 0;
+      let rim = 0;
+      let gallery = 0;
+      for (let i = 0; i < platforms.length; i++) {
+        const dm = platforms[i];
+        const dd = Math.hypot(x - dm.x, z - dm.z);
+        const outerT = (dd - dm.r * 0.64) / 5.5;
+        const innerT = (dd - dm.r * 0.28) / 4.5;
+        const sBand = (Math.exp(-(outerT * outerT)) * 0.70 + Math.exp(-(innerT * innerT)) * 0.50) * 0.62;
+        if (sBand > stilt) stilt = sBand;
+        const rimT = (dd - dm.r * 0.97) / 8.5;
+        const rBand = Math.exp(-(rimT * rimT)) * 0.85;
+        if (rBand > rim) rim = rBand;
+        const galT = (dd - dm.r * 1.06) / 26.0;
+        gallery += Math.exp(-(galT * galT));
+      }
+      const o = (iy * sz + ix) * 4;
+      data[o] = Math.max(0, Math.min(255, Math.round(stilt * 255)));
+      data[o + 1] = Math.max(0, Math.min(255, Math.round(rim * 255)));
+      data[o + 2] = Math.max(0, Math.min(255, Math.round(Math.min(1, gallery / 1.5) * 255)));
+      data[o + 3] = 255;
+    }
+  }
+  const tex = new THREE.DataTexture(data, sz, sz, THREE.RGBAFormat);
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  _kaminoTipocaMapTex = tex;
+  return tex;
+}
+
 /**
  * Clean 512x512 architectural styrene armor plating texture + fine seam bump map for 3D Death Star
  * greeble modules, trench walls, trench floors, and turbolaser towers (zero dark bark/cobblestone noise).
@@ -3538,6 +3654,8 @@ export class StarshipAssaultMode {
   private cloudCityPuffParamsAttr: THREE.InstancedBufferAttribute | null = null;
   private cloudCityPuffGeo: THREE.InstancedBufferGeometry | null = null;
   private cloudCityPuffCount = 0;
+  private ccLastSortPos = new THREE.Vector3(1e9, 1e9, 1e9);
+  private ccLastSortFwd = new THREE.Vector3(0, 0, 1);
   private cloudCityMobileLiteUniform = { value: 0 };
   private cloudCityGcwGroup: THREE.Group | null = null;
   private cloudCityCwGroup: THREE.Group | null = null;
@@ -3823,8 +3941,8 @@ export class StarshipAssaultMode {
     this.coruscantPlanetBounce.position.set(1920, -4800, -3200);
     this.coruscantPlanetBounce.target.position.set(0, 180, 0);
     this.coruscantPlanetBounce.target.userData.isLightTarget = true;
-    this.kaminoLightningLight = new THREE.PointLight(0x7ce2ff, 0, 620, 0);
-    this.game.scene.add(this.coruscantPlanetBounce, this.coruscantPlanetBounce.target, this.kaminoLightningLight);
+    this.kaminoLightningLight = this.game.borrowPointLight(0);
+    this.game.scene.add(this.coruscantPlanetBounce, this.coruscantPlanetBounce.target);
   }
 
   private get extAudio(): ExtendedAudio {
@@ -3867,6 +3985,7 @@ export class StarshipAssaultMode {
     this.playerVariant = shipVariant;
     this.splitscreenMode = splitscreenMode;
     this.clearSplitscreenState();
+    this.ccLastSortPos.set(1e9, 1e9, 1e9);
 
     if (!this.group.parent) {
       this.game.scene.add(this.group);
@@ -3912,6 +4031,7 @@ export class StarshipAssaultMode {
           child === this.game.world?.hemi ||
           child === this.game.world?.sky ||
           child === this.game.fx?.points ||
+          child === this.game.fx?.smokeMesh ||
           child === this.game.crashes?.group ||
           child === this.game.debris?.group ||
           child === this.game.hyperspace?.group ||
@@ -13802,8 +13922,6 @@ export class StarshipAssaultMode {
       { x: 42, z: 362, deckY: 11, r: 58, arch: 'hub', towerH: 14 },
     ];
 
-    const domeUniformVecs = platforms.map((p) => new THREE.Vector3(p.x, p.z, p.r));
-
     // 3. Colossal Animated 3D Planetary Storm Wave Mesh (100% GPU Vertex-Shader Displacement, Zero Per-Frame CPU Uploads!)
     const waveSegs = this.game.isQualityGraphics ? 168 : (mob || this.game.isMobileGraphics) ? 68 : 112;
     const waveGeo = new THREE.PlaneGeometry(3400, 3400, waveSegs, waveSegs);
@@ -13816,7 +13934,8 @@ export class StarshipAssaultMode {
       uFogColor: { value: new THREE.Color(0x09111a) },
       uCameraPos: { value: new THREE.Vector3() },
       uLightningPos: { value: new THREE.Vector3(0, 120, -215) },
-      uTipocaDomes: { value: domeUniformVecs },
+      uStormNoiseTex: { value: getKaminoStormNoiseTex() },
+      uTipocaMapTex: { value: buildKaminoTipocaMapTex(platforms) },
     };
     this.kaminoOceanUniforms = kaminoUniforms;
 
@@ -13874,48 +13993,23 @@ export class StarshipAssaultMode {
         uniform vec3 uFogColor;
         uniform vec3 uCameraPos;
         uniform vec3 uLightningPos;
-        uniform vec3 uTipocaDomes[11];
+        uniform sampler2D uStormNoiseTex;
+        uniform sampler2D uTipocaMapTex;
         varying vec3 vWorldPos;
         varying vec3 vNormalW;
         varying float vWaveY;
         varying float vDist;
 
-        float hashK(vec2 p) {
-          return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
-        }
-        float noiseK(vec2 p) {
-          vec2 i = floor(p);
-          vec2 f = fract(p);
-          f = f * f * (3.0 - 2.0 * f);
-          return mix(
-            mix(hashK(i), hashK(i + vec2(1.0, 0.0)), f.x),
-            mix(hashK(i + vec2(0.0, 1.0)), hashK(i + vec2(1.0, 1.0)), f.x),
-            f.y
-          );
-        }
-        float fbmStorm(vec2 p, float t) {
-          mat2 rot = mat2(0.80, 0.60, -0.60, 0.80);
-          float v = 0.0;
-          float a = 0.52;
-          p += vec2(t * 0.55, -t * 0.38);
-          for (int i = 0; i < 4; i++) {
-            v += a * noiseK(p);
-            p = rot * p * 2.05 + vec2(-t * 0.24, t * 0.21);
-            a *= 0.48;
-          }
-          return v;
-        }
-
         void main() {
           vec2 xz = vWorldPos.xz;
           float distFade = 1.0 - smoothstep(280.0, 1750.0, vDist);
 
-          float e = 1.8;
-          float h0 = fbmStorm(xz * 0.042, uTime);
-          float hx = fbmStorm((xz + vec2(e, 0.0)) * 0.042, uTime);
-          float hz = fbmStorm((xz + vec2(0.0, e)) * 0.042, uTime);
+          vec4 sA = texture2D(uStormNoiseTex, xz * 0.0024 + vec2(uTime * 0.032, -uTime * 0.022));
+          vec4 sB = texture2D(uStormNoiseTex, xz * 0.0056 + vec2(-uTime * 0.028, uTime * 0.024));
+          float dhx = (sA.b - 0.5) * 1.45 + (sB.b - 0.5) * 0.85;
+          float dhz = (sA.a - 0.5) * 1.45 + (sB.a - 0.5) * 0.85;
           float s = 0.78 * (0.22 + 0.78 * distFade);
-          vec3 N = normalize(vNormalW + vec3((h0 - hx) * s, 0.0, (h0 - hz) * s));
+          vec3 N = normalize(vNormalW + vec3(dhx * s, 0.0, dhz * s));
           vec3 V = normalize(uCameraPos - vWorldPos);
           vec3 L = normalize(uSunDir);
 
@@ -13932,25 +14026,16 @@ export class StarshipAssaultMode {
           // Thin wind-torn spindrift streaks strictly on razor-sharp breaking crests & violent stilt impacts
           float steep = clamp(1.0 - vNormalW.y, 0.0, 1.0);
           float crestBand = smoothstep(20.0, 32.5, vWaveY);
-          float foamNoise = fbmStorm(xz * 0.075, uTime * 1.18);
-          float foamFine  = fbmStorm(xz * 0.18 + vec2(3.1, -2.4), uTime * 1.48);
-          float wispyNoise = foamNoise * 0.52 + foamFine * 0.48;
+          float wispyNoise = sA.r * 0.45 + sB.g * 0.55;
           float foamMask = clamp(crestBand * smoothstep(0.54, 0.78, wispyNoise + steep * 0.65), 0.0, 1.0);
 
-          // Subtle broken storm whitewater churning around vertical stilt pilings + shimmering Tipoca observation gallery reflections on the dark swells!
-          float structFoam = 0.0;
-          float tipocaWinRefl = 0.0;
-          for (int di = 0; di < 11; di++) {
-            vec3 dm = uTipocaDomes[di];
-            float dd = length(xz - dm.xy);
-            float outerStiltBand = exp(-pow((dd - dm.z * 0.64) / 5.5, 2.0));
-            float innerStiltBand = exp(-pow((dd - dm.z * 0.28) / 4.5, 2.0));
-            float rimCrash = exp(-pow((dd - dm.z * 0.97) / 8.5, 2.0)) * smoothstep(14.0, 25.0, vWaveY);
-            structFoam = max(structFoam, (outerStiltBand * 0.70 + innerStiltBand * 0.50) * 0.62 + rimCrash * 0.85);
-            // Wet ocean reflection ring from each saucer dome's glowing cyan-white perimeter windows
-            float galleryBand = exp(-pow((dd - dm.z * 1.06) / 26.0, 2.0));
-            tipocaWinRefl += galleryBand;
-          }
+          // Pre-baked Tipoca stilt foam, rim crash & observation gallery window reflection mask (1 texture tap!)
+          vec2 tipUv = (xz + 640.0) / 1280.0;
+          float inTip = step(0.0, tipUv.x) * step(tipUv.x, 1.0) * step(0.0, tipUv.y) * step(tipUv.y, 1.0);
+          vec3 tipSample = texture2D(uTipocaMapTex, clamp(tipUv, 0.0, 1.0)).rgb * inTip;
+          float structFoam = max(tipSample.r, tipSample.g * smoothstep(14.0, 25.0, vWaveY));
+          float tipocaWinRefl = tipSample.b * 1.5;
+
           float brokenSpray = smoothstep(0.55, 0.82, wispyNoise);
           foamMask = clamp(max(foamMask, structFoam * brokenSpray), 0.0, 1.0);
 
@@ -14812,6 +14897,9 @@ export class StarshipAssaultMode {
       this.kaminoStrikeCoreMat.opacity = 0.96;
     }
     if (this.kaminoLightningLight) {
+      this.kaminoLightningLight.color.setHex(0x7ce2ff);
+      this.kaminoLightningLight.distance = 620;
+      this.kaminoLightningLight.decay = 0;
       this.kaminoLightningLight.position.set(
         lerp(hitX, cloudX, 0.12),
         hitY + 30,
@@ -17503,9 +17591,14 @@ export class StarshipAssaultMode {
       const order = this.cloudCityPuffOrder;
       const n = this.cloudCityPuffCount;
       const isMob = this.game.isMobileGraphics;
-      // On Mobile mode (Galaxy A16), throttle cloud puff depth-sort & VBO upload to 15 Hz and render 33% of puffs
-      const doSortNow = !isMob || ((Math.floor(this.elapsed * 60) & 3) === 0);
+      const movedSq = camPos.distanceToSquared(this.ccLastSortPos);
+      const fwdDot = fx * this.ccLastSortFwd.x + fy * this.ccLastSortFwd.y + fz * this.ccLastSortFwd.z;
+      const doSortNow = isMob
+        ? (movedSq > 26 * 26 || fwdDot < 0.994) && ((Math.floor(this.elapsed * 60) & 3) === 0)
+        : (movedSq > 16 * 16 || fwdDot < 0.9975);
       if (doSortNow) {
+        this.ccLastSortPos.copy(camPos);
+        this.ccLastSortFwd.set(fx, fy, fz);
         for (let i = 0; i < n; i++) {
           const s = i * 7;
           depths[i] = (raw[s] - cx) * fx + (raw[s + 1] - cy) * fy + (raw[s + 2] - cz) * fz;

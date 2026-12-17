@@ -204,9 +204,9 @@ export class Avatar {
   }
 
   /** Sync Mace Windu's rigged skeleton after all locomotion & IK passes have completed. */
-  syncMaceWinduSkin(footGround?: MaceFootGroundInfo) {
+  syncMaceWinduSkin(footGround?: MaceFootGroundInfo, dt = 1 / 60) {
     if (this.maceWinduSkin) {
-      this.maceWinduSkin.syncFromAvatar(this, footGround);
+      this.maceWinduSkin.syncFromAvatar(this, footGround, dt);
     }
   }
 

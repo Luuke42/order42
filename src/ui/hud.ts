@@ -11,6 +11,7 @@ import { drawCanvasAbilitySymbol, UI_ICONS } from './uiIcons';
 import { resolveDominantSphericalBody, surfaceBasis } from '../missions/tythonSphere';
 
 const _hudTmp = new THREE.Vector3();
+const _hudProjV = new THREE.Vector3();
 const _hudCamFwd = new THREE.Vector3();
 const _hudRel = new THREE.Vector3();
 const _hudShipRight = new THREE.Vector3();
@@ -155,6 +156,8 @@ const css = `
 export class HUD {
   private el: Record<string, HTMLElement> = {};
   private cache: Record<string, string> = {};
+  private domCache = new Map<string, HTMLElement>();
+  private minimapAcc = 1;
   private mini: HTMLCanvasElement;
   private miniCtx: CanvasRenderingContext2D;
   private spaceCanvas: HTMLCanvasElement;
@@ -820,7 +823,7 @@ export class HUD {
         true,
       );
       if (!obj.completed && !obj.failed && obj.waypoint) {
-        const wpProj = obj.waypoint.clone().project(game.camera);
+        const wpProj = _hudProjV.copy(obj.waypoint).project(game.camera);
         if (wpProj.z < 1) {
           const sx = THREE.MathUtils.clamp((wpProj.x * 0.5 + 0.5) * innerWidth, 34, innerWidth - 34);
           const sy = THREE.MathUtils.clamp((-wpProj.y * 0.5 + 0.5) * innerHeight, 44, innerHeight - 54);
@@ -849,7 +852,7 @@ export class HUD {
         true,
       );
       if (!obj.completed && !obj.failed && obj.waypoint) {
-        const wpProj = obj.waypoint.clone().project(game.camera);
+        const wpProj = _hudProjV.copy(obj.waypoint).project(game.camera);
         if (wpProj.z < 1) {
           const sx = THREE.MathUtils.clamp((wpProj.x * 0.5 + 0.5) * innerWidth, 34, innerWidth - 34);
           const sy = THREE.MathUtils.clamp((-wpProj.y * 0.5 + 0.5) * innerHeight, 44, innerHeight - 54);
@@ -895,7 +898,7 @@ export class HUD {
         true,
       );
       if (!obj.completed && !obj.failed && obj.waypoint) {
-        const wpProj = obj.waypoint.clone().project(game.camera);
+        const wpProj = _hudProjV.copy(obj.waypoint).project(game.camera);
         if (wpProj.z < 1) {
           const sx = THREE.MathUtils.clamp((wpProj.x * 0.5 + 0.5) * innerWidth, 34, innerWidth - 34);
           const sy = THREE.MathUtils.clamp((-wpProj.y * 0.5 + 0.5) * innerHeight, 44, innerHeight - 54);
@@ -924,7 +927,7 @@ export class HUD {
         true,
       );
       if (!obj.completed && !obj.failed && obj.waypoint) {
-        const wpProj = obj.waypoint.clone().project(game.camera);
+        const wpProj = _hudProjV.copy(obj.waypoint).project(game.camera);
         if (wpProj.z < 1) {
           const sx = THREE.MathUtils.clamp((wpProj.x * 0.5 + 0.5) * innerWidth, 34, innerWidth - 34);
           const sy = THREE.MathUtils.clamp((-wpProj.y * 0.5 + 0.5) * innerHeight, 44, innerHeight - 54);
@@ -953,7 +956,7 @@ export class HUD {
         true,
       );
       if (!obj.completed && !obj.failed && obj.waypoint) {
-        const wpProj = obj.waypoint.clone().project(game.camera);
+        const wpProj = _hudProjV.copy(obj.waypoint).project(game.camera);
         if (wpProj.z < 1) {
           const sx = THREE.MathUtils.clamp((wpProj.x * 0.5 + 0.5) * innerWidth, 34, innerWidth - 34);
           const sy = THREE.MathUtils.clamp((-wpProj.y * 0.5 + 0.5) * innerHeight, 44, innerHeight - 54);
@@ -1040,7 +1043,7 @@ export class HUD {
             }
           }
         }
-        const wpProj = projTarget.clone().project(game.camera);
+        const wpProj = _hudProjV.copy(projTarget).project(game.camera);
         if (wpProj.z < 1) {
           const sx = THREE.MathUtils.clamp((wpProj.x * 0.5 + 0.5) * innerWidth, 44, innerWidth - 44);
           const sy = occludedBySphere
@@ -1073,7 +1076,7 @@ export class HUD {
       this.set('zoneName', obj.completed ? 'Order 66 / Complete' : 'Order 66');
       this.set('missionObj', `<div class="mTag">MISSION OBJECTIVE</div><div class="mTitle">${obj.title}</div><div class="mDetail">${obj.detail}</div>`, true);
       if (!obj.completed && obj.waypoint) {
-        const wpProj = obj.waypoint.clone().project(game.camera);
+        const wpProj = _hudProjV.copy(obj.waypoint).project(game.camera);
         if (wpProj.z < 1) {
           const sx = THREE.MathUtils.clamp((wpProj.x * 0.5 + 0.5) * innerWidth, 34, innerWidth - 34);
           const sy = THREE.MathUtils.clamp((-wpProj.y * 0.5 + 0.5) * innerHeight, 44, innerHeight - 54);
@@ -1091,9 +1094,21 @@ export class HUD {
       this.show('waypoint', false);
     } else {
       this.show('waypoint', false);
-      this.drawMinimap(pos);
+      this.minimapAcc += dt;
+      if (this.minimapAcc >= 0.05 || this.miniHover !== null) {
+        this.minimapAcc = 0;
+        this.drawMinimap(pos);
+      }
       if (this.showBig) this.drawBig();
     }
+  }
+
+  private byIdCached(id: string): HTMLElement | null {
+    const cached = this.domCache.get(id);
+    if (cached) return cached;
+    const found = document.getElementById(id);
+    if (found) this.domCache.set(id, found);
+    return found;
   }
 
   private updateRepublicCommandoHud(dt: number) {
@@ -1131,7 +1146,7 @@ export class HUD {
     this.el['mobileBar'].style.display = touchVis ? 'flex' : 'none';
     if (this.el['mbMap']) this.el['mbMap'].style.display = 'none';
 
-    const byId = (id: string) => document.getElementById(id);
+    const byId = (id: string) => this.byIdCached(id);
     const rcRoot = byId('rcVisorHud');
     if (rcRoot) {
       rcRoot.classList.toggle('rc-intro', st.phase === 'intro' || st.phase === 'finale');
@@ -1158,7 +1173,7 @@ export class HUD {
 
     // 3D objective waypoint marker on visor
     if (st.phase === 'combat' && st.objectivePos) {
-      const wpProj = st.objectivePos.clone().project(this.game.camera);
+      const wpProj = _hudProjV.copy(st.objectivePos).project(this.game.camera);
       if (wpProj.z < 1) {
         const sx = THREE.MathUtils.clamp((wpProj.x * 0.5 + 0.5) * innerWidth, 42, innerWidth - 42);
         const sy = THREE.MathUtils.clamp((-wpProj.y * 0.5 + 0.5) * innerHeight, 74, innerHeight - 74);
@@ -1531,7 +1546,7 @@ export class HUD {
     vy0 = 0,
     vh = innerHeight,
   ): { x: number; y: number; vis: boolean } {
-    const p = v.clone().project(cam);
+    const p = _hudProjV.copy(v).project(cam);
     return {
       x: (p.x * 0.5 + 0.5) * innerWidth,
       y: vy0 + (-p.y * 0.5 + 0.5) * vh,
@@ -2021,14 +2036,12 @@ export class HUD {
       ctx.closePath();
       ctx.fill();
 
-      // Subtle ship label tucked directly below the radar circle (shadowed for bright Hoth snow readability)
+      // Subtle ship label tucked directly below the radar circle (shadowed cleanly without expensive blur filter)
       ctx.font = '700 9.5px "Segoe UI", Consolas, monospace';
-      if (this.game.perfTier > 1) {
-        ctx.shadowColor = 'rgba(2, 10, 24, 0.92)';
-        ctx.shadowBlur = 4;
-      }
-      ctx.fillStyle = '#c8f2ff';
       ctx.textAlign = 'center';
+      ctx.fillStyle = 'rgba(2, 10, 24, 0.85)';
+      ctx.fillText(s.name.toUpperCase(), rx + 1, ry + R + 16);
+      ctx.fillStyle = '#c8f2ff';
       ctx.fillText(s.name.toUpperCase(), rx, ry + R + 15);
       ctx.restore();
     }
@@ -2457,7 +2470,7 @@ export class HUD {
   }
 
   private updateStanceDiamond() {
-    const sd = document.getElementById('stanceDiamond');
+    const sd = this.byIdCached('stanceDiamond');
     if (!sd) return;
     const game = this.game;
     const p = game.player;
@@ -2490,18 +2503,18 @@ export class HUD {
       (p.wrongStancePulseT > 0 && p.recommendedStance !== p.stance);
 
     for (let i = 0; i < 4; i++) {
-      const tile = document.getElementById(`sdTile${i}`);
+      const tile = this.byIdCached(`sdTile${i}`);
       if (tile) {
         tile.classList.toggle('active', p.stance === i);
         tile.classList.toggle('recommended', showRecom && p.recommendedStance === i);
       }
-      const keyEl = document.getElementById(`sdKey${i}`);
+      const keyEl = this.byIdCached(`sdKey${i}`);
       if (keyEl && keyEl.textContent !== keyLabels[i]) {
         keyEl.textContent = keyLabels[i];
       }
     }
 
-    const recomTag = document.getElementById('sdRecomTag');
+    const recomTag = this.byIdCached('sdRecomTag');
     if (recomTag) {
       if (showRecom) {
         recomTag.style.display = 'block';
@@ -2511,13 +2524,13 @@ export class HUD {
       }
     }
 
-    const dot = document.getElementById('sdFormDot');
+    const dot = this.byIdCached('sdFormDot');
     if (dot) {
       const col = STANCES[p.stance].color;
       dot.style.background = col;
       dot.style.boxShadow = `0 0 10px ${col}`;
     }
-    const staffPill = document.getElementById('sdStaffPill');
+    const staffPill = this.byIdCached('sdStaffPill');
     if (staffPill) {
       staffPill.classList.toggle('on', p.avatar.saber.staffMode);
     }
@@ -2525,18 +2538,18 @@ export class HUD {
     // 4 Golden Resolve Orbs (0..4)
     for (let i = 0; i < 4; i++) {
       const fillPct = Math.round(Math.max(0, Math.min(1, p.resolve - i)) * 100);
-      const orb = document.getElementById(`resOrb${i}`);
-      const fill = document.getElementById(`resFill${i}`);
+      const orb = this.byIdCached(`resOrb${i}`);
+      const fill = this.byIdCached(`resFill${i}`);
       if (orb) orb.classList.toggle('full', fillPct >= 100);
       if (fill) fill.style.height = `${fillPct}%`;
     }
 
-    const hBtn = document.getElementById('sdHeavenlyBtn');
+    const hBtn = this.byIdCached('sdHeavenlyBtn');
     if (hBtn) {
       hBtn.textContent = gp ? 'LB+RB: HEAVENLY' : 'R: HEAVENLY STRIKE';
       hBtn.classList.toggle('disabled', p.resolve < 1);
     }
-    const healBtn = document.getElementById('sdHealBtn');
+    const healBtn = this.byIdCached('sdHealBtn');
     if (healBtn) {
       healBtn.textContent = gp ? 'D-DN: HEAL' : 'H: HEAL';
       healBtn.classList.toggle('disabled', !p.canResolveHeal());

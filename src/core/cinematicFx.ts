@@ -6,6 +6,12 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { Pass, FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 
+const SRGB_TO_LINEAR_LUT = (() => {
+  const lut = new Float32Array(256);
+  for (let i = 0; i < 256; i++) lut[i] = Math.pow(i / 255, 2.2);
+  return lut;
+})();
+
 export type EnvPreset =
   | 'default'
   | 'hangar'
@@ -1219,9 +1225,9 @@ export class CinematicFX {
         for (let x = 0; x < w; x++) {
           const so = srcRow + x * 4;
           const dstO = dstRow + x * 4;
-          const lr = Math.pow(src[so] / 255, 2.2);
-          const lg = Math.pow(src[so + 1] / 255, 2.2);
-          const lb = Math.pow(src[so + 2] / 255, 2.2);
+          const lr = SRGB_TO_LINEAR_LUT[src[so]];
+          const lg = SRGB_TO_LINEAR_LUT[src[so + 1]];
+          const lb = SRGB_TO_LINEAR_LUT[src[so + 2]];
           const lum = 0.2126 * lr + 0.7152 * lg + 0.0722 * lb;
           const hdrBoost = lum > 0.52 ? 1.0 + Math.pow((lum - 0.52) / 0.48, 1.65) * 2.65 : 1.0;
           hdr[dstO] = lr * hdrBoost;

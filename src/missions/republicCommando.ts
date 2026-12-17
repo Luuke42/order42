@@ -786,9 +786,9 @@ export class RepublicCommandoMission {
   private flashlightTarget = new THREE.Object3D();
   private squadBeamLight = new THREE.SpotLight(0xdaf0ff, 0, 44, Math.PI * 0.20, 0.62, 1.3);
   private squadBeamTarget = new THREE.Object3D();
-  private muzzleLight = new THREE.PointLight(0x60e4ff, 0, 14, 1.5);
-  private envLight1 = new THREE.PointLight(0xff6b28, 0, 48, 1.35);
-  private envLight2 = new THREE.PointLight(0x52ff78, 0, 42, 1.4);
+  private muzzleLight!: THREE.PointLight;
+  private envLight1!: THREE.PointLight;
+  private envLight2!: THREE.PointLight;
 
   // Saved scene state to restore cleanly on exit
   private prevFogState: { color: number; density: number } = { color: 0xbcd3e6, density: 0.00045 };
@@ -971,7 +971,10 @@ export class RepublicCommandoMission {
     this.game.scene.add(this.worldGroup);
     this.game.scene.add(this.viewmodelGroup);
 
-    // Mount fixed lights permanently on scene (intensity 0 when inactive -> zero shader recompiles!)
+    // Mount fixed spotlights permanently on scene + borrow pooled PointLights (zero shader recompiles!)
+    this.envLight1 = this.game.borrowPointLight(0);
+    this.muzzleLight = this.game.borrowPointLight(1);
+    this.envLight2 = this.game.borrowPointLight(2);
     this.flashlight.castShadow = false;
     this.flashlightTarget.userData.isLightTarget = true;
     this.flashlight.target = this.flashlightTarget;
@@ -983,9 +986,6 @@ export class RepublicCommandoMission {
       this.flashlightTarget,
       this.squadBeamLight,
       this.squadBeamTarget,
-      this.muzzleLight,
-      this.envLight1,
-      this.envLight2,
     );
 
     this.buildViewmodel();
@@ -1096,6 +1096,14 @@ export class RepublicCommandoMission {
 
   enter(): void {
     this.active = true;
+    this.envLight1.distance = 48;
+    this.envLight1.decay = 1.35;
+    this.muzzleLight.distance = 14;
+    this.muzzleLight.decay = 1.5;
+    if (this.envLight2 !== this.envLight1 && this.envLight2 !== this.muzzleLight) {
+      this.envLight2.distance = 42;
+      this.envLight2.decay = 1.4;
+    }
     this.completed = false;
     this.failed = false;
     this.phase = 'intro';
@@ -5565,6 +5573,7 @@ export class RepublicCommandoMission {
     this.muzzleLight.color.setHex(this.attachment === 'anti_armor' ? 0xff9838 : 0x56eeff);
 
     // 4. Zone-Contextual Atmospheric Point Lights (always mounted, strictly modulate .intensity/.position/.color)
+    const canEnv2 = this.envLight2 !== this.envLight1 && this.envLight2 !== this.muzzleLight;
     if (this.phase === 'intro') {
       // Modulate envLight1 on AA flak bursts & envLight2 on LAAT/i green composite beam sweep (ZERO new lights!)
       if (this.introFlakFlashT > 0) {
@@ -5574,51 +5583,59 @@ export class RepublicCommandoMission {
       } else {
         this.envLight1.intensity = 0;
       }
-      if (this.introBeamActive) {
-        this.envLight2.color.setHex(0x42ff6c);
-        this.envLight2.position.copy(this.introBeamImpactPos);
-        this.envLight2.position.y += 1.5;
-        this.envLight2.intensity = 78 + Math.sin(t * 42) * 14;
-      } else {
-        this.envLight2.intensity = 0;
+      if (canEnv2) {
+        if (this.introBeamActive) {
+          this.envLight2.color.setHex(0x42ff6c);
+          this.envLight2.position.copy(this.introBeamImpactPos);
+          this.envLight2.position.y += 1.5;
+          this.envLight2.intensity = 78 + Math.sin(t * 42) * 14;
+        } else {
+          this.envLight2.intensity = 0;
+        }
       }
     } else if (this.phase === 'finale') {
       const pulse = 0.55 + 0.45 * Math.sin(t * 7.5);
       this.envLight1.color.setHex(0xff2814);
       this.envLight1.position.set(0, 12, -248);
       this.envLight1.intensity = 65 * pulse;
-      this.envLight2.color.setHex(0xff5228);
-      this.envLight2.position.set(0, 4, -252);
-      this.envLight2.intensity = 52;
+      if (canEnv2) {
+        this.envLight2.color.setHex(0xff5228);
+        this.envLight2.position.set(0, 4, -252);
+        this.envLight2.intensity = 52;
+      }
     } else if (this.zoneIndex === 0) {
       // Keep Zone 1 interior oppressive horror-dark; only faint distant fire flicker outside the cave mouth
       this.envLight1.color.setHex(0xff6b24);
       this.envLight1.position.set(this.laatCrashPos.x - 1.5, 3.2, this.laatCrashPos.z - 2.0);
       this.envLight1.intensity = 14 + Math.sin(t * 17) * 3;
-      this.envLight2.intensity = 0;
+      if (canEnv2) this.envLight2.intensity = 0;
     } else if (this.zoneIndex === 1) {
       // Zone 2 Breeding Catacombs: pitch-black horror darkness (only tiny eerie bioluminescent hint)
       this.envLight1.color.setHex(0x489a32);
       this.envLight1.position.set(0, 2.2, Math.min(-56, Math.max(-118, this.pos.z - 12)));
       this.envLight1.intensity = 3.2 + Math.sin(t * 3.1) * 0.8;
-      this.envLight2.intensity = 0;
+      if (canEnv2) this.envLight2.intensity = 0;
     } else if (this.zoneIndex === 2) {
       // Crimson magma abyss under the Foundry Bridge
       this.envLight1.color.setHex(0xff3814);
       this.envLight1.position.set(0, -4.5, Math.min(-132, Math.max(-182, this.pos.z)));
       this.envLight1.intensity = 46 + Math.sin(t * 5) * 8;
-      this.envLight2.color.setHex(0x48e8ff);
-      this.envLight2.position.set(0, 2.8, -185);
-      this.envLight2.intensity = this.blastDoorOpen ? 10 : 22;
+      if (canEnv2) {
+        this.envLight2.color.setHex(0x48e8ff);
+        this.envLight2.position.set(0, 2.8, -185);
+        this.envLight2.intensity = this.blastDoorOpen ? 10 : 22;
+      }
     } else {
       // Deep Hive Conduit Chamber glowing orange cores
       const firstAlive = this.conduits.find((c) => c.alive);
       this.envLight1.color.setHex(0xff5a18);
       this.envLight1.position.set(firstAlive ? firstAlive.pos.x : 0, 5.5, firstAlive ? firstAlive.pos.z : -220);
       this.envLight1.intensity = 48 + Math.sin(t * 6.5) * 9;
-      this.envLight2.color.setHex(0xff3418);
-      this.envLight2.position.set(0, 9.0, -214);
-      this.envLight2.intensity = 32;
+      if (canEnv2) {
+        this.envLight2.color.setHex(0xff3418);
+        this.envLight2.position.set(0, 9.0, -214);
+        this.envLight2.intensity = 32;
+      }
     }
   }
 

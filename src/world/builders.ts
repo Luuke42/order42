@@ -4439,7 +4439,7 @@ export class WorldBuilder {
       im.instanceMatrix.needsUpdate = true;
       if (im.instanceColor) im.instanceColor.needsUpdate = true;
       im.computeBoundingSphere();
-      im.castShadow = true;
+      im.castShadow = im !== rocks && im !== palmTrunks && im !== palmCrowns;
       im.receiveShadow = true;
       this.scene.add(im);
     }

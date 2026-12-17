@@ -1048,7 +1048,7 @@ class CapitalShip {
 
   readonly exitPosWorld = new THREE.Vector3();
   readonly exitDirWorld = new THREE.Vector3();
-  private readonly hangarCenterWorld = new THREE.Vector3();
+  readonly hangarCenterWorld = new THREE.Vector3();
 
   readonly subsystems: CapitalSubsystem[] = [];
   readonly localTurretMuzzles: THREE.Vector3[] = [];
@@ -1063,6 +1063,7 @@ class CapitalShip {
   reactorCore!: HangarReactorCoreTarget;
 
   private hangarLight!: THREE.PointLight;
+  private hangarLightWorldPos = new THREE.Vector3();
   zeroHangarLight() {
     if (this.hangarLight) this.hangarLight.intensity = 0;
   }
@@ -1199,9 +1200,7 @@ class CapitalShip {
     this.localToWorld(0, this.hangarFloorLocalY + 8.0, this.hangarMouthZ + 16.0, this.exitPosWorld);
     this.exitDirWorld.set(this.sinYaw, 0, this.cosYaw).normalize();
     this.localToWorld(0, this.hangarFloorLocalY + 9.0, this.hangarRearZ + 28.0, this.hangarCenterWorld);
-    if (this.hangarLight) {
-      this.localToWorld(0, this.hangarFloorLocalY + 13.5, this.hangarRearZ + 20.0, this.hangarLight.position);
-    }
+    this.localToWorld(0, this.hangarFloorLocalY + 13.5, this.hangarRearZ + 20.0, this.hangarLightWorldPos);
 
     if (this.blastDoor) this.blastDoor.syncWorldPos();
     if (this.reactorCore) this.reactorCore.syncWorldPos();
@@ -1942,10 +1941,9 @@ class CapitalShip {
       (destroyed) => this.handleReactorCoreHit(destroyed),
     );
 
-    // 10. Permanent scene-root Hangar Interior PointLight (visible=true forever, intensity=0 when far or inactive!)
-    this.hangarLight = new THREE.PointLight(isEmpire ? 0x88eeff : 0xffe4b8, 0, 92, 1.5);
-    this.localToWorld(0, floorY + 13.5, rearZ + 20.0, this.hangarLight.position);
-    this.game.scene.add(this.hangarLight);
+    // 10. Borrow shared scene-root Hangar Interior PointLight (zero extra scene lights!)
+    this.hangarLight = this.game.borrowPointLight(2);
+    this.localToWorld(0, floorY + 13.5, rearZ + 20.0, this.hangarLightWorldPos);
   }
 
   // --------------------------------------------------------------------------
@@ -2969,13 +2967,10 @@ class CapitalShip {
         this.reactorCore.coreColumnMat.opacity = 0.74 + 0.18 * Math.sin(t * 14 * dmgBoost);
       }
 
-      // Modulate permanent scene-root hangar interior PointLight intensity ONLY (never toggle .visible!)
+      // Sync shared pooled hangar interior PointLight strictly for the active nearby hangar
       const camNearHangar =
         this.sector.group.visible &&
         this.game.camera.position.distanceToSquared(this.hangarCenterWorld) < 165 * 165;
-      if (!camNearHangar) {
-        this.hangarLight.intensity = 0;
-      }
 
       // 20-Second Red Blinking Warning Lights & Meltdown Countdown!
       if (this.meltdownT > 0) {
@@ -2993,6 +2988,9 @@ class CapitalShip {
         this.fieldCurtainMat.opacity = 0.10 + 0.16 * sharp;
 
         if (camNearHangar) {
+          this.hangarLight.position.copy(this.hangarLightWorldPos);
+          this.hangarLight.distance = 92;
+          this.hangarLight.decay = 1.5;
           this.hangarLight.color.setHex(0xff1a22);
           this.hangarLight.intensity = 0.6 + 3.4 * sharp;
         }
@@ -3024,6 +3022,9 @@ class CapitalShip {
         // Normal crisp hangar & force-field illumination
         this.fieldCurtainMat.opacity = 0.12 + 0.03 * Math.sin(t * 3.5 + this.variantIdx);
         if (camNearHangar) {
+          this.hangarLight.position.copy(this.hangarLightWorldPos);
+          this.hangarLight.distance = 92;
+          this.hangarLight.decay = 1.5;
           this.hangarLight.color.setHex(this.faction === 'empire' ? 0x88eeff : 0xffe4b8);
           this.hangarLight.intensity = 2.4;
         }
@@ -4949,9 +4950,7 @@ export class SpaceSector {
   }
 
   zeroHangarLights() {
-    for (let i = 0; i < this.capitalShips.length; i++) {
-      this.capitalShips[i].zeroHangarLight();
-    }
+    this.game.borrowPointLight(2).intensity = 0;
   }
 
   updateEnvironment(altitude: number, dt: number, shipSpeed?: number, climbRate?: number) {
@@ -5093,7 +5092,31 @@ export class SpaceSector {
     if (dt <= 0) return;
 
     const t = this.game.time;
+    // Fast early-out when on foot on Meridian Isle / alternate modes and orbit battle is hidden
+    if (!this.group.visible) {
+      for (let i = 0; i < this.capitalShips.length; i++) {
+        if (this.capitalShips[i].meltdownT > 0) {
+          this.capitalShips[i].update(dt, t);
+        }
+      }
+      return;
+    }
+
     this.shieldRipples.update(dt);
+
+    // Zero shared hangar interior light only if camera is not near any alive capital ship hangar (and not in hyperspace)
+    const camPos = this.game.camera.position;
+    let anyNearHangar = false;
+    for (let i = 0; i < this.capitalShips.length; i++) {
+      const cap = this.capitalShips[i];
+      if (cap.alive && camPos.distanceToSquared(cap.hangarCenterWorld) < 165 * 165) {
+        anyNearHangar = true;
+        break;
+      }
+    }
+    if (!anyNearHangar && !this.game.hyperspace?.isInTunnel()) {
+      this.game.borrowPointLight(2).intensity = 0;
+    }
 
     // 1. Update ALL 4 Big Capital Ships (hangar lights, reactor rings, 20s meltdowns & explosions)
     for (let i = 0; i < this.capitalShips.length; i++) {

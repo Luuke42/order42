@@ -1795,12 +1795,18 @@ export class TythonBirdFlock {
   private readonly _p1 = new THREE.Vector3();
   private readonly _p2 = new THREE.Vector3();
 
-  update(dt: number, elapsed: number): void {
+  update(dt: number, elapsed: number, focusPos?: THREE.Vector3): void {
     const eps = 0.09;
     const blendStep = clamp(dt * 4.5, 0, 1);
+    const maxDistSq = 420 * 420;
 
     for (let i = 0; i < this.birds.length; i++) {
       const b = this.birds[i];
+      if (focusPos && b.center.distanceToSquared(focusPos) > maxDistSq) {
+        if (b.group.visible) b.group.visible = false;
+        continue;
+      }
+      if (!b.group.visible) b.group.visible = true;
       this.samplePath(b, elapsed, this._p0);
       this.samplePath(b, elapsed + eps, this._p1);
       this.samplePath(b, elapsed + eps * 2, this._p2);
@@ -2300,17 +2306,26 @@ export class TythonFishSchools {
     if (outTan.lengthSq() > 1e-6) outTan.normalize();
   }
 
-  update(dt: number, elapsed: number): void {
+  update(dt: number, elapsed: number, focusPos?: THREE.Vector3): void {
     if (this.sphereBody) {
       const sb = this.sphereBody;
       const waterR = sb.oceanRadius > 0 ? sb.oceanRadius : sb.radius;
+      const maxFishDistSq = 200 * 200;
       for (let si = 0; si < this.schools.length; si++) {
         const sc = this.schools[si];
         sc.pathT = (((sc.pathT + sc.speed * sc.dir * dt) % 1) + 1) % 1;
+        if (focusPos && sc.waypoints.length > 0 && sc.waypoints[0].distanceToSquared(focusPos) > maxFishDistSq) {
+          for (let k = 0; k < sc.fishIndices.length; k++) {
+            const root = this.fish[sc.fishIndices[k]].root;
+            if (root.visible) root.visible = false;
+          }
+          continue;
+        }
         const depthWave = 0.5 + 0.5 * Math.sin(elapsed * sc.depthFreq + sc.depthPhase);
         const schoolDepth = lerp(sc.minDepth, sc.maxDepth, depthWave);
         for (let k = 0; k < sc.fishIndices.length; k++) {
           const fa = this.fish[sc.fishIndices[k]];
+          if (!fa.root.visible) fa.root.visible = true;
           const tFish = sc.pathT + fa.offsetAlong * sc.dir;
           this.samplePolyline3D(sc.waypoints, tFish, this._pos, this._tan);
           this._sphFwd.copy(this._tan).multiplyScalar(sc.dir);
@@ -2780,6 +2795,11 @@ export class TythonStagHerd {
     for (let i = 0; i < this.stags.length; i++) {
       const s = this.stags[i];
       if (this.sphereBody) {
+        if (s.pos.distanceToSquared(threatPos) > 240 * 240) {
+          if (s.group.visible) s.group.visible = false;
+          continue;
+        }
+        if (!s.group.visible) s.group.visible = true;
         const sb = this.sphereBody;
         this._sUp.subVectors(s.pos, sb.center).normalize();
         surfaceBasis(this._sUp, this._sEast, this._sNorth);
