@@ -17,6 +17,48 @@ import {
 } from '../core/saberConfig';
 import { loadMaceSaberModel, Saber } from '../entities/humanoid';
 
+interface TythonRelicPreset {
+  id: string;
+  name: string;
+  note: string;
+  patch: Partial<SaberConfig>;
+}
+
+const TYTHON_POI_UNLOCKS_KEY = 'eo42_tython_poi_unlocks_v1';
+
+const TYTHON_RELIC_PRESETS: readonly TythonRelicPreset[] = [
+  {
+    id: 'venator_wreck',
+    name: 'Republic Gold Hilt',
+    note: 'Venator Wreck Force Echo relic',
+    patch: { hiltStyle: 'jedi_temple', materialFinish: 'electrum_gold', crystalColor: 'gold', sleeve: 'engraved' },
+  },
+  {
+    id: 'relay_spire',
+    name: 'Azure Signal Crystal',
+    note: 'Imperial Relay Force Echo relic',
+    patch: { crystalColor: 'cyan', switchPart: 'chron_toggle', materialFinish: 'beskar' },
+  },
+  {
+    id: 'lighthouse',
+    name: 'Seafoam Emitter',
+    note: 'Ancient Lighthouse Force Echo relic',
+    patch: { hiltStyle: 'katana_ronin', emitter: 'flared', crystalColor: 'cyan', materialFinish: 'chrome', pommel: 'ring_hook' },
+  },
+  {
+    id: 'stone_circle',
+    name: 'Emerald Harmony Crystal',
+    note: 'Je-daii Stone Circle Force Echo relic',
+    patch: { hiltStyle: 'whills_ancient', crystalColor: 'green', materialFinish: 'weathered_bronze', emitter: 'shroud' },
+  },
+  {
+    id: 'ashla_moon',
+    name: 'Ashla White Focus',
+    note: 'Moon Ashla Obelisk Force Echo relic',
+    patch: { hiltStyle: 'whills_ancient', crystalColor: 'white', materialFinish: 'chrome', bladeConfig: 'staff' },
+  },
+];
+
 /**
  * Jedi: Fallen Order style full-screen 3D Lightsaber Workbench.
  * Renders a dedicated 3-point warm workshop stage with a rotating holoprojector pedestal,
@@ -227,13 +269,40 @@ export class SaberWorkbench {
     return idx;
   }
 
+  private getUnlockedTythonRelics(): Set<string> {
+    try {
+      const raw = localStorage.getItem(TYTHON_POI_UNLOCKS_KEY);
+      if (!raw) return new Set();
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? new Set(parsed.filter((x): x is string => typeof x === 'string')) : new Set();
+    } catch {
+      return new Set();
+    }
+  }
+
   private equipButton(btn: HTMLButtonElement): void {
-    const key = btn.dataset.wbKey as keyof SaberConfig;
+    const key = btn.dataset.wbKey as keyof SaberConfig | 'relicPreset';
     const val = btn.dataset.wbVal as string;
     if (!key || !val) return;
     const btns = this.getPanelButtons();
     const bIdx = btns.indexOf(btn);
     if (bIdx >= 0) this.focusIdx = bIdx;
+
+    if (key === 'relicPreset') {
+      const relic = TYTHON_RELIC_PRESETS.find((r) => r.id === val);
+      if (!relic) return;
+      const next: SaberConfig = { ...this.cfg, ...relic.patch };
+      this.audio.init();
+      this.audio.saberOn();
+      if (!this.bladeLit) {
+        this.bladeLit = true;
+        this.syncIgniteButton();
+      }
+      const wanted = next.bladeConfig === 'staff' ? 2.85 : 2.15;
+      if (this.targetDist < wanted) this.targetDist = wanted;
+      this.applyConfig(next, true);
+      return;
+    }
 
     const next: SaberConfig = { ...this.cfg, [key]: val } as SaberConfig;
     // If user selects a modular part while on Mace Windu GLB, smoothly switch to Katana Ronin modular base
@@ -710,6 +779,13 @@ export class SaberWorkbench {
         ? '<div class="wbNote">Mace Windu canon GLB active. Selecting Emitter, Switch, Sleeve, or Pommel switches to modular assembly.</div>'
         : '';
 
+    const unlockedRelics = this.getUnlockedTythonRelics();
+    const relicPills = TYTHON_RELIC_PRESETS.map((r) =>
+      unlockedRelics.has(r.id)
+        ? `<button type="button" class="wbPill" data-wb-key="relicPreset" data-wb-val="${r.id}" title="${r.note}">${r.name}</button>`
+        : `<span class="wbPill" style="opacity:0.42;cursor:default" title="Discover on Tython to unlock">[Locked] ${r.name}</span>`,
+    ).join('');
+
     body.innerHTML =
       `<div class="wbSection"><div class="wbLabel">Kyber Crystal</div><div class="wbSwatches">${crystalSwatches}</div></div>` +
       section('Blade Configuration', 'bladeConfig', BLADE_CONFIGS, this.cfg.bladeConfig) +
@@ -719,7 +795,8 @@ export class SaberWorkbench {
       section('Emitter', 'emitter', EMITTER_PARTS, this.cfg.emitter) +
       section('Switch', 'switchPart', SWITCH_PARTS, this.cfg.switchPart) +
       section('Grip Sleeve', 'sleeve', SLEEVE_PARTS, this.cfg.sleeve) +
-      section('Pommel', 'pommel', POMMEL_PARTS, this.cfg.pommel);
+      section('Pommel', 'pommel', POMMEL_PARTS, this.cfg.pommel) +
+      `<div class="wbSection"><div class="wbLabel">Tython Force Echo Relics (${unlockedRelics.size}/${TYTHON_RELIC_PRESETS.length})</div><div class="wbGrid">${relicPills}</div></div>`;
 
     this.syncFocusVisual(false);
   }

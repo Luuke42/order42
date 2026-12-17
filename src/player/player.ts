@@ -1521,14 +1521,21 @@ export class Player {
     this.flashAttackCD = 1.4;
     this.flashStrikeT = 0.52;
     const f = this.forward;
-    const strikeCenter = this.pos.clone().addScaledVector(f, 4.2).setY(this.pos.y + 1.15);
-    this.flashStrikeOrigin.copy(this.pos).setY(this.pos.y + 1.2);
+    const sph = this.game.isInSphericalMode() && this.sphInit;
+    const up = this.upVec(_pUp).clone();
+    const strikeCenter = this.pos.clone().addScaledVector(f, 4.2).addScaledVector(up, 1.15);
+    this.flashStrikeOrigin.copy(this.pos).addScaledVector(up, 1.2);
     this.flashStrikeTargets = [];
 
     // Blazing forward lightning dash burst!
-    this.vel.x = f.x * 26;
-    this.vel.z = f.z * 26;
-    this.vel.y = Math.max(this.vel.y, 4.0);
+    if (sph) {
+      const vRad = this.vel.dot(up);
+      this.vel.copy(f).multiplyScalar(26).addScaledVector(up, Math.max(vRad, 4.0));
+    } else {
+      this.vel.x = f.x * 26;
+      this.vel.z = f.z * 26;
+      this.vel.y = Math.max(this.vel.y, 4.0);
+    }
     this.avatar.oneShot('Spell_Simple_Shoot', { timeScale: 2.2 });
 
     // Chain lightning into nearby enemies (115 dmg = instant 1-hit KO + immediate ragdoll launch on standard Stormtroopers!)
@@ -1537,13 +1544,15 @@ export class Player {
       if (!e.alive) continue;
       const dist = e.pos.distanceTo(strikeCenter);
       if (dist < 14.0) {
-        const kb = _d.copy(e.pos).sub(this.pos).setY(0);
+        const kb = _d.copy(e.pos).sub(this.pos);
+        kb.addScaledVector(up, -kb.dot(up));
         if (kb.lengthSq() < 0.01) kb.copy(f);
-        kb.normalize().multiplyScalar(19).setY(7.2);
+        kb.normalize().multiplyScalar(19).addScaledVector(up, 7.2);
         e.damage(115, this.pos);
         e.knockback(kb);
-        this.flashStrikeTargets.push(e.pos.clone().setY(e.pos.y + 1.1));
-        this.game.fx.burst(e.pos.clone().setY(e.pos.y + 1.1), 0xffe860, 30, 10, { life: 0.45, gravity: 4 });
+        const eTop = e.pos.clone().addScaledVector(up, 1.1);
+        this.flashStrikeTargets.push(eTop);
+        this.game.fx.burst(eTop, 0xffe860, 30, 10, { life: 0.45, gravity: 4 });
         hits++;
       }
     }
@@ -1557,22 +1566,49 @@ export class Player {
       for (const pr of props) {
         const d = pr.pos.distanceTo(strikeCenter);
         if (d < 13) {
-          pr.vel.copy(pr.pos).sub(this.pos).setY(0.45).normalize().multiplyScalar(22);
+          pr.vel.copy(pr.pos).sub(this.pos).addScaledVector(up, 0.45).normalize().multiplyScalar(22);
           pr.thrown = true;
         }
       }
     }
     // Fill remaining lightning arcs with dramatic radial thunderbolts hitting the ground ahead
-    while (this.flashStrikeTargets.length < this.flashStrikeBolts.length) {
-      const ang = this.yaw + (Math.random() - 0.5) * 1.9;
-      const dist = 4.5 + Math.random() * 8.5;
-      const gx = this.pos.x + Math.sin(ang) * dist;
-      const gz = this.pos.z + Math.cos(ang) * dist;
-      const gy = this.game.phys.floorAt(gx, gz) + 0.15;
-      this.flashStrikeTargets.push(new THREE.Vector3(gx, gy, gz));
+    if (sph) {
+      const rht = _pTmp.crossVectors(f, up);
+      if (rht.lengthSq() < 1e-6) rht.set(1, 0, 0);
+      else rht.normalize();
+      while (this.flashStrikeTargets.length < this.flashStrikeBolts.length) {
+        const relAng = (Math.random() - 0.5) * 1.9;
+        const dist = 4.5 + Math.random() * 8.5;
+        const pt = this.pos
+          .clone()
+          .addScaledVector(f, Math.cos(relAng) * dist)
+          .addScaledVector(rht, Math.sin(relAng) * dist);
+        const bDom = resolveDominantSphericalBody(pt, this.game.activeSphericalBodies, _pDomRes);
+        if (bDom) {
+          pt.copy(bDom.body.center).addScaledVector(bDom.up, bDom.walkableR + 0.15);
+        }
+        this.flashStrikeTargets.push(pt);
+      }
+      const rDom = resolveDominantSphericalBody(strikeCenter, this.game.activeSphericalBodies, _pDomRes);
+      if (rDom) {
+        this.flashShockRing.position.copy(rDom.body.center).addScaledVector(rDom.up, rDom.walkableR + 0.14);
+        quatFromUpForward(rDom.up, f, _pQuat);
+        this.flashShockRing.quaternion.copy(_pQuat);
+      } else {
+        this.flashShockRing.position.copy(strikeCenter);
+      }
+    } else {
+      while (this.flashStrikeTargets.length < this.flashStrikeBolts.length) {
+        const ang = this.yaw + (Math.random() - 0.5) * 1.9;
+        const dist = 4.5 + Math.random() * 8.5;
+        const gx = this.pos.x + Math.sin(ang) * dist;
+        const gz = this.pos.z + Math.cos(ang) * dist;
+        const gy = this.game.phys.floorAt(gx, gz) + 0.15;
+        this.flashStrikeTargets.push(new THREE.Vector3(gx, gy, gz));
+      }
+      this.flashShockRing.position.set(strikeCenter.x, this.game.phys.floorAt(strikeCenter.x, strikeCenter.z) + 0.14, strikeCenter.z);
+      this.flashShockRing.quaternion.identity();
     }
-
-    this.flashShockRing.position.set(strikeCenter.x, this.game.phys.floorAt(strikeCenter.x, strikeCenter.z) + 0.14, strikeCenter.z);
     this.flashShockRing.scale.setScalar(0.8);
     this.flashShockRing.visible = true;
 
@@ -3146,27 +3182,43 @@ export class Player {
       const moveDir = _a.copy(tip).sub(prev);
       if (moveDir.lengthSq() < 1e-4) moveDir.copy(this.forward);
       else moveDir.normalize();
-      const g = this.game.phys.ground(tip.x, tip.z, tip.y + 0.8, _g);
-      if (tip.y <= g.h + 0.24) {
+      const emitScorch = (
+        hitP: THREE.Vector3,
+        norm: THREE.Vector3,
+        width: number,
+        lifeSec: number,
+        burstPos: THREE.Vector3,
+        col: number,
+        count: number,
+        speed: number,
+        fxLife: number,
+      ) => {
+        if (this.game.scorch.stamp(hitP, norm, moveDir, width, lifeSec)) {
+          this.game.fx.burst(burstPos, col, count, speed, { life: fxLife });
+          if (this.scorchAudioCD <= 0) {
+            this.scorchAudioCD = 0.12;
+            (this.game.audio as unknown as { scorchTick?: () => void }).scorchTick?.();
+          }
+        }
+      };
+
+      const isSph = this.game.isInSphericalMode();
+      const dom = isSph ? resolveDominantSphericalBody(tip, this.game.activeSphericalBodies, _pDomRes) : null;
+      const g = !isSph ? this.game.phys.ground(tip.x, tip.z, tip.y + 0.8, _g) : null;
+
+      if (dom && dom.dist <= dom.walkableR + 0.24) {
+        const hitP = _b.copy(dom.body.center).addScaledVector(dom.up, dom.walkableR + 0.01);
+        emitScorch(hitP, dom.up, 0.24, 0.68, hitP.clone().addScaledVector(dom.up, 0.05), 0xffa848, 4, 4.2, 0.26);
+      } else if (g && tip.y <= g.h + 0.24) {
         const hitP = _b.set(tip.x, g.h + 0.01, tip.z);
-        if (this.game.scorch.stamp(hitP, g.normal, moveDir, 0.24, 0.68)) {
-          this.game.fx.burst(hitP.clone().setY(g.h + 0.06), 0xffa848, 4, 4.2, { life: 0.26 });
-          if (this.scorchAudioCD <= 0) {
-            this.scorchAudioCD = 0.12;
-            (this.game.audio as unknown as { scorchTick?: () => void }).scorchTick?.();
-          }
-        }
+        emitScorch(hitP, g.normal, 0.24, 0.68, hitP.clone().setY(g.h + 0.06), 0xffa848, 4, 4.2, 0.26);
       } else if (this.game.phys.insideOBB(tip, 0.14)) {
-        const wallNorm = _b.copy(this.bladeA).sub(tip).setY(0);
-        if (wallNorm.lengthSq() > 1e-4) wallNorm.normalize(); else wallNorm.set(0, 1, 0);
+        const upV = this.upVec(_pUp);
+        const wallNorm = _b.copy(this.bladeA).sub(tip);
+        wallNorm.addScaledVector(upV, -wallNorm.dot(upV));
+        if (wallNorm.lengthSq() > 1e-4) wallNorm.normalize(); else wallNorm.copy(upV);
         const surfP = tip.clone().addScaledVector(wallNorm, 0.16);
-        if (this.game.scorch.stamp(surfP, wallNorm, moveDir, 0.22, 0.64)) {
-          this.game.fx.burst(surfP, 0xffb452, 5, 4.5, { life: 0.28 });
-          if (this.scorchAudioCD <= 0) {
-            this.scorchAudioCD = 0.12;
-            (this.game.audio as unknown as { scorchTick?: () => void }).scorchTick?.();
-          }
-        }
+        emitScorch(surfP, wallNorm, 0.22, 0.64, surfP, 0xffb452, 5, 4.5, 0.28);
       } else {
         const props = (this.game.world as { forceProps?: ForceProp[] }).forceProps;
         if (props) {
@@ -3175,16 +3227,11 @@ export class Player {
             const d2 = tip.distanceToSquared(pr.pos);
             const r = pr.radius + 0.22;
             if (d2 < r * r) {
+              const upV = this.upVec(_pUp);
               const n = _b.copy(tip).sub(pr.pos);
-              if (n.lengthSq() > 1e-4) n.normalize(); else n.set(0, 1, 0);
+              if (n.lengthSq() > 1e-4) n.normalize(); else n.copy(upV);
               const surfP = pr.pos.clone().addScaledVector(n, pr.radius + 0.02);
-              if (this.game.scorch.stamp(surfP, n, moveDir, 0.20, 0.52)) {
-                this.game.fx.burst(surfP, 0xffb452, 5, 4.5, { life: 0.26 });
-                if (this.scorchAudioCD <= 0) {
-                  this.scorchAudioCD = 0.12;
-                  (this.game.audio as unknown as { scorchTick?: () => void }).scorchTick?.();
-                }
-              }
+              emitScorch(surfP, n, 0.20, 0.52, surfP, 0xffb452, 5, 4.5, 0.26);
               break;
             }
           }

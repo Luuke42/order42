@@ -4598,6 +4598,10 @@ export class TythonWorld {
       if (!this.progress.sithTempleDone && p.pos.distanceTo(TYTHON_SITH_TEMPLE_POS) < 9.5) {
         return `Press <b>${btn}</b> - Inspect Grand Admiral Thrawn Hologram Transmission`;
       }
+      // Whills Sanctuary fallback interaction when all 3 pillars are aligned
+      if (!this.progress.whillsTempleDone && this.whillsPillars.every((x) => x.aligned) && p.pos.distanceTo(TYTHON_WHILLS_TEMPLE_POS) < 18) {
+        return `Press <b>${btn}</b> - Commune with the Whills Lorekeeper Echo`;
+      }
       // AT-AT Boss Phase 2: Force-Unleashed Force Grab Struggle!
       if (this.atatState === 'phase2_grab' && p.pos.distanceTo(this.atatPos) < 60) {
         const pct = Math.round(this.atatStrugglePct);
@@ -4846,7 +4850,7 @@ export class TythonWorld {
     return {
       stageTag: `CAMPAIGN COMPLETE // TYTHON FREE-ROAM (BASE TIER ${tier}/7)`,
       title: 'Master of the Whills - Tython Free-Roam',
-      detail: `Acts I - IV Cleared | Towns: ${townsDone}/3 | Podrace: ${this.progress.podraceDone ? 'Cleared' : 'Ready'} | Fly all unlocked Rebel ships & explore Tython freely!`,
+      detail: `Acts I - IV Cleared | Towns: ${townsDone}/${this.towns.length} | Podrace: ${this.progress.podraceDone ? 'Cleared' : 'Ready'} | Fly all unlocked Rebel ships & explore Tython freely!`,
       waypoint: null,
       completed: true,
     };
@@ -4861,6 +4865,7 @@ export class TythonWorld {
       id: 'tython_first_temple_arm',
       location: 'TYTHON // FIRST TEMPLE OF THE JEDI',
       startId: 'salvage',
+      mandatory: true,
       nodes: {
         salvage: {
           id: 'salvage',
@@ -4949,14 +4954,13 @@ export class TythonWorld {
   }
 
   private openFirstTemplePostDuelDialogue(): void {
-    this.firstTempleStage = 'done';
-    this.progress.firstTempleDone = true;
     this.game.input.exitLock();
 
     const tree: DialogueTree = {
       id: 'tython_first_temple_choice',
       location: 'TYTHON // FIRST TEMPLE COURTYARD',
       startId: 'yield',
+      mandatory: true,
       nodes: {
         yield: {
           id: 'yield',
@@ -4989,6 +4993,8 @@ export class TythonWorld {
         },
       },
       onComplete: () => {
+        this.firstTempleStage = 'done';
+        this.progress.firstTempleDone = true;
         this.announceRebelBaseUpgrade();
         this.onMilestoneSaved?.(6, 'First Temple Complete - ARC-170 Unlocked at Rebel Base!');
       },
@@ -5004,6 +5010,7 @@ export class TythonWorld {
       id: 'tython_sith_temple_thrawn',
       location: 'TYTHON // ANCIENT SITH TEMPLE HOLOTABLE',
       startId: 'holo',
+      mandatory: true,
       nodes: {
         holo: {
           id: 'holo',
@@ -5055,6 +5062,7 @@ export class TythonWorld {
       id: 'tython_whills_sanctuary',
       location: 'TYTHON // WHILLS SANCTUARY TEMPLE',
       startId: 'lore',
+      mandatory: true,
       nodes: {
         lore: {
           id: 'lore',
@@ -5570,6 +5578,17 @@ export class TythonWorld {
           1.0,
         );
       }
+    }
+    if (
+      !this.progress.whillsTempleDone &&
+      !this.whillsDialogueOpened &&
+      !isDialogueOpen() &&
+      p.mode === 'foot' &&
+      this.whillsPillars.every((x) => x.aligned) &&
+      distWhills < 18 &&
+      (interactPressed || distWhills < 9.0)
+    ) {
+      this.openWhillsSanctuaryDialogue();
     }
 
     // 5. Wildlife (Soaring Birds, Swimming/Breaching Fish & Sculpted Stags) + AOTC Phase I Clone Guards

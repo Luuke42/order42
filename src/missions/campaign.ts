@@ -2261,6 +2261,7 @@ export class EscapeOrderCampaign {
       id: 'campaign_act1_clone_captain',
       location: 'CORUSCANT LEVEL 1313 // LANDING BAY BULKHEAD',
       startId: 'confront',
+      mandatory: true,
       nodes: {
         confront: {
           id: 'confront',
@@ -2344,6 +2345,7 @@ export class EscapeOrderCampaign {
       id: 'campaign_act2_shadow_master',
       location: 'ICE MOON CREVASSE // PURIFIED KYBER VISION',
       startId: 'vision',
+      mandatory: true,
       nodes: {
         vision: {
           id: 'vision',
