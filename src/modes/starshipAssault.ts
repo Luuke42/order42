@@ -3295,8 +3295,8 @@ export class StarshipAssaultMode {
     scale: number;
     shieldObj: AssaultObjective;
     bridgeObj: AssaultObjective;
-    bridgeShieldMesh: THREE.Mesh;
-    bridgeShieldMat: THREE.MeshBasicMaterial;
+    bridgeShieldMesh?: THREE.Mesh | null;
+    bridgeShieldMat?: THREE.MeshBasicMaterial | null;
     shieldFlashT: number;
     shieldToastMsg: string;
     dying: boolean;
@@ -3557,8 +3557,8 @@ export class StarshipAssaultMode {
     basePos: THREE.Vector3;
     baseYaw: number;
     coreBasePos: THREE.Vector3;
-    shieldMesh: THREE.Mesh;
-    shieldMat: THREE.MeshBasicMaterial;
+    shieldMesh?: THREE.Mesh | null;
+    shieldMat?: THREE.MeshBasicMaterial | null;
     shieldFlashT: number;
     dying: boolean;
     deathT: number;
@@ -3573,22 +3573,16 @@ export class StarshipAssaultMode {
   // Battle of Endor: Executor Super Star Destroyer dynamic refs
   private endorSkyboxGroup: THREE.Group | null = null;
   private endorExecutorRoot: THREE.Group | null = null;
-  private endorExecutorBasePos = new THREE.Vector3(0, 40, -180);
-  private endorExecutorScale = 3.22;
+  private endorExecutorBasePos = new THREE.Vector3(0, -40, -680);
+  private endorExecutorScale = 7.4;
   private endorExecutorDying = false;
   private endorExecutorDeathT = 0;
   private endorExecutorBlastAcc = 0;
   private endorExecutorSmokeAcc = 0;
   private endorShieldDomeObjs: AssaultObjective[] = [];
-  private endorShieldDomeCages: THREE.Mesh[] = [];
-  private endorShieldDomeCageMats: THREE.MeshBasicMaterial[] = [];
   private endorBridgeObj: AssaultObjective | null = null;
-  private endorBridgeShieldMesh: THREE.Mesh | null = null;
-  private endorBridgeShieldMat: THREE.MeshBasicMaterial | null = null;
   private endorBridgeShieldFlashT = 0;
   private endorBridgeShieldToastCD = 0;
-  private endorBridgeVulnGroup: THREE.Group | null = null;
-  private endorBridgeVulnMat: THREE.MeshBasicMaterial | null = null;
   private endorTurretBaseInst: THREE.InstancedMesh | null = null;
   private endorTurretHeadInst: THREE.InstancedMesh | null = null;
   private endorTurretBarrelInst: THREE.InstancedMesh | null = null;
@@ -3605,14 +3599,38 @@ export class StarshipAssaultMode {
   private endorBatteryObjs: AssaultObjective[] = [];
   private endorRebelShipPos: THREE.Vector3[] = [];
   private endorImperialEscortPos: THREE.Vector3[] = [];
+  private endorRebelCapitals: {
+    name: string;
+    modelKey: 'homeone' | 'nebulonb' | 'mc40' | 'gr75';
+    group: THREE.Group;
+    pos: THREE.Vector3;
+    alive: boolean;
+    objRef: AssaultObjective | null;
+    scale: number;
+    major: boolean;
+  }[] = [];
   private endorBroadsideCD = 0;
   private endorTurboAudioCD = 0;
   private endorDsBeamGroup: THREE.Group | null = null;
+  private endorDsBeamOuter: THREE.Mesh | null = null;
+  private endorDsBeamCore: THREE.Mesh | null = null;
   private endorDsBeamMat: THREE.MeshBasicMaterial | null = null;
+  private endorDsBeamCoreMat: THREE.MeshBasicMaterial | null = null;
+  private endorDsTribGroup: THREE.Group | null = null;
+  private endorDsTribMat: THREE.MeshBasicMaterial | null = null;
   private endorDsChargeSprite: THREE.Sprite | null = null;
+  private endorDsImpactSprite: THREE.Sprite | null = null;
+  private endorDsDishChargeUniform: { value: number } | null = null;
+  private endorDsFocalOffset = new THREE.Vector3();
   private endorDsBeamState: 'idle' | 'charge' | 'fire' = 'idle';
-  private endorDsBeamT = 7.5;
+  private endorDsBeamT = 10.0;
   private endorDsBeamDur = 0;
+  private endorDsCapitalTimer = 120.0;
+  private endorDsTargetKind: 'fighter' | 'capital' = 'fighter';
+  private endorDsTargetFighter: AssaultAIFighter | null = null;
+  private endorDsTargetCapitalIdx = -1;
+  private endorDsTargetPos = new THREE.Vector3();
+  private endorDsImpactDone = false;
 
   // Shared 36-fighter pool & 2-draw-call instanced visual bolt pool
   private escortSfoilSoundPlayed = false;
@@ -5044,7 +5062,7 @@ export class StarshipAssaultMode {
   private getArenaMaxY(y: number): number {
     if (this.mapId === 'scarif') return y > 1250 ? 3480 : 620;
     if (this.mapId === 'lucrehulk_dock') return 2550;
-    if (this.mapId === 'endor_executor') return 2200;
+    if (this.mapId === 'endor_executor') return 2600;
     if (this.mapId === 'coruscant') return 710;
     if (this.mapId === 'death_star') return 490;
     if (this.mapId === 'cloud_city') return 460;
@@ -5126,6 +5144,7 @@ export class StarshipAssaultMode {
     yaw: number,
     era?: AssaultEra,
     numZSlices = 8,
+    aliveCheck?: () => boolean,
   ): void {
     shipRoot.updateMatrixWorld(true);
     const origin = new THREE.Vector3();
@@ -5462,6 +5481,7 @@ export class StarshipAssaultMode {
         lockPosY,
         lockNegZ,
         lockPosZ,
+        ...(aliveCheck ? { aliveCheck } : {}),
       });
     }
   }
@@ -5633,8 +5653,8 @@ export class StarshipAssaultMode {
           : { x: 260, y: 420, z: -2750, yaw: 0 };
       case 'endor_executor':
         return isAlliance
-          ? { x: -240, y: 310, z: 2280, yaw: Math.PI }
-          : { x: 240, y: 310, z: -2150, yaw: 0 };
+          ? { x: -380, y: 420, z: 3250, yaw: Math.PI }
+          : { x: 420, y: 460, z: -3450, yaw: 0 };
     }
   }
 
@@ -5902,7 +5922,7 @@ export class StarshipAssaultMode {
       this.mapId === 'lucrehulk_dock'
         ? 3800
         : this.mapId === 'endor_executor'
-          ? 3200
+          ? 4600
           : this.mapId === 'scarif'
             ? 3400
             : this.mapId === 'death_star'
@@ -5921,9 +5941,9 @@ export class StarshipAssaultMode {
       _m4.lookAt(_v2.set(0, 0, 0), _v1.negate(), _upAxis);
       ship.q.slerp(_q1.setFromRotationMatrix(_m4), 1 - Math.exp(-2.2 * dt));
     }
-    const maxAlt = this.mapId === 'scarif' ? 3750 : this.mapId === 'lucrehulk_dock' ? 2600 : this.mapId === 'endor_executor' ? 2200 : this.mapId === 'death_star' ? 920 : this.mapId === 'hoth' ? 780 : 680;
+    const maxAlt = this.mapId === 'scarif' ? 3750 : this.mapId === 'lucrehulk_dock' ? 2600 : this.mapId === 'endor_executor' ? 2600 : this.mapId === 'death_star' ? 920 : this.mapId === 'hoth' ? 780 : 680;
     if (this.mapId === 'coruscant' || this.mapId === 'lucrehulk_dock' || this.mapId === 'endor_executor') {
-      const minFloorY = this.mapId === 'lucrehulk_dock' || this.mapId === 'endor_executor' ? -1200 : -220;
+      const minFloorY = this.mapId === 'lucrehulk_dock' ? -1200 : this.mapId === 'endor_executor' ? -1400 : -220;
       if (py < minFloorY) ship.pos.y = lerp(py, minFloorY + 5, Math.min(1, dt * 3));
       else if (py > maxAlt) ship.pos.y = lerp(py, maxAlt - 5, Math.min(1, dt * 3));
     } else if (this.mapId === 'cloud_city') {
@@ -6044,8 +6064,10 @@ export class StarshipAssaultMode {
         const t = this.lucrehulkDockTiers[i];
         if (t.coreObj === obj) {
           t.shieldFlashT = 0.42;
-          t.shieldMat.color.setHex(0xd8ffff);
-          t.shieldMat.opacity = 0.88;
+          if (t.shieldMat) {
+            t.shieldMat.color.setHex(0xd8ffff);
+            t.shieldMat.opacity = 0.88;
+          }
           break;
         }
       }
@@ -6063,8 +6085,10 @@ export class StarshipAssaultMode {
         const fs = this.coruscantHeroFlagships[i];
         if (fs.bridgeObj === obj) {
           fs.shieldFlashT = 0.42;
-          fs.bridgeShieldMat.color.setHex(0xd8ffff);
-          fs.bridgeShieldMat.opacity = 0.88;
+          if (fs.bridgeShieldMat) {
+            fs.bridgeShieldMat.color.setHex(0xd8ffff);
+            fs.bridgeShieldMat.opacity = 0.88;
+          }
           msg = fs.shieldToastMsg;
           break;
         }
@@ -6727,9 +6751,11 @@ export class StarshipAssaultMode {
         fs.shipGroup.position.copy(fs.basePos);
         fs.shipGroup.rotation.set(0, fs.baseYaw, 0);
         fs.shipGroup.updateMatrixWorld(true);
-        fs.bridgeShieldMesh.visible = true;
-        fs.bridgeShieldMat.color.setHex(0x4ef2ff);
-        fs.bridgeShieldMat.opacity = 0.34;
+        if (fs.bridgeShieldMesh) fs.bridgeShieldMesh.visible = true;
+        if (fs.bridgeShieldMat) {
+          fs.bridgeShieldMat.color.setHex(0x4ef2ff);
+          fs.bridgeShieldMat.opacity = 0.34;
+        }
       }
     }
 
@@ -6880,9 +6906,11 @@ export class StarshipAssaultMode {
         t.shipGroup.rotation.set(0, t.baseYaw, 0);
         t.shipGroup.updateMatrixWorld(true);
         t.coreObjGroup.position.copy(t.coreBasePos);
-        t.shieldMesh.visible = true;
-        t.shieldMat.color.setHex(0x4ef2ff);
-        t.shieldMat.opacity = 0.34;
+        if (t.shieldMesh) t.shieldMesh.visible = true;
+        if (t.shieldMat) {
+          t.shieldMat.color.setHex(0x4ef2ff);
+          t.shieldMat.opacity = 0.34;
+        }
       }
     }
     if (mapId === 'endor_executor') {
@@ -6895,38 +6923,30 @@ export class StarshipAssaultMode {
       this.endorBroadsideCD = 0.22;
       this.endorTurboAudioCD = 0;
       this.endorDsBeamState = 'idle';
-      this.endorDsBeamT = 6.5;
+      this.endorDsBeamT = 10.0;
       this.endorDsBeamDur = 0;
+      this.endorDsCapitalTimer = 120.0;
+      this.endorDsTargetKind = 'fighter';
+      this.endorDsTargetFighter = null;
+      this.endorDsTargetCapitalIdx = -1;
+      this.endorDsImpactDone = false;
       if (this.endorExecutorRoot) {
         this.endorExecutorRoot.position.copy(this.endorExecutorBasePos);
         this.endorExecutorRoot.rotation.set(0, 0, 0);
         this.endorExecutorRoot.updateMatrixWorld(true);
       }
-      if (this.endorBridgeShieldMesh) this.endorBridgeShieldMesh.visible = true;
-      if (this.endorBridgeShieldMat) {
-        this.endorBridgeShieldMat.color.setHex(0x4ef2ff);
-        this.endorBridgeShieldMat.opacity = 0.34;
-      }
-      if (this.endorBridgeVulnGroup) this.endorBridgeVulnGroup.visible = false;
-      for (let i = 0; i < this.endorShieldDomeCages.length; i++) {
-        this.endorShieldDomeCages[i].visible = true;
-      }
-      for (let i = 0; i < this.endorShieldDomeCageMats.length; i++) {
-        this.endorShieldDomeCageMats[i].color.setHex(0x4ef2ff);
-        this.endorShieldDomeCageMats[i].opacity = 0.72;
-      }
-      for (let i = 0; i < this.endorShieldDomeObjs.length; i++) {
-        for (const gm of this.endorShieldDomeObjs[i].glowMats) {
-          gm.color.setHex(0x52f2ff);
-        }
-      }
-      for (let i = 0; i < this.endorBatteryObjs.length; i++) {
-        for (const gm of this.endorBatteryObjs[i].glowMats) {
-          gm.color.setHex(0x3eff72);
-        }
-      }
       if (this.endorDsBeamGroup) this.endorDsBeamGroup.visible = false;
+      if (this.endorDsTribGroup) this.endorDsTribGroup.visible = false;
       if (this.endorDsChargeSprite) this.endorDsChargeSprite.visible = false;
+      if (this.endorDsImpactSprite) this.endorDsImpactSprite.visible = false;
+      if (this.endorDsDishChargeUniform) this.endorDsDishChargeUniform.value = 0;
+      this.endorRebelShipPos.length = 0;
+      for (let i = 0; i < this.endorRebelCapitals.length; i++) {
+        const cap = this.endorRebelCapitals[i];
+        cap.alive = true;
+        cap.group.visible = true;
+        this.endorRebelShipPos.push(cap.pos);
+      }
       for (let i = 0; i < this.endorTurrets.length; i++) {
         const t = this.endorTurrets[i];
         t.alive = true;
@@ -7680,7 +7700,6 @@ export class StarshipAssaultMode {
     const domeGlowMats: THREE.MeshBasicMaterial[] = [];
     let domeLocalPos = new THREE.Vector3(0, 100.5, -112);
     let bridgeLocalPos = new THREE.Vector3(0, 81.5, -112);
-    let bridgeBeaconPos = new THREE.Vector3(0, 81.5, -100.2);
 
     const fotgIsd = cloneFotgModel('isd');
     if (fotgIsd) {
@@ -7696,7 +7715,6 @@ export class StarshipAssaultMode {
       // Keep movie-accurate FotG ISD bridge domes & command deck completely free of solid debug primitives (HUD draws crisp 2D reticles!)
       domeLocalPos.set(0, 70.5, -113);
       bridgeLocalPos.set(0, 56.5, -108);
-      bridgeBeaconPos.set(0, 56.5, -99.5);
     } else {
       // PBR procedural Imperial Star Destroyer fallback
       const hullNorm = getImperialHullNormalTexture();
@@ -7842,15 +7860,10 @@ export class StarshipAssaultMode {
       for (const s of [-1, 1]) {
         const stalk = new THREE.Mesh(new THREE.CylinderGeometry(2.4, 3.4, 8.5, 8), darkMetal);
         stalk.position.set(s * 20, 92.5, -112);
-        const domeGlow = new THREE.MeshBasicMaterial({ color: 0x52ff78 });
         const dome = new THREE.Mesh(domeGeo, hullMid);
         dome.position.set(s * 20, 100.5, -112);
-        const ring = new THREE.Mesh(new THREE.TorusGeometry(9.8, 0.95, 6, 18), domeGlow);
-        ring.rotation.x = Math.PI / 2;
-        dome.add(ring);
         sd.add(stalk, dome);
         domeCoreMeshes.push(dome);
-        domeGlowMats.push(domeGlow);
       }
 
       const engineSpecs: [number, number, number, number][] = [
@@ -7886,22 +7899,6 @@ export class StarshipAssaultMode {
 
     // Register 2 destructible objectives per Star Destroyer: Shield Domes & Command Bridge
     const isHeroFlagship = name === 'ISD Devastator';
-    let heroBridgeShieldMesh: THREE.Mesh | null = null;
-    let heroBridgeShieldMat: THREE.MeshBasicMaterial | null = null;
-    if (isHeroFlagship) {
-      heroBridgeShieldMat = new THREE.MeshBasicMaterial({
-        color: 0x4ef2ff,
-        transparent: true,
-        opacity: 0.34,
-        wireframe: true,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      });
-      heroBridgeShieldMesh = new THREE.Mesh(new THREE.SphereGeometry(24, 16, 12), heroBridgeShieldMat);
-      heroBridgeShieldMesh.position.copy(bridgeLocalPos);
-      heroBridgeShieldMesh.scale.set(1.25, 0.72, 0.95);
-      sd.add(heroBridgeShieldMesh);
-    }
 
     const domeWorldPos = domeLocalPos.clone().applyMatrix4(sd.matrixWorld);
     const shieldObj = this.createObjective(
@@ -7926,14 +7923,6 @@ export class StarshipAssaultMode {
     const bridgeWorldPos = bridgeLocalPos.clone().applyMatrix4(sd.matrixWorld);
     const bridgeMeshes: THREE.Mesh[] = [];
     const bridgeMats: THREE.MeshBasicMaterial[] = [];
-    if (!fotgIsd) {
-      const bridgeCoreGlow = new THREE.MeshBasicMaterial({ color: 0x52ff78 });
-      const bridgeBeacon = new THREE.Mesh(new THREE.BoxGeometry(44, 3.6, 2.4), bridgeCoreGlow);
-      bridgeBeacon.position.copy(bridgeBeaconPos);
-      sd.add(bridgeBeacon);
-      bridgeMeshes.push(bridgeBeacon);
-      bridgeMats.push(bridgeCoreGlow);
-    }
     const bridgeObj = this.createObjective(
       'coruscant',
       `${name}-bridge`,
@@ -7953,7 +7942,7 @@ export class StarshipAssaultMode {
       'gcw',
       isHeroFlagship ? 12 : 5,
     );
-    if (isHeroFlagship && heroBridgeShieldMesh && heroBridgeShieldMat) {
+    if (isHeroFlagship) {
       this.coruscantHeroFlagships.push({
         name,
         era: 'gcw',
@@ -7963,8 +7952,6 @@ export class StarshipAssaultMode {
         scale: S,
         shieldObj,
         bridgeObj,
-        bridgeShieldMesh: heroBridgeShieldMesh,
-        bridgeShieldMat: heroBridgeShieldMat,
         shieldFlashT: 0,
         shieldToastMsg: 'DESTROY BRIDGE SHIELD DOMES FIRST!',
         dying: false,
@@ -8162,22 +8149,6 @@ export class StarshipAssaultMode {
 
     // Register 2 Alliance objectives (when player is Empire): Shield Pod & Command Blister
     const isHeroFlagship = name === 'MC80 Home One';
-    let heroBridgeShieldMesh: THREE.Mesh | null = null;
-    let heroBridgeShieldMat: THREE.MeshBasicMaterial | null = null;
-    if (isHeroFlagship) {
-      heroBridgeShieldMat = new THREE.MeshBasicMaterial({
-        color: 0x4ef2ff,
-        transparent: true,
-        opacity: 0.34,
-        wireframe: true,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      });
-      heroBridgeShieldMesh = new THREE.Mesh(new THREE.SphereGeometry(24, 16, 12), heroBridgeShieldMat);
-      heroBridgeShieldMesh.position.copy(bridgeLocalPos);
-      heroBridgeShieldMesh.scale.set(1.15, 0.72, 1.35);
-      mc.add(heroBridgeShieldMesh);
-    }
 
     const shieldWorld = shieldLocalPos.clone().applyMatrix4(mc.matrixWorld);
     const shieldObj = this.createObjective(
@@ -8189,8 +8160,8 @@ export class StarshipAssaultMode {
       23 * S,
       300,
       mc,
-      fotgHomeOne ? [] : [shieldRing],
-      fotgHomeOne ? [] : [shieldGlow],
+      [],
+      [],
       isHeroFlagship
         ? () => {
             this.onCoruscantHeroShieldDestroyed(name);
@@ -8209,8 +8180,8 @@ export class StarshipAssaultMode {
       25 * S,
       340,
       mc,
-      fotgHomeOne ? [] : [bridgeHalo],
-      fotgHomeOne ? [] : [bridgeGlow],
+      [],
+      [],
       isHeroFlagship
         ? () => {
             this.triggerCoruscantFlagshipPlunge(name);
@@ -8219,7 +8190,7 @@ export class StarshipAssaultMode {
       'gcw',
       isHeroFlagship ? 12 : 5,
     );
-    if (isHeroFlagship && heroBridgeShieldMesh && heroBridgeShieldMat) {
+    if (isHeroFlagship) {
       this.coruscantHeroFlagships.push({
         name,
         era: 'gcw',
@@ -8229,8 +8200,6 @@ export class StarshipAssaultMode {
         scale: S,
         shieldObj,
         bridgeObj,
-        bridgeShieldMesh: heroBridgeShieldMesh,
-        bridgeShieldMat: heroBridgeShieldMat,
         shieldFlashT: 0,
         shieldToastMsg: 'DESTROY SHIELD POD FIRST!',
         dying: false,
@@ -8373,36 +8342,10 @@ export class StarshipAssaultMode {
     this.registerFittedShipColliders('coruscant', ven, yaw, 'clone_wars', 14);
 
     const isHeroFlagship = name === 'Venator Resolute';
-    let heroBridgeShieldMesh: THREE.Mesh | null = null;
-    let heroBridgeShieldMat: THREE.MeshBasicMaterial | null = null;
     let shieldNodeObj: AssaultObjective | null = null;
     if (isHeroFlagship) {
-      heroBridgeShieldMat = new THREE.MeshBasicMaterial({
-        color: 0x4ef2ff,
-        transparent: true,
-        opacity: 0.34,
-        wireframe: true,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      });
-      heroBridgeShieldMesh = new THREE.Mesh(new THREE.SphereGeometry(25, 16, 12), heroBridgeShieldMat);
-      heroBridgeShieldMesh.position.copy(bridgeLocal);
-      heroBridgeShieldMesh.scale.set(1.25, 0.78, 0.98);
-      ven.add(heroBridgeShieldMesh);
-
       const shieldNodeLocal = new THREE.Vector3(0, 56, -90);
       const shieldNodeWorld = shieldNodeLocal.clone().applyMatrix4(ven.matrixWorld);
-      const domeCageMat = new THREE.MeshBasicMaterial({
-        color: 0x4ef2ff,
-        wireframe: true,
-        transparent: true,
-        opacity: 0.72,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      });
-      const domeCage = new THREE.Mesh(new THREE.IcosahedronGeometry(11.5, 1), domeCageMat);
-      domeCage.position.copy(shieldNodeLocal);
-      ven.add(domeCage);
       shieldNodeObj = this.createObjective(
         'coruscant',
         `${name}-shields`,
@@ -8412,8 +8355,8 @@ export class StarshipAssaultMode {
         24 * S,
         300,
         ven,
-        [domeCage],
-        [domeCageMat],
+        [],
+        [],
         () => {
           this.onCoruscantHeroShieldDestroyed(name);
         },
@@ -8432,8 +8375,8 @@ export class StarshipAssaultMode {
       25 * S,
       320,
       ven,
-      fotgVenator ? [] : [bridgeRing],
-      fotgVenator ? [] : [bridgeGlow],
+      [],
+      [],
       isHeroFlagship
         ? () => {
             this.triggerCoruscantFlagshipPlunge(name);
@@ -8442,7 +8385,7 @@ export class StarshipAssaultMode {
       'clone_wars',
       isHeroFlagship ? 10 : 3,
     );
-    if (isHeroFlagship && shieldNodeObj && heroBridgeShieldMesh && heroBridgeShieldMat) {
+    if (isHeroFlagship && shieldNodeObj) {
       this.coruscantHeroFlagships.push({
         name,
         era: 'clone_wars',
@@ -8452,8 +8395,6 @@ export class StarshipAssaultMode {
         scale: S,
         shieldObj: shieldNodeObj,
         bridgeObj,
-        bridgeShieldMesh: heroBridgeShieldMesh,
-        bridgeShieldMat: heroBridgeShieldMat,
         shieldFlashT: 0,
         shieldToastMsg: 'DESTROY BRIDGE SHIELD DOMES FIRST!',
         dying: false,
@@ -8567,22 +8508,6 @@ export class StarshipAssaultMode {
     this.registerFittedShipColliders('coruscant', dr, yaw, 'clone_wars', 10);
 
     const isHeroFlagship = name === 'CIS Invisible Hand';
-    let heroBridgeShieldMesh: THREE.Mesh | null = null;
-    let heroBridgeShieldMat: THREE.MeshBasicMaterial | null = null;
-    if (isHeroFlagship) {
-      heroBridgeShieldMat = new THREE.MeshBasicMaterial({
-        color: 0x4ef2ff,
-        transparent: true,
-        opacity: 0.34,
-        wireframe: true,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      });
-      heroBridgeShieldMesh = new THREE.Mesh(new THREE.SphereGeometry(22, 16, 12), heroBridgeShieldMat);
-      heroBridgeShieldMesh.position.copy(spireLocal);
-      heroBridgeShieldMesh.scale.set(0.95, 1.25, 0.95);
-      dr.add(heroBridgeShieldMesh);
-    }
 
     const spireWorld = spireLocal.clone().applyMatrix4(dr.matrixWorld);
     const bridgeObj = this.createObjective(
@@ -8594,8 +8519,8 @@ export class StarshipAssaultMode {
       24 * S,
       320,
       dr,
-      fotgDread ? [] : [spireRing],
-      fotgDread ? [] : [spireGlow],
+      [],
+      [],
       isHeroFlagship
         ? () => {
             this.triggerCoruscantFlagshipPlunge(name);
@@ -8615,8 +8540,8 @@ export class StarshipAssaultMode {
       23 * S,
       280,
       dr,
-      fotgDread ? [] : [coreRing],
-      fotgDread ? [] : [coreGlow],
+      [],
+      [],
       isHeroFlagship
         ? () => {
             this.onCoruscantHeroShieldDestroyed(name);
@@ -8625,7 +8550,7 @@ export class StarshipAssaultMode {
       'clone_wars',
       isHeroFlagship ? 5 : 3,
     );
-    if (isHeroFlagship && heroBridgeShieldMesh && heroBridgeShieldMat) {
+    if (isHeroFlagship) {
       this.coruscantHeroFlagships.push({
         name,
         era: 'clone_wars',
@@ -8635,8 +8560,6 @@ export class StarshipAssaultMode {
         scale: S,
         shieldObj,
         bridgeObj,
-        bridgeShieldMesh: heroBridgeShieldMesh,
-        bridgeShieldMat: heroBridgeShieldMat,
         shieldFlashT: 0,
         shieldToastMsg: 'DESTROY BRIDGE SHIELD GENERATOR FIRST!',
         dying: false,
@@ -8746,7 +8669,7 @@ export class StarshipAssaultMode {
     for (let i = 0; i < this.coruscantHeroFlagships.length; i++) {
       const fs = this.coruscantHeroFlagships[i];
       if (fs.name !== shipName) continue;
-      fs.bridgeShieldMesh.visible = false;
+      if (fs.bridgeShieldMesh) fs.bridgeShieldMesh.visible = false;
       this.game.fx.burst(fs.bridgeObj.pos, 0x58f2ff, 62, 34, { life: 0.95, gravity: 0, drag: 1.3 });
       this.game.fx.flash(fs.bridgeObj.pos, 0x80f8ff, 30, 0.5);
       this.game.hud?.flare('#66f4ff', 0.8, 0.5, 0.45, 0.65);
@@ -8764,7 +8687,7 @@ export class StarshipAssaultMode {
       fs.deathT = 0;
       fs.blastAcc = 0;
       fs.smokeAcc = 0;
-      fs.bridgeShieldMesh.visible = false;
+      if (fs.bridgeShieldMesh) fs.bridgeShieldMesh.visible = false;
       this.game.fx.explosion(fs.bridgeObj.pos, 5.8);
       this.game.fx.flash(fs.bridgeObj.pos, 0xffaa42, 58, 0.9);
       this.game.debris?.burst(fs.bridgeObj.pos, 20, 3.0, 82);
@@ -8788,7 +8711,7 @@ export class StarshipAssaultMode {
       if (fs.shieldFlashT > 0) {
         fs.shieldFlashT = Math.max(0, fs.shieldFlashT - dt);
       }
-      if (fs.bridgeShieldMesh.visible) {
+      if (fs.bridgeShieldMesh?.visible && fs.bridgeShieldMat) {
         const k = fs.shieldFlashT / 0.42;
         _cA.setHex(0x4ef2ff).lerp(_cB.setHex(0xffffff), k);
         fs.bridgeShieldMat.color.copy(_cA);
@@ -9469,11 +9392,6 @@ export class StarshipAssaultMode {
     ionBarrel.position.set(0, 68, 11.2);
     ionBarrel.rotation.x = 0.28;
 
-    const ionGlowMat = new THREE.MeshBasicMaterial({ color: 0x56ecff });
-    const ionRing = new THREE.Mesh(new THREE.TorusGeometry(28.8, 1.4, 8, 28), ionGlowMat);
-    ionRing.rotation.x = Math.PI / 2;
-    ionRing.position.y = 32;
-
     this.hothIonChargeMat = new THREE.SpriteMaterial({
       map: getBeaconTexture(),
       color: 0x62f0ff,
@@ -9486,7 +9404,7 @@ export class StarshipAssaultMode {
     this.hothIonChargeHalo.position.set(0, 79, 14.5);
     this.hothIonChargeHalo.scale.set(22, 22, 1);
 
-    ionGroup.add(ionBarrel, ionRing, this.hothIonChargeHalo);
+    ionGroup.add(ionBarrel, this.hothIonChargeHalo);
 
     this.hothIonBeamMat = new THREE.MeshBasicMaterial({
       color: 0x42dcff,
@@ -9532,8 +9450,8 @@ export class StarshipAssaultMode {
       30,
       280,
       ionGroup,
-      [ionBarrel, ionRing],
-      [ionGlowMat],
+      [ionBarrel],
+      [],
     );
 
     // 4. 2 Classic 4-Disc Echo Base Shield Power Generators spaced far on the East Ridge (~680-820 m from Ion Cannon)
@@ -9557,7 +9475,6 @@ export class StarshipAssaultMode {
       const genGroup = new THREE.Group();
       genGroup.position.set(gx, gy, gz);
 
-      const gMat = new THREE.MeshBasicMaterial({ color: 0x56ecff });
       const discs: THREE.Mesh[] = [];
       for (let d = 0; d < 4; d++) {
         const dx = -16.5 + d * 11;
@@ -9566,8 +9483,7 @@ export class StarshipAssaultMode {
 
         const finV = new THREE.Mesh(new THREE.BoxGeometry(4.2, 26.2, 2.2), bunkerMat);
         const finH = new THREE.Mesh(new THREE.BoxGeometry(4.2, 2.2, 26.2), bunkerMat);
-        const rim = new THREE.Mesh(new THREE.TorusGeometry(13.0, 0.85, 6, 20).rotateY(Math.PI / 2), gMat);
-        disc.add(finV, finH, rim);
+        disc.add(finV, finH);
         genGroup.add(disc);
         discs.push(disc);
       }
@@ -9590,7 +9506,7 @@ export class StarshipAssaultMode {
         220,
         genGroup,
         discs,
-        [gMat],
+        [],
       );
     }
 
@@ -9740,9 +9656,6 @@ export class StarshipAssaultMode {
     walker.rotation.order = 'YXZ'; // pitch & roll act in the walker's own frame, so +X always tips it nose-first
     walker.rotation.y = Math.PI; // Facing North (-Z) toward Echo Base
 
-    const objGlow = new THREE.MeshBasicMaterial({ color: 0x52ff78 });
-    const neckTargetRing = new THREE.Mesh(new THREE.TorusGeometry(5.2, 0.65, 6, 16), objGlow);
-
     const chinFlashMat = new THREE.SpriteMaterial({
       map: getBeaconTexture(),
       color: 0xff4234,
@@ -9768,9 +9681,6 @@ export class StarshipAssaultMode {
       muzzleZOffset = 29;
       atatRig.root.scale.setScalar(1.32);
       walker.add(atatRig.root);
-
-      neckTargetRing.position.set(0, 41.5, 13.5);
-      walker.add(neckTargetRing);
 
       // Dual crimson chin-cannon muzzle flash sprites (positioned dynamically onto live head muzzles)
       for (const s of [-1, 1]) {
@@ -9839,8 +9749,7 @@ export class StarshipAssaultMode {
       const driveCylR = driveCylL.clone();
       driveCylR.position.x = 3.6;
 
-      neckTargetRing.position.set(0, 43.5, 19.6);
-      walker.add(mainBody, roofCarapace, rearSlope, bellyFrame, driveCylL, driveCylR, neckTargetRing);
+      walker.add(mainBody, roofCarapace, rearSlope, bellyFrame, driveCylL, driveCylR);
 
       headPivot = new THREE.Group();
       headPivot.position.set(0, 43.8, 19.0);
@@ -9983,8 +9892,8 @@ export class StarshipAssaultMode {
       26,
       210,
       walker,
-      [neckTargetRing],
-      [objGlow],
+      [],
+      [],
       () => {
         this.startWalkerFall(walkerData);
         for (let cf = 0; cf < walkerData.chinFlashes.length; cf++) {
@@ -12215,11 +12124,7 @@ export class StarshipAssaultMode {
       strut.rotateX(Math.PI * 0.5);
       dishHead.add(strut);
     }
-    const radarTipBeacon = new THREE.MeshBasicMaterial({ color: 0xff3224 });
-    this.scarifBeaconMats.push(radarTipBeacon);
-    const dishBeacon = new THREE.Mesh(new THREE.SphereGeometry(0.95, 8, 6), radarTipBeacon);
-    dishBeacon.position.y = 22.0;
-    dishHead.add(dishSaucer, dishRim, dishHub, feedSpike, dishBeacon);
+    dishHead.add(dishSaucer, dishRim, dishHub, feedSpike);
     radarPivot.add(dishMast, dishHead);
     this.scarifRadarDish = radarPivot;
     citGroup.add(radarPivot);
@@ -12253,8 +12158,8 @@ export class StarshipAssaultMode {
       44,
       280,
       citGroup,
-      [dishSaucer, dishRim, dishHub, feedSpike, dishBeacon],
-      [radarTipBeacon],
+      [dishSaucer, dishRim, dishHub, feedSpike],
+      [],
     );
 
     // 5B. Sprawling 8-Pronged Radial Imperial Fortress Base, Detached Bunker Cay,
@@ -12499,11 +12404,6 @@ export class StarshipAssaultMode {
       cg.position.set(cx, cy, cz);
       cg.rotation.y = Math.PI; // Facing North toward Citadel
 
-      const cGlow = new THREE.MeshBasicMaterial({ color: 0x56ecff });
-      const cHalo = new THREE.Mesh(new THREE.TorusGeometry(12.5, 0.95, 6, 18), cGlow);
-      cHalo.rotation.x = Math.PI / 2;
-      cHalo.position.set(0, 8.5, 2);
-
       const coreMeshes: THREE.Mesh[] = [];
       const glowMats: THREE.MeshBasicMaterial[] = [];
       const fotgCr90 = cloneFotgModel('cr90');
@@ -12517,8 +12417,6 @@ export class StarshipAssaultMode {
         broadFlare.scale.set(26, 15, 1);
         cg.add(broadFlare);
       } else {
-        coreMeshes.push(cHalo);
-        glowMats.push(cGlow);
         // PBR procedural CR90 Corvette fallback
         const spine = new THREE.Mesh(new THREE.CylinderGeometry(5.6, 6.4, 52, 12).rotateX(Math.PI / 2), rebCream);
         const midBand = new THREE.Mesh(new THREE.CylinderGeometry(6.8, 6.8, 7, 12).rotateX(Math.PI / 2), rebRed);
@@ -12558,7 +12456,7 @@ export class StarshipAssaultMode {
         engFlare.position.set(0, 0, -42);
         engFlare.scale.set(28, 16, 1);
 
-        cg.add(spine, midBand, escapePods, dorsalTurret, ventralTurret, hammerhead, noseRed, bridgeSlit, bridgeWin, engBlock, engBack, engFlare, cHalo);
+        cg.add(spine, midBand, escapePods, dorsalTurret, ventralTurret, hammerhead, noseRed, bridgeSlit, bridgeWin, engBlock, engBack, engFlare);
         coreMeshes.push(hammerhead);
       }
 
@@ -12584,9 +12482,6 @@ export class StarshipAssaultMode {
     profGroup.position.set(0, 2700, 1100);
     profGroup.rotation.y = Math.PI;
     profGroup.scale.setScalar(2.35);
-    const profGlow = new THREE.MeshBasicMaterial({ color: 0x56ecff });
-    const profRing = new THREE.Mesh(new THREE.TorusGeometry(24, 1.4, 6, 20).rotateX(Math.PI / 2), profGlow);
-    profRing.position.set(0, 26, 0);
     const profModel = cloneFotgSafe('homeone');
     if (profModel) {
       profGroup.add(profModel);
@@ -12594,7 +12489,7 @@ export class StarshipAssaultMode {
     } else {
       const hullFb = new THREE.Mesh(new THREE.SphereGeometry(1, 14, 10), rebLight);
       hullFb.scale.set(46, 22, 130);
-      profGroup.add(hullFb, profRing);
+      profGroup.add(hullFb);
     }
     g.add(profGroup);
     this.registerFittedShipColliders('scarif', profGroup, Math.PI, undefined, 8);
@@ -12607,8 +12502,8 @@ export class StarshipAssaultMode {
       64,
       380,
       profGroup,
-      profModel ? [] : [profRing],
-      profModel ? [] : [profGlow],
+      [],
+      [],
       undefined,
       undefined,
       4,
@@ -12676,20 +12571,7 @@ export class StarshipAssaultMode {
       const mast = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 4.4, 24, 8), genArmorMat);
       mast.position.y = 35.0;
 
-      const coreGlow = new THREE.MeshBasicMaterial({ color: 0xff463c });
-      const haloGlow = new THREE.MeshBasicMaterial({
-        color: 0xff463c,
-        transparent: true,
-        opacity: 0.24,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      });
-      const projectorSphere = new THREE.Mesh(new THREE.SphereGeometry(7.2, 12, 10), coreGlow);
-      projectorSphere.position.y = 29.0;
-      const targetHalo = new THREE.Mesh(new THREE.TorusGeometry(20, 1.15, 6, 20).rotateX(Math.PI / 2), haloGlow);
-      targetHalo.position.y = 22.0;
-
-      genGrp.add(basePlinth, reactorDrum, finA, finB, mast, projectorSphere, targetHalo);
+      genGrp.add(basePlinth, reactorDrum, finA, finB, mast);
       gateGroup.add(genGrp);
 
       const worldGenPos = new THREE.Vector3(lx * gateScale, SCARIF_SHIELD_Y + 57 * gateScale, gateZ + lz * gateScale);
@@ -12702,8 +12584,8 @@ export class StarshipAssaultMode {
         46 * 2.2,
         125,
         genGrp,
-        [reactorDrum, finA, finB, mast, projectorSphere, targetHalo],
-        [coreGlow, haloGlow],
+        [reactorDrum, finA, finB, mast],
+        [],
         () => this.onScarifGateGeneratorDestroyed(),
         undefined,
         2,
@@ -12803,9 +12685,6 @@ export class StarshipAssaultMode {
       ig.position.set(ix, iy, iz);
       ig.rotation.y = iyaw;
       ig.scale.setScalar(2.55);
-      const isdGlow = new THREE.MeshBasicMaterial({ color: 0xff5a48 });
-      const isdRing = new THREE.Mesh(new THREE.TorusGeometry(22, 1.4, 6, 18).rotateX(Math.PI / 2), isdGlow);
-      isdRing.position.set(0, 44, -68);
       const isdModel = cloneFotgSafe('isd');
       if (isdModel) {
         ig.add(isdModel);
@@ -12813,7 +12692,7 @@ export class StarshipAssaultMode {
       } else {
         const wFb = new THREE.Mesh(new THREE.ConeGeometry(88, 300, 4).rotateX(Math.PI / 2), citMid);
         wFb.scale.set(1.0, 0.28, 1.0);
-        ig.add(wFb, isdRing);
+        ig.add(wFb);
       }
       g.add(ig);
       this.registerFittedShipColliders('scarif', ig, iyaw, undefined, 10);
@@ -12826,8 +12705,8 @@ export class StarshipAssaultMode {
         58,
         360,
         ig,
-        isdModel ? [] : [isdRing],
-        isdModel ? [] : [isdGlow],
+        [],
+        [],
         undefined,
         undefined,
         4,
@@ -14316,15 +14195,6 @@ export class StarshipAssaultMode {
       }
 
       if (pf.id && pf.objName && pf.owner) {
-        const beaconGlow = new THREE.MeshBasicMaterial({
-          color: pf.owner === 'alliance' ? 0x62d8ff : 0xff5a4e,
-        });
-        const beaconCore = new THREE.Mesh(new THREE.SphereGeometry(2.6, 10, 8), beaconGlow);
-        beaconCore.position.set(0, objTargetY - pf.deckY + 2.5, 0);
-        pg.add(beaconCore);
-        objCoreMeshes.push(beaconCore);
-        objGlowMats.push(beaconGlow);
-
         for (const cm of objCoreMeshes) tipocaDynamicMeshes.add(cm);
         this.createObjective(
           'kamino',
@@ -15512,11 +15382,8 @@ export class StarshipAssaultMode {
     reactorPlinth.receiveShadow = true;
     const portCollar = new THREE.Mesh(new THREE.TorusGeometry(13.5, 2.8, 8, 22).rotateX(Math.PI / 2), armorPale);
     portCollar.position.y = 15.2;
-    const exhaustGlowMat = new THREE.MeshBasicMaterial({ color: 0xdfe5ee });
     const portCore = new THREE.Mesh(new THREE.CylinderGeometry(10.5, 10.5, 4.8, 18), armorRecess);
     portCore.position.y = 14.0;
-    const portTargetRing = new THREE.Mesh(new THREE.TorusGeometry(17.5, 1.2, 6, 22).rotateX(Math.PI / 2), exhaustGlowMat);
-    portTargetRing.position.y = 17.5;
 
     // Subtle vertical thermal reactor exhaust shimmer plume rising from the port
     this.deathStarExhaustBeamMat = new THREE.MeshBasicMaterial({
@@ -15576,7 +15443,6 @@ export class StarshipAssaultMode {
       reactorPlinth,
       portCollar,
       portCore,
-      portTargetRing,
       this.deathStarExhaustBeam,
       this.deathStarChainPlumeMesh,
       this.deathStarChainCoreMesh,
@@ -15594,8 +15460,8 @@ export class StarshipAssaultMode {
       28,
       1200,
       exhaustGroup,
-      [portCore, portTargetRing],
-      [exhaustGlowMat],
+      [portCore],
+      [],
       () => {
         this.triggerDeathStarChainReaction();
       },
@@ -15902,11 +15768,7 @@ export class StarshipAssaultMode {
       cg.rotation.y = Math.PI;
       cg.scale.setScalar(1.45);
 
-      const cGlow = new THREE.MeshBasicMaterial({ color: 0x56ecff });
-      const cRing = new THREE.Mesh(new THREE.TorusGeometry(16, 1.2, 6, 18).rotateX(Math.PI / 2), cGlow);
-      cRing.position.set(0, 12, 0);
-
-      const coreMeshes: THREE.Mesh[] = [cRing];
+      const coreMeshes: THREE.Mesh[] = [];
       const fotgNeb = cloneFotgSafe('nebulonb') ?? cloneFotgSafe('cr90');
       if (fotgNeb) {
         cg.add(fotgNeb);
@@ -15914,7 +15776,6 @@ export class StarshipAssaultMode {
           color: 0x6ce8ff,
           lite: this.game.isMobileGraphics,
         });
-        cg.add(cRing);
         void cruiserFlareMat;
       } else {
         const bow = new THREE.Mesh(new THREE.BoxGeometry(20, 22, 42), armorLight);
@@ -15926,7 +15787,7 @@ export class StarshipAssaultMode {
         const sp = new THREE.Sprite(cruiserFlareMat);
         sp.position.set(0, 1, -58);
         sp.scale.set(28, 20, 1);
-        cg.add(bow, spar, stern, sp, cRing);
+        cg.add(bow, spar, stern, sp);
         coreMeshes.push(bow);
       }
 
@@ -15942,7 +15803,7 @@ export class StarshipAssaultMode {
         260,
         cg,
         coreMeshes,
-        [cGlow],
+        [],
       );
     }
 
@@ -17921,16 +17782,11 @@ export class StarshipAssaultMode {
         fallback: coreFallback,
       });
 
-      // Ventral repulsor pad + glowing CIS Reactor Core objective target
+      // Ventral repulsor pad beneath the CIS Core Ship
       const repulsorMat = new THREE.MeshBasicMaterial({ color: 0x3a7ca8 });
       const repulsorDisc = new THREE.Mesh(new THREE.CylinderGeometry(R * 0.46, R * 0.36, 4.8, 18), repulsorMat);
       repulsorDisc.position.y = -R * 0.96;
       hull.add(repulsorDisc);
-
-      const reactorMat = new THREE.MeshBasicMaterial({ color: 0xff6236 });
-      const reactorMesh = new THREE.Mesh(new THREE.SphereGeometry(R * 0.28, 14, 12), reactorMat);
-      reactorMesh.position.y = -R * 0.56;
-      hull.add(reactorMesh);
 
       // Expanding radial ochre thruster dust ring seated on the desert pad beneath the Core Ship during liftoff
       const dustRingMat = new THREE.MeshBasicMaterial({
@@ -17990,8 +17846,8 @@ export class StarshipAssaultMode {
         30,
         320,
         cg,
-        [reactorMesh],
-        [reactorMat],
+        [],
+        [],
         () => {
           coreShipData.crashStartY = coreShipData.group.position.y;
           coreShipData.wreckT = 0.001;
@@ -18040,12 +17896,11 @@ export class StarshipAssaultMode {
         const tGrp = new THREE.Group();
         tGrp.position.set(tx, ty, tz);
         const tBase = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 5.4, 5.2, 8), coreDarkMat);
-        const tGlowMat = new THREE.MeshBasicMaterial({ color: 0xff463c });
-        const tCore = new THREE.Mesh(new THREE.SphereGeometry(3.2, 10, 8), tGlowMat);
-        tCore.position.y = 3.2;
+        const tCap = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 3.6, 3.2, 8), coreDarkMat);
+        tCap.position.y = 3.6;
         const tBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.85, 11, 6).rotateX(Math.PI / 2), coreDarkMat);
         tBarrel.position.set(0, 3.6, 5.5);
-        tGrp.add(tBase, tCore, tBarrel);
+        tGrp.add(tBase, tCap, tBarrel);
         hull.add(tGrp);
 
         const tPos = new THREE.Vector3(bx + tx, restY + ty, bz + tz);
@@ -18058,8 +17913,8 @@ export class StarshipAssaultMode {
           14,
           110,
           tGrp,
-          [tCore],
-          [tGlowMat],
+          [tCap],
+          [],
           undefined,
           undefined,
           4,
@@ -18153,12 +18008,6 @@ export class StarshipAssaultMode {
       flash.visible = false;
       bodyPivot.add(flash);
 
-      const targetDotMat = new THREE.MeshBasicMaterial({ color: 0x56ecff });
-      const targetDot = new THREE.Mesh(new THREE.TorusGeometry(4.2, 0.55, 6, 14), targetDotMat);
-      targetDot.position.y = 14.5;
-      targetDot.rotation.x = Math.PI / 2;
-      wg.add(targetDot);
-
       const colliderPos = new THREE.Vector3(ax, ay + 8, az);
       const objPos = new THREE.Vector3(ax, ay + 10, az);
 
@@ -18203,8 +18052,8 @@ export class StarshipAssaultMode {
         20,
         220,
         wg,
-        [targetDot],
-        [targetDotMat],
+        [],
+        [],
         () => {
           atte.alive = false;
           atte.deathT = 0.001;
@@ -18400,13 +18249,6 @@ export class StarshipAssaultMode {
         g.add(beamGroup);
       }
 
-      const targetDotMat = new THREE.MeshBasicMaterial({ color: 0xff4632 });
-      const targetDot = new THREE.Mesh(new THREE.TorusGeometry(3.6, 0.48, 6, 14), targetDotMat);
-      targetDot.position.y =
-        cfg.kind === 'homing_spider' ? 14.8 : cfg.kind === 'dwarf_spider' ? 7.8 : cfg.kind === 'hailfire' ? 12.6 : 10.2;
-      targetDot.rotation.x = Math.PI / 2;
-      ug.add(targetDot);
-
       const colliderPos = new THREE.Vector3(cfg.x, gy + 5.5, cfg.z);
       const objPos = new THREE.Vector3(cfg.x, gy + 6.5, cfg.z);
 
@@ -18494,8 +18336,8 @@ export class StarshipAssaultMode {
         15,
         unitHp,
         ug,
-        [targetDot],
-        [targetDotMat],
+        [],
+        [],
         () => {
           cisUnit.alive = false;
           cisUnit.deathT = 0.001;
@@ -19996,8 +19838,7 @@ export class StarshipAssaultMode {
       relayGrp.position.copy(relayPos);
       const relayBase = new THREE.Mesh(new THREE.CylinderGeometry(24, 32, 34, 10), steelDark);
       relayBase.position.y = -14;
-      const relayGlowMat = new THREE.MeshBasicMaterial({ color: 0xff463c });
-      const relayCore = new THREE.Mesh(new THREE.OctahedronGeometry(22, 1), relayGlowMat);
+      const relayCore = new THREE.Mesh(new THREE.CylinderGeometry(18, 22, 28, 12), steelLight);
       relayCore.position.y = 18;
       const relayCage = new THREE.Mesh(new THREE.TorusGeometry(28, 3.0, 6, 20), dockTrimGold);
       relayCage.position.y = 18;
@@ -20017,7 +19858,7 @@ export class StarshipAssaultMode {
         280,
         relayGrp,
         [relayCore],
-        [relayGlowMat],
+        [],
         () => {
           this.onLucrehulkRelayDestroyed(tierIndex);
         },
@@ -20064,23 +19905,6 @@ export class StarshipAssaultMode {
       const coreWorldPos = new THREE.Vector3(lx, ts.y + 255, lz);
       const coreObjGrp = new THREE.Group();
       coreObjGrp.position.copy(coreWorldPos);
-      const reactorGlowMat = new THREE.MeshBasicMaterial({ color: 0xff463c });
-      const reactorHalo = new THREE.Mesh(new THREE.TorusGeometry(105, 9.5, 10, 32).rotateX(Math.PI / 2), reactorGlowMat);
-      const reactorNode = new THREE.Mesh(new THREE.SphereGeometry(52, 16, 12), reactorGlowMat);
-      reactorNode.position.y = 32;
-
-      // Translucent cyan deflector shield sphere protecting the Lucrehulk Central Reactor Core until this tier's Ring Power Relay falls!
-      const coreShieldMat = new THREE.MeshBasicMaterial({
-        color: 0x4ef2ff,
-        transparent: true,
-        opacity: 0.34,
-        wireframe: true,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      });
-      const coreShieldMesh = new THREE.Mesh(new THREE.SphereGeometry(132, 18, 12), coreShieldMat);
-      coreShieldMesh.position.y = 26;
-      coreObjGrp.add(reactorHalo, reactorNode, coreShieldMesh);
       g.add(coreObjGrp);
 
       const coreObj = this.createObjective(
@@ -20092,8 +19916,8 @@ export class StarshipAssaultMode {
         120,
         620,
         coreObjGrp,
-        [reactorNode, reactorHalo],
-        [reactorGlowMat],
+        [],
+        [],
         () => {
           this.triggerLucrehulkCollapse(tierIndex);
         },
@@ -20111,8 +19935,6 @@ export class StarshipAssaultMode {
         basePos: new THREE.Vector3(lx, ts.y, lz),
         baseYaw: shipYaw,
         coreBasePos: coreWorldPos.clone(),
-        shieldMesh: coreShieldMesh,
-        shieldMat: coreShieldMat,
         shieldFlashT: 0,
         dying: false,
         deathT: 0,
@@ -20192,9 +20014,6 @@ export class StarshipAssaultMode {
         const worldBridge = localBridge.applyMatrix4(cg.matrixWorld);
         const objGrp = new THREE.Group();
         objGrp.position.copy(worldBridge);
-        const objGlow = new THREE.MeshBasicMaterial({ color: 0x56ecff });
-        const beacon = new THREE.Mesh(new THREE.SphereGeometry(14, 10, 8), objGlow);
-        objGrp.add(beacon);
         parent.add(objGrp);
 
         this.createObjective(
@@ -20206,8 +20025,8 @@ export class StarshipAssaultMode {
           44,
           ticketVal >= 10 ? 400 : 260,
           objGrp,
-          [beacon],
-          [objGlow],
+          [],
+          [],
           undefined,
           eraLock,
           ticketVal,
@@ -20241,7 +20060,7 @@ export class StarshipAssaultMode {
   private onLucrehulkRelayDestroyed(tierIdx: number): void {
     const t = this.lucrehulkDockTiers[tierIdx];
     if (!t) return;
-    t.shieldMesh.visible = false;
+    if (t.shieldMesh) t.shieldMesh.visible = false;
     this.game.fx.burst(t.coreObj.pos, 0x58f2ff, 72, 42, { life: 1.05, gravity: 0, drag: 1.2 });
     this.game.fx.flash(t.coreObj.pos, 0x80f8ff, 44, 0.58);
     this.game.hud?.flare('#66f4ff', 0.82, 0.5, 0.45, 0.68);
@@ -20256,7 +20075,7 @@ export class StarshipAssaultMode {
     t.deathT = 0;
     t.blastAcc = 0;
     t.smokeAcc = 0;
-    t.shieldMesh.visible = false;
+    if (t.shieldMesh) t.shieldMesh.visible = false;
     this.game.fx.explosion(t.coreObj.pos, 6.4);
     this.game.fx.flash(t.coreObj.pos, 0xffaa42, 68, 0.95);
     this.game.debris?.burst(t.coreObj.pos, 22, 3.2, 88);
@@ -20276,7 +20095,7 @@ export class StarshipAssaultMode {
       if (t.shieldFlashT > 0) {
         t.shieldFlashT = Math.max(0, t.shieldFlashT - dt);
       }
-      if (t.shieldMesh.visible) {
+      if (t.shieldMesh?.visible && t.shieldMat) {
         const k = t.shieldFlashT / 0.42;
         _cA.setHex(0x4ef2ff).lerp(_cB.setHex(0xffffff), k);
         t.shieldMat.color.copy(_cA);
@@ -20406,13 +20225,20 @@ export class StarshipAssaultMode {
     const rnd = mulberry32(19830525);
     const isMob = this.game.input.isMobile;
     this.endorShieldDomeObjs = [];
-    this.endorShieldDomeCages = [];
-    this.endorShieldDomeCageMats = [];
     this.endorBridgeObj = null;
     this.endorTurrets = [];
     this.endorBatteryObjs = [];
     this.endorRebelShipPos = [];
     this.endorImperialEscortPos = [];
+    this.endorRebelCapitals = [];
+    this.endorDsBeamState = 'idle';
+    this.endorDsBeamT = 10.0;
+    this.endorDsBeamDur = 0;
+    this.endorDsCapitalTimer = 120.0;
+    this.endorDsTargetKind = 'fighter';
+    this.endorDsTargetFighter = null;
+    this.endorDsTargetCapitalIdx = -1;
+    this.endorDsImpactDone = false;
 
     // 1. Camera-Following Deep-Space Skybox + Forest Moon of Endor + Partially Built Death Star II
     const skybox = new THREE.Group();
@@ -20455,7 +20281,7 @@ export class StarshipAssaultMode {
         `,
       }),
     );
-    nebulaDome.renderOrder = -13;
+    nebulaDome.renderOrder = -14;
     skybox.add(nebulaDome);
 
     // Forest Moon of Endor curving dramatically below the battleline (r = 11,500 m)
@@ -20474,7 +20300,7 @@ export class StarshipAssaultMode {
       cosOccluderLimb: cosMoonLimb,
       initialOpacity: 0.98,
     });
-    stars.renderOrder = -12;
+    stars.renderOrder = -13;
     skybox.add(stars);
 
     const endorMoonSphere = new THREE.Mesh(
@@ -20543,7 +20369,7 @@ export class StarshipAssaultMode {
       }),
     );
     endorMoonSphere.position.copy(moonCenter);
-    endorMoonSphere.renderOrder = -11;
+    endorMoonSphere.renderOrder = -12;
     skybox.add(endorMoonSphere);
 
     // Outer additive Rayleigh blue-emerald atmospheric halo around Endor
@@ -20581,20 +20407,78 @@ export class StarshipAssaultMode {
       }),
     );
     endorHalo.position.copy(moonCenter);
-    endorHalo.renderOrder = -10;
+    endorHalo.renderOrder = -11;
     skybox.add(endorHalo);
 
-    // Gigantic Partially Constructed Death Star II looming in the upper starry sky!
+    // Return-of-the-Jedi 4-Layer Partially Constructed Death Star II + Concave Dish
     const ds2Group = new THREE.Group();
     ds2Group.name = 'endor-death-star-ii';
-    const ds2Pos = new THREE.Vector3(-3100, 2250, -5450);
-    const ds2R = 1780;
+    const ds2Pos = new THREE.Vector3(-2600, 2350, -5600);
+    const ds2R = 1620;
     ds2Group.position.copy(ds2Pos);
-    // Tilt so the completed armored western hemisphere + jagged amber unfinished eastern superstructure + northern superlaser dish face the battle!
-    ds2Group.rotation.set(0.18, 0.42, -0.14);
+    ds2Group.rotation.set(0.16, 0.44, -0.14);
 
-    const ds2Sphere = new THREE.Mesh(
-      new THREE.SphereGeometry(ds2R, 64, 48),
+    const ds2DishCharge = { value: 0 };
+    this.endorDsDishChargeUniform = ds2DishCharge;
+
+    // Shared jagged open-cavity signed field: positive values are discarded from the outer armor shell
+    const ds2CavityGlsl = `
+      float ds2Hash(vec2 p) {
+        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+      }
+      float ds2CavityField(vec3 p) {
+        float lat = asin(clamp(p.y, -1.0, 1.0));
+        float lon = atan(p.x, p.z);
+        // Quantized staircase deck-step silhouette + irregular sector dropouts
+        float stepLat = floor(lat * 18.0) / 18.0;
+        float stepLon = floor(lon * 22.0) / 22.0;
+        float bite = ds2Hash(vec2(stepLat * 19.0, stepLon * 23.0)) - 0.5;
+        float jag = sin(lat * 11.0 + 0.4) * 0.08 + cos(lon * 7.0) * 0.07 + bite * 0.16;
+        // Main missing upper-east & equatorial construction sector
+        float mainCavity = (p.x * 0.88 - p.y * 0.14 + jag) - 0.14;
+        // Lower-right secondary incomplete wedge
+        float subCavity = (p.x * 0.72 + max(0.0, -p.y - 0.12) * 0.62 + bite * 0.20) - 0.26;
+        // Equatorial unfinished notch
+        float midNotch = (p.x * 0.94 - abs(p.y + 0.08) * 0.55 + bite * 0.14) - 0.02;
+        return max(mainCavity, max(subCavity, midNotch));
+      }
+    `;
+
+    // Layer 1: Inner far wall seen through the open incomplete superstructure cavity
+    const ds2BackShell = new THREE.Mesh(
+      new THREE.SphereGeometry(ds2R * 0.996, 48, 36),
+      new THREE.ShaderMaterial({
+        side: THREE.BackSide,
+        depthWrite: false,
+        fog: false,
+        uniforms: { uSunDir: { value: sunDir.clone() } },
+        vertexShader: `
+          varying vec3 vPosL;
+          void main() {
+            vPosL = normalize(position);
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform vec3 uSunDir;
+          varying vec3 vPosL;
+          ${ds2CavityGlsl}
+          void main() {
+            vec3 p = normalize(vPosL);
+            if (ds2CavityField(p) > 0.0) discard;
+            float deck = step(0.18, fract(asin(clamp(p.y, -1.0, 1.0)) * 28.0));
+            vec3 innerCol = mix(vec3(0.022, 0.026, 0.034), vec3(0.052, 0.058, 0.072), deck);
+            gl_FragColor = vec4(innerCol, 1.0);
+          }
+        `,
+      }),
+    );
+    ds2BackShell.renderOrder = -9;
+    ds2Group.add(ds2BackShell);
+
+    // Layer 2: Recessed internal skeletal core & multi-tier girder decks inside the open cavity
+    const ds2Core = new THREE.Mesh(
+      new THREE.SphereGeometry(ds2R * 0.895, 56, 40),
       new THREE.ShaderMaterial({
         depthWrite: false,
         fog: false,
@@ -20612,96 +20496,190 @@ export class StarshipAssaultMode {
           uniform vec3 uSunDir;
           varying vec3 vPosL;
           varying vec3 vNormW;
+          ${ds2CavityGlsl}
           void main() {
             vec3 p = normalize(vPosL);
             vec3 N = normalize(vNormW);
             float ndl = dot(N, normalize(uSunDir));
-            float litK = 0.14 + clamp(ndl * 1.15 + 0.12, 0.0, 1.0) * 0.92;
+            float litK = 0.20 + clamp(ndl * 0.95 + 0.14, 0.0, 1.0) * 0.80;
 
-            // Jagged construction seam separating completed battleship armor (left/south) from exposed golden-amber superstructure (right/upper)
             float lat = asin(clamp(p.y, -1.0, 1.0));
             float lon = atan(p.x, p.z);
-            float jag = sin(lat * 15.0) * 0.12 + sin(lat * 31.0 + 1.4) * 0.06 + cos(lon * 9.0) * 0.08;
-            float unfinished = smoothstep(0.06, 0.14, p.x * 0.82 - p.y * 0.24 + jag);
+            float floorBand = smoothstep(0.62, 0.86, abs(fract(lat * 22.0) - 0.5) * 2.0);
+            float ribCol = smoothstep(0.66, 0.88, abs(fract(lon * 26.0) - 0.5) * 2.0);
+            float subRib = smoothstep(0.72, 0.92, abs(fract((lat + lon) * 18.0) - 0.5) * 2.0);
+            float steelTruss = max(floorBand, max(ribCol, subRib * 0.6));
 
-            // Armored hull panels + equatorial trench + micro city lights
-            float gridLat = abs(fract(lat * 18.0) - 0.5);
-            float gridLon = abs(fract(lon * 22.0) - 0.5);
-            float panelTone = 0.38 + 0.14 * step(0.22, fract(sin(floor(lat * 18.0) * 12.9898 + floor(lon * 22.0) * 78.233) * 43758.5453));
-            float eqTrench = 1.0 - smoothstep(0.015, 0.042, abs(p.y));
-            vec3 steelCol = vec3(panelTone * 0.86, panelTone * 0.90, panelTone * 0.96) * litK;
-            steelCol *= 1.0 - eqTrench * 0.55;
-            float winSpark = step(0.965, fract(sin(floor(lat * 95.0) * 31.7 + floor(lon * 115.0) * 57.3) * 19381.2));
-            steelCol += vec3(0.65, 0.84, 1.0) * winSpark * 0.35 * (1.0 - eqTrench);
+            // Deep interior shadows & sparse warm construction bay lights (no flat orange blob)
+            float baySeed = ds2Hash(vec2(floor(lat * 36.0), floor(lon * 42.0)));
+            float workLight = step(0.955, baySeed) * (1.0 - floorBand);
+            float coreShaft = exp(-length(vec2(p.x - 0.42, p.y - 0.02)) * 5.2) * (1.0 - steelTruss);
 
-            // Exposed skeletal Death Star II latticework: radial ribs, concentric deck rings & warm golden-amber reactor glow
-            float ribRing = smoothstep(0.36, 0.48, abs(fract(lat * 14.0) - 0.5) * 2.0);
-            float ribSpoke = smoothstep(0.38, 0.49, abs(fract(lon * 16.0) - 0.5) * 2.0);
-            float strut = max(ribRing, ribSpoke);
-            float voidHole = smoothstep(0.34, 0.72, p.x - p.y * 0.18 + jag * 0.8) * (1.0 - strut);
-            vec3 girderCol = vec3(0.18, 0.19, 0.22) * (0.28 + litK * 0.75);
-            float coreGlow = exp(-length(vec2(p.x - 0.36, p.y - 0.04)) * 3.1);
-            vec3 amberGlow = vec3(1.0, 0.62, 0.18) * (0.28 + coreGlow * 1.15) * (0.55 + 0.45 * sin(lat * 44.0) * sin(lon * 44.0));
-            vec3 unfinCol = mix(amberGlow, girderCol, strut * 0.82);
-            unfinCol = mix(unfinCol, vec3(0.015, 0.018, 0.028), voidHole * 0.62);
+            vec3 voidCol = vec3(0.018, 0.021, 0.028);
+            vec3 trussCol = vec3(0.24, 0.26, 0.30) * litK;
+            vec3 col = mix(voidCol, trussCol, steelTruss * 0.88);
+            col += vec3(0.96, 0.72, 0.36) * workLight * 0.55;
+            col += vec3(0.86, 0.46, 0.14) * coreShaft * 0.34;
+            gl_FragColor = vec4(col, 1.0);
+          }
+        `,
+      }),
+    );
+    ds2Core.renderOrder = -8;
+    ds2Group.add(ds2Core);
 
-            // Sunken concave polar Superlaser Focusing Dish on upper-front quadrant
+    // Layer 3: Outer armored ILM hull shell + stepped concave Superlaser focusing dish
+    const ds2Shell = new THREE.Mesh(
+      new THREE.SphereGeometry(ds2R, 80, 56),
+      new THREE.ShaderMaterial({
+        side: THREE.FrontSide,
+        depthWrite: false,
+        fog: false,
+        uniforms: {
+          uSunDir: { value: sunDir.clone() },
+          uCharge: ds2DishCharge,
+        },
+        vertexShader: `
+          varying vec3 vPosL;
+          varying vec3 vNormW;
+          varying vec3 vFragFromCam;
+          void main() {
+            vPosL = normalize(position);
+            vNormW = normalize(mat3(modelMatrix) * normal);
+            vFragFromCam = (modelMatrix * vec4(position, 1.0)).xyz - cameraPosition;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform vec3 uSunDir;
+          uniform float uCharge;
+          varying vec3 vPosL;
+          varying vec3 vNormW;
+          varying vec3 vFragFromCam;
+          ${ds2CavityGlsl}
+          void main() {
+            vec3 p = normalize(vPosL);
+            float cav = ds2CavityField(p);
+            if (cav > 0.0) discard;
+
+            vec3 N = normalize(vNormW);
+            vec3 L = normalize(uSunDir);
+            vec3 V = normalize(-vFragFromCam);
+            float ndl = dot(N, L);
+            float litK = 0.09 + clamp(ndl * 1.18 + 0.12, 0.0, 1.0) * 0.94;
+            float rimFres = pow(1.0 - max(dot(N, V), 0.0), 3.4) * 0.16;
+
+            float lat = asin(clamp(p.y, -1.0, 1.0));
+            float lon = atan(p.x, p.z);
+
+            // Multi-scale Imperial armor plate tones + dark seams + equatorial trench
+            float bigTone = ds2Hash(vec2(floor(lat * 16.0), floor(lon * 20.0)));
+            float medTone = ds2Hash(vec2(floor(lat * 44.0), floor(lon * 54.0)));
+            float seamLat = 1.0 - smoothstep(0.0, 0.045, abs(fract(lat * 20.0) - 0.5));
+            float seamLon = 1.0 - smoothstep(0.0, 0.045, abs(fract(lon * 24.0) - 0.5));
+            float eqTrench = 1.0 - smoothstep(0.012, 0.036, abs(p.y));
+            float subTrench = (1.0 - smoothstep(0.005, 0.014, abs(abs(p.y) - 0.36))) * 0.55;
+
+            float albedo = 0.36 + bigTone * 0.16 + medTone * 0.08;
+            vec3 steelCol = vec3(albedo * 0.88, albedo * 0.92, albedo * 0.99) * (litK + rimFres);
+            steelCol *= 1.0 - max(seamLat, seamLon) * 0.24;
+            steelCol *= 1.0 - max(eqTrench, subTrench) * 0.68;
+
+            // Crisp micro surface city viewport pinpoints on completed sectors
+            float winSeed = ds2Hash(vec2(floor(lat * 110.0), floor(lon * 135.0)));
+            float winPin = step(0.976, winSeed) * (1.0 - eqTrench);
+            steelCol += vec3(0.68, 0.86, 1.0) * winPin * 0.32;
+
+            // Beveled dark exposed bulkhead rim where outer armor terminates into construction cavity
+            float cutEdge = smoothstep(-0.045, -0.002, cav);
+            float girderMark = step(0.45, fract(lat * 36.0 + lon * 12.0));
+            steelCol = mix(steelCol, vec3(0.14, 0.15, 0.18) * (0.45 + litK) + vec3(0.42, 0.28, 0.12) * (1.0 - girderMark) * 0.14, cutEdge * 0.88);
+
+            // Concave stepped Superlaser Focusing Dish (upper-front quadrant)
             vec3 dishAxis = normalize(vec3(-0.22, 0.44, 0.87));
+            vec3 dishU = normalize(cross(vec3(0.0, 1.0, 0.0), dishAxis));
+            vec3 dishV = normalize(cross(dishAxis, dishU));
             float dishDot = dot(p, dishAxis);
-            float dishMask = smoothstep(0.942, 0.954, dishDot);
-            float dishRim = smoothstep(0.936, 0.946, dishDot) * (1.0 - smoothstep(0.950, 0.962, dishDot));
-            float dishCenter = smoothstep(0.992, 0.9985, dishDot);
-            vec3 dishCol = vec3(0.14, 0.18, 0.22) * litK + vec3(0.24, 0.92, 0.44) * dishCenter * 1.45 + vec3(0.45, 0.52, 0.58) * dishRim * 0.45;
+            float dishMask = smoothstep(0.946, 0.955, dishDot);
+            float dishRim = smoothstep(0.940, 0.949, dishDot) * (1.0 - smoothstep(0.952, 0.962, dishDot));
 
-            vec3 finalCol = mix(steelCol, unfinCol, unfinished);
-            finalCol = mix(finalCol, dishCol, dishMask);
+            float rFrac = clamp((1.0 - dishDot) / (1.0 - 0.951), 0.0, 1.0);
+            float dishRings = smoothstep(0.55, 0.82, abs(fract(rFrac * 7.0) - 0.5) * 2.0);
+            float dishAngle = atan(dot(p, dishV), dot(p, dishU));
+            float dishSpokes = smoothstep(0.84, 0.95, abs(cos(dishAngle * 4.0)));
+            float dishShade = (0.35 + 0.65 * pow(rFrac, 0.8)) * (1.0 - dishRings * 0.22 - dishSpokes * 0.18);
+            vec3 dishCol = vec3(0.24, 0.27, 0.31) * litK * dishShade;
+            dishCol += vec3(0.50, 0.55, 0.62) * litK * dishRim * 0.55;
+
+            // Dynamic emerald-green + white-hot focal glow inside the focusing lens when firing
+            float focalGlow = exp(-rFrac * 6.5) * (0.28 + uCharge * 1.45) + exp(-rFrac * 18.0) * uCharge * 1.35;
+            dishCol += vec3(0.18, 0.96, 0.42) * focalGlow + vec3(0.75, 1.0, 0.82) * uCharge * dishSpokes * smoothstep(0.96, 0.995, dishDot) * 0.65;
+
+            vec3 finalCol = mix(steelCol, dishCol, max(dishMask, dishRim * 0.75));
             gl_FragColor = vec4(finalCol, 1.0);
           }
         `,
       }),
     );
-    ds2Sphere.renderOrder = -9;
-    ds2Group.add(ds2Sphere);
+    ds2Shell.renderOrder = -7;
+    ds2Group.add(ds2Shell);
 
-    // Superlaser dish 8-strut focusing array + periodic emerald-green Superlaser test beam (ZERO dynamic lights!)
+    // Layer 4: Jagged protruding gantry cranes & open truss silhouette along the unfinished perimeter
+    const ds2RimScaffold = new THREE.Mesh(
+      new THREE.SphereGeometry(ds2R * 1.008, 64, 48),
+      new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        fog: false,
+        uniforms: { uSunDir: { value: sunDir.clone() } },
+        vertexShader: `
+          varying vec3 vPosL;
+          varying vec3 vNormW;
+          void main() {
+            vPosL = normalize(position);
+            vNormW = normalize(mat3(modelMatrix) * normal);
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform vec3 uSunDir;
+          varying vec3 vPosL;
+          varying vec3 vNormW;
+          ${ds2CavityGlsl}
+          void main() {
+            vec3 p = normalize(vPosL);
+            float cav = ds2CavityField(p);
+            if (cav < -0.015 || cav > 0.22) discard;
+            float lat = asin(clamp(p.y, -1.0, 1.0));
+            float lon = atan(p.x, p.z);
+            float beamH = step(0.78, fract(lat * 32.0));
+            float beamV = step(0.82, fract(lon * 34.0));
+            float mask = max(beamH, beamV) * (1.0 - smoothstep(0.06, 0.22, cav));
+            if (mask < 0.25) discard;
+            float litK = 0.25 + clamp(dot(normalize(vNormW), normalize(uSunDir)) + 0.2, 0.0, 1.0) * 0.75;
+            gl_FragColor = vec4(vec3(0.28, 0.31, 0.36) * litK, mask * 0.92);
+          }
+        `,
+      }),
+    );
+    ds2RimScaffold.renderOrder = -6;
+    ds2Group.add(ds2RimScaffold);
+
+    // Concave dish 8 tributary converging green filaments -> focal apex node (local in ds2Group)
     const dishDirLocal = new THREE.Vector3(-0.22, 0.44, 0.87).normalize();
-    const dishAnchor = dishDirLocal.clone().multiplyScalar(ds2R * 0.995);
-    const beamTargetLocal = new THREE.Vector3(2400, -1350, 3900);
-    const beamVec = beamTargetLocal.clone().sub(dishAnchor);
-    const beamLen = beamVec.length();
-    const beamMid = dishAnchor.clone().addScaledVector(beamVec, 0.5);
+    const dishAnchor = dishDirLocal.clone().multiplyScalar(ds2R * 0.992);
+    const focalNode = dishAnchor.clone().addScaledVector(dishDirLocal, 340);
 
-    const dsBeamGroup = new THREE.Group();
-    dsBeamGroup.name = 'endor-ds2-superlaser-beam';
-    const dsBeamMat = new THREE.MeshBasicMaterial({
+    const dsTribGroup = new THREE.Group();
+    dsTribGroup.name = 'endor-ds2-tributary-filaments';
+    const dsTribMat = new THREE.MeshBasicMaterial({
       color: 0x3eff72,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       fog: false,
     });
-    const dsBeamCoreMat = new THREE.MeshBasicMaterial({
-      color: 0xd8ffe6,
-      transparent: true,
-      opacity: 0.98,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      fog: false,
-    });
-    const dsBeamOuter = new THREE.Mesh(new THREE.CylinderGeometry(42, 68, beamLen, 10, 1, true), dsBeamMat);
-    const dsBeamCore = new THREE.Mesh(new THREE.CylinderGeometry(16, 24, beamLen, 8, 1, true), dsBeamCoreMat);
-    dsBeamOuter.position.copy(beamMid);
-    dsBeamCore.position.copy(beamMid);
-    const beamQuat = new THREE.Quaternion().setFromUnitVectors(_upAxis, beamVec.clone().normalize());
-    dsBeamOuter.quaternion.copy(beamQuat);
-    dsBeamCore.quaternion.copy(beamQuat);
-    dsBeamOuter.renderOrder = -7;
-    dsBeamCore.renderOrder = -7;
-    dsBeamGroup.add(dsBeamOuter, dsBeamCore);
-
-    // 8 tributary converging green laser filaments from dish rim to focal node
-    const focalNode = dishAnchor.clone().addScaledVector(beamVec.clone().normalize(), 420);
     const dishUp = new THREE.Vector3(0, 1, 0);
     const dishRight = new THREE.Vector3().crossVectors(dishDirLocal, dishUp).normalize();
     const dishPerpUp = new THREE.Vector3().crossVectors(dishRight, dishDirLocal).normalize();
@@ -20709,39 +20687,97 @@ export class StarshipAssaultMode {
       const a = (k / 8) * Math.PI * 2;
       const rimPt = dishAnchor
         .clone()
-        .addScaledVector(dishRight, Math.cos(a) * 340)
-        .addScaledVector(dishPerpUp, Math.sin(a) * 340);
+        .addScaledVector(dishRight, Math.cos(a) * 295)
+        .addScaledVector(dishPerpUp, Math.sin(a) * 295);
       const seg = focalNode.clone().sub(rimPt);
-      const tri = new THREE.Mesh(new THREE.CylinderGeometry(7, 10, seg.length(), 6, 1, true), dsBeamMat);
+      const tri = new THREE.Mesh(new THREE.CylinderGeometry(5.5, 9.0, seg.length(), 6, 1, true), dsTribMat);
       tri.position.copy(rimPt).addScaledVector(seg, 0.5);
       tri.quaternion.setFromUnitVectors(_upAxis, seg.clone().normalize());
-      tri.renderOrder = -7;
-      dsBeamGroup.add(tri);
+      tri.renderOrder = -5;
+      dsTribGroup.add(tri);
     }
-    dsBeamGroup.visible = false;
-    ds2Group.add(dsBeamGroup);
-    this.endorDsBeamGroup = dsBeamGroup;
-    this.endorDsBeamMat = dsBeamMat;
+    dsTribGroup.frustumCulled = false;
+    dsTribGroup.visible = false;
+    ds2Group.add(dsTribGroup);
+    this.endorDsTribGroup = dsTribGroup;
+    this.endorDsTribMat = dsTribMat;
 
     const dsChargeSprite = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: getBeaconTexture(),
-        color: 0x4cff82,
+        color: 0x52ff88,
         transparent: true,
-        opacity: 0.95,
+        opacity: 0.96,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         fog: false,
       }),
     );
     dsChargeSprite.position.copy(focalNode);
-    dsChargeSprite.scale.set(520, 520, 1);
+    dsChargeSprite.scale.set(220, 220, 1);
     dsChargeSprite.visible = false;
-    dsChargeSprite.renderOrder = -6;
+    dsChargeSprite.frustumCulled = false;
+    dsChargeSprite.renderOrder = -5;
     ds2Group.add(dsChargeSprite);
     this.endorDsChargeSprite = dsChargeSprite;
 
+    ds2Group.updateMatrixWorld(true);
+    this.endorDsFocalOffset.copy(focalNode).applyQuaternion(ds2Group.quaternion).add(ds2Pos);
+
     skybox.add(ds2Group);
+
+    // World-space Superlaser Beam (anchored in g so it strikes live arena starfighters & Rebel capital ships!)
+    const dsBeamGroup = new THREE.Group();
+    dsBeamGroup.name = 'endor-ds2-world-beam';
+    dsBeamGroup.frustumCulled = false;
+    const dsBeamMat = new THREE.MeshBasicMaterial({
+      color: 0x3eff72,
+      transparent: true,
+      opacity: 0.94,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: false,
+    });
+    const dsBeamCoreMat = new THREE.MeshBasicMaterial({
+      color: 0xe6fff0,
+      transparent: true,
+      opacity: 0.98,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: false,
+    });
+    const dsBeamOuter = new THREE.Mesh(new THREE.CylinderGeometry(11, 22, 1, 10, 1, true), dsBeamMat);
+    const dsBeamCore = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 8.5, 1, 8, 1, true), dsBeamCoreMat);
+    dsBeamOuter.frustumCulled = false;
+    dsBeamCore.frustumCulled = false;
+    dsBeamOuter.renderOrder = 5;
+    dsBeamCore.renderOrder = 5;
+    dsBeamGroup.add(dsBeamOuter, dsBeamCore);
+    dsBeamGroup.visible = false;
+    g.add(dsBeamGroup);
+    this.endorDsBeamGroup = dsBeamGroup;
+    this.endorDsBeamOuter = dsBeamOuter;
+    this.endorDsBeamCore = dsBeamCore;
+    this.endorDsBeamMat = dsBeamMat;
+    this.endorDsBeamCoreMat = dsBeamCoreMat;
+
+    const dsImpactSprite = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: getBeaconTexture(),
+        color: 0x86ffaa,
+        transparent: true,
+        opacity: 0.98,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        fog: false,
+      }),
+    );
+    dsImpactSprite.scale.set(160, 160, 1);
+    dsImpactSprite.visible = false;
+    dsImpactSprite.frustumCulled = false;
+    dsImpactSprite.renderOrder = 6;
+    g.add(dsImpactSprite);
+    this.endorDsImpactSprite = dsImpactSprite;
 
     // Blazing Endor orbital sun disc & flare sprite
     const sunCore = new THREE.Sprite(
@@ -20757,14 +20793,14 @@ export class StarshipAssaultMode {
     );
     sunCore.position.copy(sunDir.clone().multiplyScalar(8200));
     sunCore.scale.set(1200, 1200, 1);
-    sunCore.renderOrder = -8;
+    sunCore.renderOrder = -10;
     skybox.add(sunCore);
     g.add(skybox);
 
-    // 2. Colossal Playable Executor Super Star Destroyer (~2,306 m long x 590 m wide x 162 m tall)
+    // 2. Colossal Playable Executor Super Star Destroyer (~5.2 km long x 1.3 km wide, 7.4x scale)
     const hullNorm = getImperialHullNormalTexture();
-    const steelLight = pbrMat(0xb6c2cf, 0.42, 0.56, { normalMap: hullNorm, normalScale: new THREE.Vector2(0.55, 0.55) });
-    const steelMid = pbrMat(0x6d7886, 0.46, 0.64, { normalMap: hullNorm, normalScale: new THREE.Vector2(0.5, 0.5) });
+    const steelLight = pbrMat(0xbcc6d4, 0.42, 0.56, { normalMap: hullNorm, normalScale: new THREE.Vector2(0.55, 0.55) });
+    const steelMid = pbrMat(0x6d798b, 0.46, 0.64, { normalMap: hullNorm, normalScale: new THREE.Vector2(0.5, 0.5) });
     const steelDark = pbrMat(0x2d3540, 0.44, 0.72);
     const domeMetal = pbrMat(0xa8b4c2, 0.36, 0.62);
 
@@ -20779,6 +20815,28 @@ export class StarshipAssaultMode {
     const exModelHolder = new THREE.Group();
     exModelHolder.name = 'endor-executor-hull';
     exRoot.add(exModelHolder);
+
+    // Recessed double-sided dark inner armor core so no deep-space stars ever peek through GLB panel seams
+    const exBackingMat = pbrMat(0x1b222c, 0.78, 0.22, { side: THREE.DoubleSide });
+    const innerWedge = new THREE.Shape();
+    innerWedge.moveTo(0, 336);
+    innerWedge.lineTo(78, -168);
+    innerWedge.lineTo(26, -330);
+    innerWedge.lineTo(-26, -330);
+    innerWedge.lineTo(-78, -168);
+    innerWedge.closePath();
+    const innerWedgeGeo = new THREE.ExtrudeGeometry(innerWedge, { depth: 13, bevelEnabled: false });
+    innerWedgeGeo.rotateX(Math.PI / 2);
+    innerWedgeGeo.translate(0, -1, 0);
+    const exBackingGroup = new THREE.Group();
+    exBackingGroup.scale.setScalar(exScale);
+    const exInnerCore = new THREE.Mesh(innerWedgeGeo, exBackingMat);
+    const exInnerSpine = new THREE.Mesh(new THREE.BoxGeometry(24, 10, 360), exBackingMat);
+    exInnerSpine.position.set(0, 5.5, -90);
+    const exInnerBelly = new THREE.Mesh(new THREE.BoxGeometry(36, 12, 340), exBackingMat);
+    exInnerBelly.position.set(0, -6, -95);
+    exBackingGroup.add(exInnerCore, exInnerSpine, exInnerBelly);
+    exModelHolder.add(exBackingGroup);
 
     const buildExecutorFallback = (): THREE.Group => {
       const fb = new THREE.Group();
@@ -20889,17 +20947,17 @@ export class StarshipAssaultMode {
     ];
 
     const turretCount = turretSpecs.length;
-    const baseGeo = new THREE.CylinderGeometry(5.6, 7.4, 5.2, 8);
-    const headGeo = new THREE.BoxGeometry(8.8, 5.6, 10.2);
-    // Merged twin heavy Imperial turbolaser barrels per turret head (offset +/- 2.4 m on X, extending +14 m along +Z)
-    const barrelL = new THREE.CylinderGeometry(0.85, 1.15, 15.5, 6).rotateX(Math.PI / 2).translate(-2.3, 0.5, 9.8);
-    const barrelR = new THREE.CylinderGeometry(0.85, 1.15, 15.5, 6).rotateX(Math.PI / 2).translate(2.3, 0.5, 9.8);
+    const baseGeo = new THREE.CylinderGeometry(3.4, 4.8, 3.0, 8);
+    const headGeo = new THREE.BoxGeometry(5.6, 3.6, 6.8);
+    // Merged twin heavy Imperial turbolaser barrels per turret head (sleek proportional mounts on 5.2 km Executor)
+    const barrelL = new THREE.CylinderGeometry(0.55, 0.78, 10.5, 6).rotateX(Math.PI / 2).translate(-1.55, 0.35, 6.5);
+    const barrelR = new THREE.CylinderGeometry(0.55, 0.78, 10.5, 6).rotateX(Math.PI / 2).translate(1.55, 0.35, 6.5);
     const mergedBarrels = mergeGeometries([barrelL, barrelR], false);
     const barrelGeo = mergedBarrels ?? barrelL;
 
     const baseInst = new THREE.InstancedMesh(baseGeo, steelDark, turretCount);
-    const headInst = new THREE.InstancedMesh(headGeo, steelLight, turretCount);
-    const barrelInst = new THREE.InstancedMesh(barrelGeo, steelMid, turretCount);
+    const headInst = new THREE.InstancedMesh(headGeo, steelMid, turretCount);
+    const barrelInst = new THREE.InstancedMesh(barrelGeo, steelDark, turretCount);
     baseInst.instanceMatrix.setUsage(THREE.StaticDrawUsage);
     headInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     barrelInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -20922,10 +20980,10 @@ export class StarshipAssaultMode {
 
     for (let i = 0; i < turretCount; i++) {
       const [clusterIdx, rx, ry, rz] = turretSpecs[i];
-      const localPos = new THREE.Vector3(rx * exScale, ry * exScale + 2.6, rz * exScale);
+      const localPos = new THREE.Vector3(rx * exScale, ry * exScale + 1.4, rz * exScale);
       const spr = new THREE.Sprite(muzzleMatShared);
-      spr.scale.set(22, 22, 1);
-      spr.position.copy(localPos).add(new THREE.Vector3(0, 6, 0));
+      spr.scale.set(18, 18, 1);
+      spr.position.copy(localPos).add(new THREE.Vector3(0, 4.2, 0));
       spr.visible = false;
       exRoot.add(spr);
 
@@ -20942,7 +21000,7 @@ export class StarshipAssaultMode {
     }
     this.syncEndorTurretInstances();
 
-    // 4 Destructible Turbolaser Battery Control Clusters (destroying a cluster silences its 9 turrets!)
+    // 4 Destructible Turbolaser Battery Control Clusters (scanner targetable, zero floating glowing spheres/blocks!)
     const clusterMeta: { id: string; name: string; rx: number; ry: number; rz: number }[] = [
       { id: 'endor-battery-bow', name: 'Executor Bow Turbolaser Battery', rx: 0, ry: 3.8, rz: 205 },
       { id: 'endor-battery-port', name: 'Executor Port Flank Battery', rx: -54, ry: 2.6, rz: -55 },
@@ -20955,13 +21013,6 @@ export class StarshipAssaultMode {
       const worldP = localP.clone().add(exBase);
       const batGrp = new THREE.Group();
       batGrp.position.copy(localP);
-      const bunker = new THREE.Mesh(new THREE.CylinderGeometry(14, 18, 12, 8), steelDark);
-      const batGlowMat = new THREE.MeshBasicMaterial({ color: 0x3eff72 });
-      const batBeacon = new THREE.Mesh(new THREE.OctahedronGeometry(10.5, 1), batGlowMat);
-      batBeacon.position.y = 11;
-      const batRing = new THREE.Mesh(new THREE.TorusGeometry(19, 2.2, 6, 20).rotateX(Math.PI / 2), batGlowMat);
-      batRing.position.y = 9;
-      batGrp.add(bunker, batBeacon, batRing);
       exRoot.add(batGrp);
 
       const clusterIdx = ci;
@@ -20971,11 +21022,11 @@ export class StarshipAssaultMode {
         cm.name,
         'empire',
         worldP.clone().add(new THREE.Vector3(0, 10, 0)),
-        48,
+        84,
         420,
         batGrp,
-        [batBeacon, batRing],
-        [batGlowMat],
+        [],
+        [],
         () => {
           // Silence all 9 turrets in this cluster in dramatic chained bursts!
           for (let ti = 0; ti < this.endorTurrets.length; ti++) {
@@ -20997,8 +21048,7 @@ export class StarshipAssaultMode {
       this.endorBatteryObjs.push(batObj);
     }
 
-    // 4. Twin Destructible Bridge Deflector Shield Generator Domes + Shielded Command Bridge
-    // Measured bridge crown at raw GLB y=25.64, z=-193.8 -> mounted prominently on armored stalks at local x=+/-16.8, y=89.5, z=-625
+    // 4. Twin Destructible Bridge Deflector Shield Generator Domes + Shielded Command Bridge (clean metallic domes, zero neon cages/spheres)
     const domeSpecs: { id: string; name: string; side: -1 | 1 }[] = [
       { id: 'endor-shield-port', name: 'Port Bridge Shield Generator Dome', side: -1 },
       { id: 'endor-shield-stbd', name: 'Starboard Bridge Shield Generator Dome', side: 1 },
@@ -21010,27 +21060,11 @@ export class StarshipAssaultMode {
       const domeGrp = new THREE.Group();
       domeGrp.position.copy(domeLocal);
 
-      const stalk = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 5.4, 15, 10), steelDark);
-      stalk.position.y = -11;
-      const domeSphere = new THREE.Mesh(new THREE.IcosahedronGeometry(10.8, 1), domeMetal);
-      const domeCoreMat = new THREE.MeshBasicMaterial({ color: 0x52f2ff });
-      const domeEquat = new THREE.Mesh(new THREE.TorusGeometry(11.4, 1.2, 6, 20).rotateX(Math.PI / 2), domeCoreMat);
-
-      // Glowing cyan geodesic deflector cage around each shield generator dome
-      const cageMat = new THREE.MeshBasicMaterial({
-        color: 0x4ef2ff,
-        wireframe: true,
-        transparent: true,
-        opacity: 0.72,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      });
-      const cageMesh = new THREE.Mesh(new THREE.IcosahedronGeometry(14.6, 1), cageMat);
-      domeGrp.add(stalk, domeSphere, domeEquat, cageMesh);
+      const stalk = new THREE.Mesh(new THREE.CylinderGeometry(6.5, 8.2, 24, 10), steelDark);
+      stalk.position.y = -16;
+      const domeSphere = new THREE.Mesh(new THREE.IcosahedronGeometry(17.5, 2), domeMetal);
+      domeGrp.add(stalk, domeSphere);
       exRoot.add(domeGrp);
-
-      this.endorShieldDomeCages.push(cageMesh);
-      this.endorShieldDomeCageMats.push(cageMat);
 
       const domeObj = this.createObjective(
         'endor_executor',
@@ -21038,11 +21072,11 @@ export class StarshipAssaultMode {
         ds.name,
         'empire',
         domeWorld,
-        28,
+        46,
         460,
         domeGrp,
-        [domeSphere, domeEquat, cageMesh],
-        [domeCoreMat, cageMat],
+        [domeSphere],
+        [],
         () => {
           this.onEndorShieldDomeDestroyed();
         },
@@ -21052,45 +21086,11 @@ export class StarshipAssaultMode {
       this.endorShieldDomeObjs.push(domeObj);
     }
 
-    // Executor Command Bridge target at exact measured ReflectiveGlass viewport (0, 23.08, -192.4)
+    // Executor Command Bridge target at exact measured ReflectiveGlass viewport (0, 23.1, -191.6) * exScale
     const bridgeLocal = new THREE.Vector3(0, 23.1 * exScale, -191.6 * exScale);
     const bridgeWorld = bridgeLocal.clone().add(exBase);
     const bridgeGrp = new THREE.Group();
     bridgeGrp.position.copy(bridgeLocal);
-
-    // Invulnerable cyan deflector shield bubble protecting the Command Bridge until BOTH Shield Domes are destroyed
-    const bridgeShieldMat = new THREE.MeshBasicMaterial({
-      color: 0x4ef2ff,
-      transparent: true,
-      opacity: 0.34,
-      wireframe: true,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const bridgeShieldMesh = new THREE.Mesh(new THREE.SphereGeometry(28, 18, 12), bridgeShieldMat);
-    bridgeShieldMesh.scale.set(1.25, 0.72, 0.95);
-    bridgeGrp.add(bridgeShieldMesh);
-    this.endorBridgeShieldMesh = bridgeShieldMesh;
-    this.endorBridgeShieldMat = bridgeShieldMat;
-
-    // Red vulnerability beacon rings (hidden while bridge shields hold; ignite dramatically once both domes fall!)
-    const vulnGrp = new THREE.Group();
-    const vulnMat = new THREE.MeshBasicMaterial({
-      color: 0xff3b28,
-      transparent: true,
-      opacity: 0.95,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const vulnRingA = new THREE.Mesh(new THREE.TorusGeometry(22, 2.4, 8, 28), vulnMat);
-    const vulnRingB = new THREE.Mesh(new THREE.TorusGeometry(28, 1.8, 8, 28).rotateX(Math.PI / 2), vulnMat);
-    const vulnCore = new THREE.Mesh(new THREE.SphereGeometry(8.5, 12, 10), vulnMat);
-    vulnGrp.add(vulnRingA, vulnRingB, vulnCore);
-    vulnGrp.visible = false;
-    bridgeGrp.add(vulnGrp);
-    this.endorBridgeVulnGroup = vulnGrp;
-    this.endorBridgeVulnMat = vulnMat;
-
     exRoot.add(bridgeGrp);
 
     this.endorBridgeObj = this.createObjective(
@@ -21099,11 +21099,11 @@ export class StarshipAssaultMode {
       'Executor Command Bridge',
       'empire',
       bridgeWorld,
-      34,
+      68,
       950,
       bridgeGrp,
-      [vulnRingA, vulnRingB, vulnCore],
-      [vulnMat],
+      [],
+      [],
       () => {
         this.triggerEndorExecutorDeath();
       },
@@ -21111,7 +21111,7 @@ export class StarshipAssaultMode {
       28,
     );
 
-    // 5. Canonical Battle of Endor Capital Fleets (ISD Chimaera & Accuser vs MC80 Home One, Liberty, Nebulon-B Redemption, MC40, GR-75)
+    // 5. Canonical Battle of Endor Capital Fleets spaced cleanly outside the 5.2 km Executor hull
     const spawnEndorFleetShip = (
       modelKey: 'isd' | 'homeone' | 'nebulonb' | 'mc40' | 'gr75',
       label: string,
@@ -21125,6 +21125,7 @@ export class StarshipAssaultMode {
       withObj: boolean,
       ticketVal: number,
       hp: number,
+      major = false,
     ) => {
       const cg = new THREE.Group();
       cg.name = `endor-ship-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
@@ -21144,10 +21145,34 @@ export class StarshipAssaultMode {
 
       g.add(cg);
       cg.updateMatrixWorld(true);
-      this.registerFittedShipColliders('endor_executor', cg, yaw, 'gcw', modelKey === 'isd' ? 10 : 8);
 
-      if (faction === 'alliance') this.endorRebelShipPos.push(new THREE.Vector3(x, y, z));
-      else this.endorImperialEscortPos.push(new THREE.Vector3(x, y, z));
+      let capEntry: (typeof this.endorRebelCapitals)[number] | null = null;
+      if (faction === 'alliance') {
+        const pos = new THREE.Vector3(x, y, z);
+        this.endorRebelShipPos.push(pos);
+        capEntry = {
+          name: label,
+          modelKey: modelKey as 'homeone' | 'nebulonb' | 'mc40' | 'gr75',
+          group: cg,
+          pos,
+          alive: true,
+          objRef: null,
+          scale,
+          major,
+        };
+        this.endorRebelCapitals.push(capEntry);
+      } else {
+        this.endorImperialEscortPos.push(new THREE.Vector3(x, y, z));
+      }
+
+      this.registerFittedShipColliders(
+        'endor_executor',
+        cg,
+        yaw,
+        'gcw',
+        modelKey === 'isd' ? 10 : 8,
+        capEntry ? () => capEntry.alive : undefined,
+      );
 
       if (withObj) {
         const localBridge =
@@ -21159,62 +21184,54 @@ export class StarshipAssaultMode {
         const worldBridge = localBridge.applyMatrix4(cg.matrixWorld);
         const objGrp = new THREE.Group();
         objGrp.position.copy(worldBridge);
-        const objGlow = new THREE.MeshBasicMaterial({ color: faction === 'empire' ? 0xff463c : 0x56ecff });
-        const beacon = new THREE.Mesh(new THREE.SphereGeometry(13, 10, 8), objGlow);
-        objGrp.add(beacon);
         g.add(objGrp);
 
-        this.createObjective(
+        const capObj = this.createObjective(
           'endor_executor',
           `endor-fleet-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
           `${label} Command Bridge`,
           faction,
           worldBridge,
-          42,
+          48,
           hp,
           objGrp,
-          [beacon],
-          [objGlow],
+          [],
+          [],
           undefined,
           'gcw',
           ticketVal,
         );
+        if (capEntry) capEntry.objRef = capObj;
       }
     };
 
-    // Imperial Escort Star Destroyers flanking the Executor
-    spawnEndorFleetShip('isd', 'ISD Chimaera', 'empire', 1.55, 890, 125, -490, -0.18, 0x70dcff, true, 8, 440);
-    spawnEndorFleetShip('isd', 'ISD Accuser', 'empire', 1.55, -910, 95, -530, 0.20, 0x70dcff, true, 8, 440);
+    // Imperial Escort Star Destroyers flanking the 5.2 km Executor
+    spawnEndorFleetShip('isd', 'ISD Chimaera', 'empire', 1.75, 1380, 180, -350, -0.16, 0x70dcff, true, 8, 440);
+    spawnEndorFleetShip('isd', 'ISD Accuser', 'empire', 1.75, -1420, 140, -480, 0.18, 0x70dcff, true, 8, 440);
 
     // Imperial Gozanti cruisers & Sentinel patrol craft screening the Executor flanks
-    this.spawnAmbientPatrolCraft(g, 'endor_executor', 'gcw', 'gozanti', 1.5, -580, 195, -180, 260, 420, 0.14, 0.4);
-    this.spawnAmbientPatrolCraft(g, 'endor_executor', 'gcw', 'gozanti', 1.5, 600, 165, -240, 240, 400, -0.13, 2.2);
-    this.spawnAmbientPatrolCraft(g, 'endor_executor', 'gcw', 'sentinel_shuttle', 1.4, 340, 290, -520, 320, 260, 0.19, 1.1);
+    this.spawnAmbientPatrolCraft(g, 'endor_executor', 'gcw', 'gozanti', 1.5, -1080, 290, 320, 280, 480, 0.14, 0.4);
+    this.spawnAmbientPatrolCraft(g, 'endor_executor', 'gcw', 'gozanti', 1.5, 1100, 250, 180, 280, 480, -0.13, 2.2);
+    this.spawnAmbientPatrolCraft(g, 'endor_executor', 'gcw', 'sentinel_shuttle', 1.4, 780, 420, -1120, 360, 320, 0.19, 1.1);
 
-    // Rebel Alliance Battleline facing the Executor across +Z
-    spawnEndorFleetShip('homeone', 'MC80 Home One', 'alliance', 1.78, -440, 140, 1520, Math.PI - 0.14, 0x5ae2ff, true, 10, 520);
-    spawnEndorFleetShip('homeone', 'MC80 Liberty', 'alliance', 1.62, 780, 185, 1380, Math.PI + 0.24, 0x5ae2ff, true, 8, 460);
-    spawnEndorFleetShip('nebulonb', 'Nebulon-B Redemption', 'alliance', 1.52, 130, 45, 1680, Math.PI + 0.08, 0x70e8ff, true, 5, 320);
-    spawnEndorFleetShip('mc40', 'MC40 Defiance', 'alliance', 1.48, -980, 60, 1180, Math.PI - 0.34, 0x60dcff, true, 5, 340);
-    spawnEndorFleetShip('gr75', 'GR-75 Rebel Transport 1', 'alliance', 1.65, -690, -35, 1740, Math.PI - 0.12, 0xffaa44, false, 0, 200);
-    spawnEndorFleetShip('gr75', 'GR-75 Rebel Transport 2', 'alliance', 1.65, 480, -20, 1790, Math.PI + 0.14, 0xffaa44, false, 0, 200);
+    // Rebel Alliance Battleline facing the Executor across +Z (ahead of bow +1,940 m)
+    spawnEndorFleetShip('homeone', 'MC80 Home One', 'alliance', 1.95, -640, 190, 2680, Math.PI - 0.16, 0x5ae2ff, true, 10, 520, true);
+    spawnEndorFleetShip('homeone', 'MC80 Liberty', 'alliance', 1.82, 920, 240, 2480, Math.PI + 0.24, 0x5ae2ff, true, 8, 460, true);
+    spawnEndorFleetShip('nebulonb', 'Nebulon-B Redemption', 'alliance', 1.68, 210, 80, 2920, Math.PI + 0.08, 0x70e8ff, true, 5, 320, true);
+    spawnEndorFleetShip('mc40', 'MC40 Defiance', 'alliance', 1.62, -1280, 95, 2240, Math.PI - 0.34, 0x60dcff, true, 5, 340, true);
+    spawnEndorFleetShip('gr75', 'GR-75 Rebel Transport 1', 'alliance', 1.75, -920, -45, 3050, Math.PI - 0.12, 0xffaa44, false, 0, 200, false);
+    spawnEndorFleetShip('gr75', 'GR-75 Rebel Transport 2', 'alliance', 1.75, 660, -30, 3120, Math.PI + 0.14, 0xffaa44, false, 0, 200, false);
   }
 
   private flashEndorShieldDome(objId: string): void {
-    const idx = objId === 'endor-shield-port' ? 0 : 1;
-    const mat = this.endorShieldDomeCageMats[idx];
-    if (mat) {
-      mat.color.setHex(0xffffff);
-      mat.opacity = 1.0;
+    const domeObj = this.endorShieldDomeObjs.find((d) => d.id === objId);
+    if (domeObj) {
+      this.game.fx.flash(domeObj.pos, 0x6ef6ff, 12, 0.18);
     }
   }
 
   private onEndorBridgeShieldDeflect(hitPos: THREE.Vector3, isMissile: boolean): void {
     this.endorBridgeShieldFlashT = 0.42;
-    if (this.endorBridgeShieldMat) {
-      this.endorBridgeShieldMat.color.setHex(0xd8ffff);
-      this.endorBridgeShieldMat.opacity = 0.88;
-    }
     this.game.fx.burst(hitPos, 0x58f4ff, isMissile ? 28 : 14, 15, { life: 0.34, gravity: 0 });
     this.game.fx.flash(hitPos, 0x6ef6ff, isMissile ? 9.0 : 4.5, 0.18);
     if (this.endorBridgeShieldToastCD <= 0) {
@@ -21229,9 +21246,6 @@ export class StarshipAssaultMode {
       this.game.hud?.toast('1 BRIDGE SHIELD DOME DESTROYED - 1 DOME REMAINING!', '#68f2ff');
       return;
     }
-    // BOTH Shield Domes destroyed -> collapse Command Bridge deflector shield & expose bridge weak point!
-    if (this.endorBridgeShieldMesh) this.endorBridgeShieldMesh.visible = false;
-    if (this.endorBridgeVulnGroup) this.endorBridgeVulnGroup.visible = true;
     if (this.endorBridgeObj) {
       this.game.fx.burst(this.endorBridgeObj.pos, 0x58f2ff, 65, 36, { life: 1.0, gravity: 0, drag: 1.3 });
       this.game.fx.flash(this.endorBridgeObj.pos, 0x80f8ff, 34, 0.55);
@@ -21247,8 +21261,7 @@ export class StarshipAssaultMode {
     this.endorExecutorDeathT = 0;
     this.endorExecutorBlastAcc = 0;
     this.endorExecutorSmokeAcc = 0;
-    if (this.endorBridgeVulnGroup) this.endorBridgeVulnGroup.visible = false;
-    // Silence all remaining Executor turbolaser batteries as power fails across the 2.3 km hull!
+    // Silence all remaining Executor turbolaser batteries as power fails across the 5.2 km hull!
     for (let i = 0; i < this.endorTurrets.length; i++) {
       this.endorTurrets[i].alive = false;
       this.endorTurrets[i].flashSprite.visible = false;
@@ -21277,7 +21290,7 @@ export class StarshipAssaultMode {
       _m4.compose(t.localPos, _q1, _wA);
       baseInst.setMatrixAt(i, _m4);
 
-      _wB.set(t.localPos.x, t.localPos.y + 4.4, t.localPos.z);
+      _wB.set(t.localPos.x, t.localPos.y + 2.8, t.localPos.z);
       _q1.setFromAxisAngle(_upAxis, t.yaw);
       _m4.compose(_wB, _q1, _wA);
       headInst.setMatrixAt(i, _m4);
@@ -21297,65 +21310,233 @@ export class StarshipAssaultMode {
       this.endorSkyboxGroup.position.copy(this.game.camera.position);
     }
 
-    // 1. Decay shield dome hit flashes & bridge deflector pulse
+    // 1. Decay shield toast cooldown timers
     this.endorBridgeShieldToastCD = Math.max(0, this.endorBridgeShieldToastCD - dt);
     if (this.endorBridgeShieldFlashT > 0) {
       this.endorBridgeShieldFlashT = Math.max(0, this.endorBridgeShieldFlashT - dt);
     }
-    if (this.endorBridgeShieldMat && this.endorBridgeShieldMesh?.visible) {
-      const k = this.endorBridgeShieldFlashT / 0.42;
-      _cA.setHex(0x4ef2ff).lerp(_cB.setHex(0xffffff), k);
-      this.endorBridgeShieldMat.color.copy(_cA);
-      this.endorBridgeShieldMat.opacity = 0.28 + Math.sin(this.elapsed * 4.2) * 0.06 + k * 0.52;
-    }
-    for (let i = 0; i < this.endorShieldDomeCageMats.length; i++) {
-      const mat = this.endorShieldDomeCageMats[i];
-      _cA.setHex(0x4ef2ff);
-      mat.color.lerp(_cA, Math.min(1, dt * 6));
-      mat.opacity = lerp(mat.opacity, 0.66 + Math.sin(this.elapsed * 3.8 + i) * 0.12, Math.min(1, dt * 6));
-    }
-    if (this.endorBridgeVulnGroup?.visible && this.endorBridgeVulnMat) {
-      this.endorBridgeVulnGroup.rotation.y += dt * 1.4;
-      const pulse = 0.55 + 0.45 * Math.sin(this.elapsed * 7.5);
-      this.endorBridgeVulnMat.opacity = 0.48 + pulse * 0.50;
-      const s = 0.92 + pulse * 0.22;
-      this.endorBridgeVulnGroup.scale.setScalar(s);
-    }
 
-    // 2. Periodic Death Star II Emerald-Green Superlaser Test Beam in the distant skybox (ZERO dynamic lights!)
+    const playerShip = this.game.activeShip;
+    const playerPos = playerShip?.pos;
+    const p2Pos = this.p2Ship?.pos;
+
+    // 2. Lethal Return-of-the-Jedi Death Star II Superlaser (short bursts destroying AI fighters & 1 Rebel major capital every 120s)
+    this.endorDsCapitalTimer = Math.max(0, this.endorDsCapitalTimer - dt);
     this.endorDsBeamT -= dt;
+
     if (this.endorDsBeamState === 'idle') {
       if (this.endorDsBeamT <= 0) {
-        this.endorDsBeamState = 'charge';
-        this.endorDsBeamT = 1.65;
-        this.endorDsBeamDur = 1.65;
-        if (this.endorDsChargeSprite) this.endorDsChargeSprite.visible = true;
+        let picked = false;
+        let chargeDur = 1.05;
+
+        if (this.endorDsCapitalTimer <= 0 && this.endorRebelCapitals.length > 0) {
+          // Pick a living Rebel major capital ship first (fallback: surviving Rebel transport)
+          let chosenIdx = -1;
+          let count = 0;
+          for (let i = 0; i < this.endorRebelCapitals.length; i++) {
+            const c = this.endorRebelCapitals[i];
+            if (c.alive && c.major) {
+              count++;
+              if (chosenIdx < 0 || this.rnd() < 1 / count) chosenIdx = i;
+            }
+          }
+          if (chosenIdx < 0) {
+            count = 0;
+            for (let i = 0; i < this.endorRebelCapitals.length; i++) {
+              const c = this.endorRebelCapitals[i];
+              if (c.alive) {
+                count++;
+                if (chosenIdx < 0 || this.rnd() < 1 / count) chosenIdx = i;
+              }
+            }
+          }
+          if (chosenIdx >= 0) {
+            this.endorDsTargetKind = 'capital';
+            this.endorDsTargetCapitalIdx = chosenIdx;
+            this.endorDsTargetFighter = null;
+            this.endorDsTargetPos.copy(this.endorRebelCapitals[chosenIdx].pos);
+            this.endorDsCapitalTimer = 120.0;
+            chargeDur = 1.35;
+            picked = true;
+          }
+        }
+
+        if (!picked) {
+          // Pick a random AI starfighter well away from both player hulls (preferring Rebel fighters)
+          let chosenFighter: AssaultAIFighter | null = null;
+          let count = 0;
+          for (let i = 0; i < this.fighters.length; i++) {
+            const f = this.fighters[i];
+            if (!f.alive || !f.slotActive || f.escortSlot >= 0 || f.faction !== 'alliance') continue;
+            if (playerPos && f.pos.distanceToSquared(playerPos) < 110 * 110) continue;
+            if (p2Pos && f.pos.distanceToSquared(p2Pos) < 110 * 110) continue;
+            count++;
+            if (!chosenFighter || this.rnd() < 1 / count) chosenFighter = f;
+          }
+          if (!chosenFighter) {
+            count = 0;
+            for (let i = 0; i < this.fighters.length; i++) {
+              const f = this.fighters[i];
+              if (!f.alive || !f.slotActive || f.escortSlot >= 0) continue;
+              if (playerPos && f.pos.distanceToSquared(playerPos) < 110 * 110) continue;
+              if (p2Pos && f.pos.distanceToSquared(p2Pos) < 110 * 110) continue;
+              count++;
+              if (!chosenFighter || this.rnd() < 1 / count) chosenFighter = f;
+            }
+          }
+          if (chosenFighter) {
+            this.endorDsTargetKind = 'fighter';
+            this.endorDsTargetFighter = chosenFighter;
+            this.endorDsTargetCapitalIdx = -1;
+            this.endorDsTargetPos.copy(chosenFighter.pos);
+            chargeDur = 1.05;
+            picked = true;
+          }
+        }
+
+        if (picked) {
+          this.endorDsBeamState = 'charge';
+          this.endorDsBeamT = chargeDur;
+          this.endorDsBeamDur = chargeDur;
+          this.endorDsImpactDone = false;
+          if (this.endorDsTribGroup) this.endorDsTribGroup.visible = true;
+          if (this.endorDsChargeSprite) this.endorDsChargeSprite.visible = true;
+          this.game.audio.deathStarSuperlaser('charge', this.endorDsTargetKind === 'capital');
+        } else {
+          this.endorDsBeamT = 3.0;
+        }
       }
     } else if (this.endorDsBeamState === 'charge') {
       const p = clamp(1 - this.endorDsBeamT / Math.max(0.01, this.endorDsBeamDur), 0, 1);
+      if (this.endorDsDishChargeUniform) this.endorDsDishChargeUniform.value = p;
+      if (this.endorDsTribMat) this.endorDsTribMat.opacity = 0.25 + p * 0.72;
       if (this.endorDsChargeSprite) {
-        const sc = 220 + p * 680;
+        const sc = 160 + p * 540;
         this.endorDsChargeSprite.scale.set(sc, sc, 1);
       }
+      if (this.endorDsTargetKind === 'fighter' && this.endorDsTargetFighter?.alive) {
+        const f = this.endorDsTargetFighter;
+        const safeP1 = !playerPos || f.pos.distanceToSquared(playerPos) > 65 * 65;
+        const safeP2 = !p2Pos || f.pos.distanceToSquared(p2Pos) > 65 * 65;
+        if (safeP1 && safeP2) {
+          this.endorDsTargetPos.copy(f.pos);
+        }
+      }
       if (this.endorDsBeamT <= 0) {
+        const isCap = this.endorDsTargetKind === 'capital';
+        const fireDur = isCap ? 0.98 : 0.78;
         this.endorDsBeamState = 'fire';
-        this.endorDsBeamT = 2.35;
-        this.endorDsBeamDur = 2.35;
+        this.endorDsBeamT = fireDur;
+        this.endorDsBeamDur = fireDur;
         if (this.endorDsBeamGroup) this.endorDsBeamGroup.visible = true;
+        if (this.endorDsImpactSprite) this.endorDsImpactSprite.visible = true;
+        this.game.audio.deathStarSuperlaser('fire', isCap);
       }
     } else if (this.endorDsBeamState === 'fire') {
-      const rem = clamp(this.endorDsBeamT / Math.max(0.01, this.endorDsBeamDur), 0, 1);
-      const fade = rem < 0.28 ? rem / 0.28 : 1.0;
+      const isCap = this.endorDsTargetKind === 'capital';
+      const dur = Math.max(0.01, this.endorDsBeamDur);
+      const fireElapsed = dur - this.endorDsBeamT;
+
+      if (!this.endorDsImpactDone && !isCap && this.endorDsTargetFighter?.alive) {
+        const f = this.endorDsTargetFighter;
+        const safeP1 = !playerPos || f.pos.distanceToSquared(playerPos) > 65 * 65;
+        const safeP2 = !p2Pos || f.pos.distanceToSquared(p2Pos) > 65 * 65;
+        if (safeP1 && safeP2) {
+          this.endorDsTargetPos.copy(f.pos);
+        }
+      }
+
+      // Align world-space cylinder from skybox focal node to live target coordinate
+      _v1.copy(this.game.camera.position).add(this.endorDsFocalOffset);
+      _v2.copy(this.endorDsTargetPos).sub(_v1);
+      const len = Math.max(10, _v2.length());
+      _v3.copy(_v2).divideScalar(len);
+
+      const rem = clamp(this.endorDsBeamT / dur, 0, 1);
+      const fade = rem < 0.35 ? rem / 0.35 : 1.0;
+      const radMult = (isCap ? 1.45 : 0.85) * (0.45 + 0.55 * fade);
+
+      if (this.endorDsBeamGroup && this.endorDsBeamOuter && this.endorDsBeamCore) {
+        this.endorDsBeamGroup.position.copy(_v1).addScaledVector(_v2, 0.5);
+        this.endorDsBeamGroup.quaternion.setFromUnitVectors(_upAxis, _v3);
+        this.endorDsBeamOuter.scale.set(radMult, len, radMult);
+        this.endorDsBeamCore.scale.set(radMult, len, radMult);
+      }
       if (this.endorDsBeamMat) this.endorDsBeamMat.opacity = 0.94 * fade;
+      if (this.endorDsBeamCoreMat) this.endorDsBeamCoreMat.opacity = 0.98 * fade;
+      if (this.endorDsTribMat) this.endorDsTribMat.opacity = 0.85 * fade;
+      if (this.endorDsDishChargeUniform) this.endorDsDishChargeUniform.value = fade;
       if (this.endorDsChargeSprite) {
-        const sc = (780 + Math.sin(this.elapsed * 32) * 90) * fade;
+        const sc = (480 + Math.sin(this.elapsed * 34) * 60) * fade;
         this.endorDsChargeSprite.scale.set(sc, sc, 1);
       }
+      if (this.endorDsImpactSprite) {
+        this.endorDsImpactSprite.position.copy(this.endorDsTargetPos);
+        const impSc = (isCap ? 260 : 78) * (0.55 + 0.65 * fade);
+        this.endorDsImpactSprite.scale.set(impSc, impSc, 1);
+      }
+
+      if (!this.endorDsImpactDone && fireElapsed >= (isCap ? 0.16 : 0.12)) {
+        this.endorDsImpactDone = true;
+        if (!isCap) {
+          const f = this.endorDsTargetFighter;
+          if (f && f.alive) {
+            const safeP1 = !playerPos || f.pos.distanceToSquared(playerPos) > 65 * 65;
+            const safeP2 = !p2Pos || f.pos.distanceToSquared(p2Pos) > 65 * 65;
+            if (safeP1 && safeP2) {
+              this.game.fx.burst(this.endorDsTargetPos, 0x58ff88, 28, 26, { life: 0.72, gravity: 0, drag: 1.2 });
+              this.game.fx.flash(this.endorDsTargetPos, 0x72ff9a, 24, 0.36);
+              this.killFighter(f, false, this.endorDsTargetPos, true);
+            }
+          }
+        } else {
+          const cap = this.endorRebelCapitals[this.endorDsTargetCapitalIdx];
+          if (cap && cap.alive) {
+            cap.alive = false;
+            cap.group.visible = false;
+            if (cap.objRef && cap.objRef.alive) {
+              cap.objRef.alive = false;
+              cap.objRef.hp = 0;
+              cap.objRef.group.visible = false;
+            }
+            this.endorRebelShipPos.length = 0;
+            for (let ri = 0; ri < this.endorRebelCapitals.length; ri++) {
+              const rc = this.endorRebelCapitals[ri];
+              if (rc.alive) this.endorRebelShipPos.push(rc.pos);
+            }
+            this.deductTicket('alliance', cap.major ? 4 : 2);
+            this.checkVictory();
+            this.rebuildTargets();
+
+            this.game.fx.explosion(cap.pos, 7.6);
+            this.game.fx.flash(cap.pos, 0x72ff9a, 82, 1.1);
+            this.game.fx.burst(cap.pos, 0x52ff88, 56, 48, { life: 1.35, gravity: 0, drag: 1.0 });
+            for (let b = 0; b < 2; b++) {
+              _v4.set(
+                cap.pos.x + (b === 0 ? -95 : 95),
+                cap.pos.y + (b === 0 ? 22 : -18),
+                cap.pos.z + (b === 0 ? 68 : -68),
+              );
+              this.game.fx.explosion(_v4, 5.2);
+              this.game.fx.burst(_v4, 0xff8a2c, 34, 38, { life: 1.15, gravity: 0, drag: 1.1 });
+            }
+            this.game.debris?.burst(cap.pos, 26, 3.6, 98);
+            this.game.hud?.flare('#52ff88', 0.9, 0.5, 0.45, 0.72);
+            this.game.hud?.toast(`THAT BLAST CAME FROM THE DEATH STAR! ${cap.name.toUpperCase()} VAPORIZED!`, '#5eff8a');
+          }
+        }
+      }
+
       if (this.endorDsBeamT <= 0) {
         this.endorDsBeamState = 'idle';
-        this.endorDsBeamT = 11.5 + this.rnd() * 5.0;
+        this.endorDsBeamT = 13.0 + this.rnd() * 6.0;
+        this.endorDsTargetFighter = null;
+        this.endorDsTargetCapitalIdx = -1;
         if (this.endorDsBeamGroup) this.endorDsBeamGroup.visible = false;
+        if (this.endorDsTribGroup) this.endorDsTribGroup.visible = false;
         if (this.endorDsChargeSprite) this.endorDsChargeSprite.visible = false;
+        if (this.endorDsImpactSprite) this.endorDsImpactSprite.visible = false;
+        if (this.endorDsDishChargeUniform) this.endorDsDishChargeUniform.value = 0;
       }
     }
 
@@ -21368,24 +21549,24 @@ export class StarshipAssaultMode {
       this.endorExecutorRoot.rotation.z = ease * 0.38;
       this.endorExecutorRoot.rotation.x = ease * 0.24;
       this.endorExecutorRoot.position.set(
-        this.endorExecutorBasePos.x - ease * 110,
-        this.endorExecutorBasePos.y - ease * 420,
-        this.endorExecutorBasePos.z + ease * 185,
+        this.endorExecutorBasePos.x - ease * 190,
+        this.endorExecutorBasePos.y - ease * 620,
+        this.endorExecutorBasePos.z + ease * 320,
       );
       this.endorExecutorRoot.updateMatrixWorld(true);
 
       this.endorExecutorBlastAcc += dt;
       if (this.endorExecutorDeathT < 13.5 && this.endorExecutorBlastAcc >= 0.24) {
         this.endorExecutorBlastAcc = 0;
-        // Sweep stern (-240) -> bow (+300) in raw GLB coordinates
-        const sweepZ = lerp(-240, 300, clamp(this.endorExecutorDeathT / 11.5, 0, 1)) + (this.rnd() - 0.5) * 85;
-        const sweepX = (this.rnd() - 0.5) * 84;
+        // Sweep stern (-280) -> bow (+310) in raw GLB coordinates
+        const sweepZ = lerp(-280, 310, clamp(this.endorExecutorDeathT / 11.5, 0, 1)) + (this.rnd() - 0.5) * 95;
+        const sweepX = (this.rnd() - 0.5) * 95;
         const sweepY = 4 + this.rnd() * 18;
         _v1.set(sweepX * this.endorExecutorScale, sweepY * this.endorExecutorScale, sweepZ * this.endorExecutorScale)
           .applyMatrix4(this.endorExecutorRoot.matrixWorld);
-        this.game.fx.explosion(_v1, 2.8 + this.rnd() * 2.4);
-        this.game.fx.flash(_v1, 0xffaa44, 34, 0.42);
-        this.game.fx.burst(_v1, 0xff7824, 36, 28, { life: 1.25, gravity: 0, drag: 1.1 });
+        this.game.fx.explosion(_v1, 3.2 + this.rnd() * 2.4);
+        this.game.fx.flash(_v1, 0xffaa44, 42, 0.42);
+        this.game.fx.burst(_v1, 0xff7824, 38, 30, { life: 1.25, gravity: 0, drag: 1.1 });
         if (this.rnd() < 0.45) {
           this.game.debris?.burst(_v1, 6, 2.4, 62);
         }
@@ -21397,17 +21578,15 @@ export class StarshipAssaultMode {
       this.endorExecutorSmokeAcc += dt;
       if (this.endorExecutorSmokeAcc >= 0.16) {
         this.endorExecutorSmokeAcc = 0;
-        _v2.set((this.rnd() - 0.5) * 48, 22 * this.endorExecutorScale, -192 * this.endorExecutorScale)
+        _v2.set((this.rnd() - 0.5) * 52, 22 * this.endorExecutorScale, -192 * this.endorExecutorScale)
           .applyMatrix4(this.endorExecutorRoot.matrixWorld);
         this.game.fx.burst(_v2, 0x2a2420, 14, 18, { life: 2.2, gravity: 0, drag: 0.7 });
       }
       return;
     }
 
-    // 4. 36 Actively Tracking & Firing Green Imperial Turbolaser Turrets along the Executor Hull
+    // 4. 36 Actively Tracking & Firing Green Imperial Turbolaser Turrets along the 5.2 km Executor Hull
     this.endorTurboAudioCD = Math.max(0, this.endorTurboAudioCD - dt);
-    const playerShip = this.game.activeShip;
-    const playerPos = playerShip?.pos;
     const playerIsRebel = this.playerFaction === 'alliance' && playerShip?.state === 'flying';
     let turretPoseChanged = false;
 
@@ -21429,11 +21608,11 @@ export class StarshipAssaultMode {
 
       // World position of this turret emplacement
       _v1.copy(t.localPos).add(this.endorExecutorBasePos);
-      _v1.y += 5.5;
+      _v1.y += 3.2;
 
       // Pick nearest Rebel starfighter (or player Rebel ship, or Rebel cruiser fallback)
       let hasTarget = false;
-      let bestDistSq = 1550 * 1550;
+      let bestDistSq = 2400 * 2400;
       if (playerIsRebel && playerPos) {
         const dSq = playerPos.distanceToSquared(_v1);
         if (dSq < bestDistSq && this.rnd() < 0.55) {
@@ -21480,13 +21659,13 @@ export class StarshipAssaultMode {
       // Muzzle flash sprite right at barrel tip (ZERO dynamic lights!)
       const cosP = Math.cos(t.pitch);
       _wD.set(Math.sin(t.yaw) * cosP, Math.sin(t.pitch), Math.cos(t.yaw) * cosP);
-      t.flashSprite.position.copy(t.localPos).add(_wC.set(_wD.x * 16.5, 5.2 + _wD.y * 16.5, _wD.z * 16.5));
+      t.flashSprite.position.copy(t.localPos).add(_wC.set(_wD.x * 11.0, 3.2 + _wD.y * 11.0, _wD.z * 11.0));
       t.flashSprite.visible = true;
       t.flashT = 0.095;
 
       const boltSpd = 690;
       _v3.divideScalar(dist).multiplyScalar(boltSpd);
-      _v5.copy(_v1).addScaledVector(_wD, 16.5);
+      _v5.copy(_v1).addScaledVector(_wD, 11.0);
       // Heavy emerald-green Imperial turbolaser bolt (0x42ff66)
       this.spawnVisualBolt(_v5, _v3, 'empire', true, 5, 0x42ff66, Math.min(3.4, dist / boltSpd), 38, 4.4);
 
@@ -21522,8 +21701,8 @@ export class StarshipAssaultMode {
         const rebSrc = this.endorRebelShipPos[Math.floor(this.rnd() * this.endorRebelShipPos.length)];
         const src = imperialFiring ? impSrc : rebSrc;
         const dst = imperialFiring ? rebSrc : impSrc;
-        const srcSpread = src === this.endorExecutorBasePos ? 640 : 210;
-        const dstSpread = dst === this.endorExecutorBasePos ? 640 : 210;
+        const srcSpread = src === this.endorExecutorBasePos ? 1250 : 210;
+        const dstSpread = dst === this.endorExecutorBasePos ? 1250 : 210;
         _v1.set(
           src.x + (this.rnd() - 0.5) * srcSpread,
           src.y + (this.rnd() - 0.5) * 95,
@@ -21600,7 +21779,7 @@ export class StarshipAssaultMode {
       this.mapId === 'lucrehulk_dock'
         ? 3800
         : this.mapId === 'endor_executor'
-          ? 3200
+          ? 4600
           : this.mapId === 'scarif'
             ? 3400
             : this.mapId === 'death_star'
@@ -21622,9 +21801,9 @@ export class StarshipAssaultMode {
         this.game.hud?.toast('Returning to combat zone', '#ffb060');
       }
     }
-    const maxAlt = this.mapId === 'scarif' ? 3750 : this.mapId === 'lucrehulk_dock' ? 2600 : this.mapId === 'endor_executor' ? 2200 : this.mapId === 'death_star' ? 920 : this.mapId === 'hoth' ? 780 : 680;
+    const maxAlt = this.mapId === 'scarif' ? 3750 : this.mapId === 'lucrehulk_dock' ? 2600 : this.mapId === 'endor_executor' ? 2600 : this.mapId === 'death_star' ? 920 : this.mapId === 'hoth' ? 780 : 680;
     if (this.mapId === 'coruscant' || this.mapId === 'lucrehulk_dock' || this.mapId === 'endor_executor') {
-      const minFloorY = this.mapId === 'lucrehulk_dock' || this.mapId === 'endor_executor' ? -1200 : -220;
+      const minFloorY = this.mapId === 'lucrehulk_dock' ? -1200 : this.mapId === 'endor_executor' ? -1400 : -220;
       if (py < minFloorY) {
         ship.pos.y = lerp(py, minFloorY + 5, Math.min(1, dt * 3));
       } else if (py > maxAlt) {

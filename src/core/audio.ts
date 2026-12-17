@@ -3603,6 +3603,48 @@ export class Audio {
     }
   }
 
+  /** Death Star II Mk II Superlaser charge turbine whine & punchy emerald planet-killer discharge. */
+  deathStarSuperlaser(stage: 'charge' | 'fire', majorCapitalKill = false): void {
+    if (!this.ctx || this.muted || !this.gate(stage === 'charge' ? 'dsCharge' : 'dsFire', 0.35)) return;
+    const c = this.ctx;
+    const t0 = c.currentTime;
+    if (stage === 'charge') {
+      const bp = c.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.Q.value = 4.2;
+      bp.frequency.setValueAtTime(160, t0);
+      bp.frequency.exponentialRampToValueAtTime(1320, t0 + 1.08);
+      const { end, out } = this.env(bp, majorCapitalKill ? 0.34 : 0.26, 0.14, 0.96, undefined, 0, this.warmCurve);
+
+      const oscA = c.createOscillator();
+      oscA.type = 'sawtooth';
+      oscA.frequency.setValueAtTime(115, t0);
+      oscA.frequency.exponentialRampToValueAtTime(640, t0 + 1.08);
+      oscA.connect(bp);
+      oscA.start(t0);
+      oscA.stop(end);
+
+      const oscB = c.createOscillator();
+      oscB.type = 'triangle';
+      oscB.frequency.setValueAtTime(230, t0);
+      oscB.frequency.exponentialRampToValueAtTime(1280, t0 + 1.08);
+      oscB.connect(bp);
+      this.bindCleanup(oscB, out);
+      oscB.start(t0);
+      oscB.stop(end);
+
+      this.tone('sine', 56, 92, majorCapitalKill ? 0.24 : 0.16, 0.98, undefined, 0.12);
+      return;
+    }
+
+    const boost = majorCapitalKill ? 1.25 : 1.0;
+    this.tone('sawtooth', 2400, 260, 0.36 * boost, 0.14, undefined, 0.002, 0, this.crunchCurve);
+    this.tone('sine', 94, 24, 0.48 * boost, 0.78, undefined, 0.004, 0, this.warmCurve);
+    this.tone('triangle', 460, 72, 0.30 * boost, 0.36, undefined, 0.003, 0, this.crunchCurve);
+    this.noise(this.whiteBuf, 1800, 380, 1.4, 0.34 * boost, 0.42, undefined, 'bandpass', 0.002, 0, this.crunchCurve);
+    this.noise(this.brownBuf, 260, 48, 0.9, 0.38 * boost, 0.92, undefined, 'lowpass', 0.015, 0.05, this.warmCurve);
+  }
+
   /** R2-D2 / R4-P17 astromech droid expressive whistle/warble (repair & Jedi Starfighter cockpit). */
   astromechChirp(mood: 'curious' | 'happy' | 'alert' = 'happy') {
     if (!this.ctx || !this.gate('astroChirp', 0.5)) return;

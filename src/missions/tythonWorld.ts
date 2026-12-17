@@ -2072,8 +2072,8 @@ export class TythonWorld {
   private atatStrugglePct = 0; // 0..100
   private atatToppleT = 0;
   private atatExplTimer = 0;
-  private atatKneeBeaconL!: THREE.Mesh;
-  private atatKneeBeaconR!: THREE.Mesh;
+  private atatKneeBeaconL!: THREE.Object3D;
+  private atatKneeBeaconR!: THREE.Object3D;
   private atatForceBolts: { bolt: GlowingBolt; pts: Float32Array }[] = [];
   private atatForceRing!: THREE.Mesh;
   private atatStormRain!: THREE.LineSegments;
@@ -4333,16 +4333,10 @@ export class TythonWorld {
       }
     }
 
-    // Glowing target rings highlighting front knee actuators during Phase 1!
-    const kneeMat = new THREE.MeshBasicMaterial({
-      color: 0xffaa38,
-      transparent: true,
-      opacity: 0.85,
-      blending: THREE.AdditiveBlending,
-    });
-    this.atatKneeBeaconL = new THREE.Mesh(new THREE.TorusGeometry(2.0, 0.22, 8, 22), kneeMat);
+    // Invisible anchors marking front knee actuators for Phase 1 targeting (clean visual without glowing rings)
+    this.atatKneeBeaconL = new THREE.Object3D();
     this.atatKneeBeaconL.position.set(-3.2, 5.4, 5.2);
-    this.atatKneeBeaconR = new THREE.Mesh(new THREE.TorusGeometry(2.0, 0.22, 8, 22), kneeMat);
+    this.atatKneeBeaconR = new THREE.Object3D();
     this.atatKneeBeaconR.position.set(3.2, 5.4, 5.2);
     this.atatPivot.add(this.atatKneeBeaconL, this.atatKneeBeaconR);
 

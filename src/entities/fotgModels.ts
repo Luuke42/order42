@@ -2665,7 +2665,7 @@ export async function loadFotgModel(
       root.traverse((obj) => {
         if ((obj as THREE.Mesh).isMesh) {
           const m = obj as THREE.Mesh;
-          m.castShadow = !isTunnel;
+          m.castShadow = !isTunnel && key !== 'executor';
           m.receiveShadow = !isTunnel;
           if (isTunnel) _skipTierObjects.add(m);
           const mats = Array.isArray(m.material) ? m.material : [m.material];
@@ -2751,17 +2751,48 @@ export async function loadFotgModel(
                 } else if (key === 'xj6' && matNameLower.includes('taillights')) {
                   sm.emissive.setHex(0xff3818);
                   sm.emissiveIntensity = 2.05;
-                } else if (key === 'executor' && matNameLower.includes('redengine')) {
-                  sm.emissive.setHex(0xff4420);
-                  sm.emissiveIntensity = 2.65;
-                } else if (key === 'executor' && matNameLower.includes('bluelight')) {
-                  sm.emissive.setHex(0x9ce2ff);
-                  sm.emissiveIntensity = 2.15;
                 } else if (key === 'executor') {
-                  // Battlefront II cold Imperial durasteel PBR tuning for the colossal Super Star Destroyer hull
-                  sm.envMapIntensity = Math.max(sm.envMapIntensity ?? 1.0, 1.15);
-                  sm.roughness = Math.min(sm.roughness, 0.50);
-                  sm.metalness = Math.max(sm.metalness, 0.36);
+                  // Fix executor.glb GLTF2 default metalness=1.0 chrome reflection, dark BaseColorFactors, & blotchy roughness map
+                  if (matNameLower.includes('redengine')) {
+                    sm.color.setHex(0xff5a32);
+                    sm.emissive.setHex(0xff4a24);
+                    sm.emissiveIntensity = 2.6;
+                  } else if (matNameLower.includes('bluelight')) {
+                    sm.color.setHex(0x88d4ff);
+                    sm.emissive.setHex(0x9ce2ff);
+                    sm.emissiveIntensity = 1.7;
+                  } else if (matNameLower.includes('glass')) {
+                    sm.color.setHex(0x2c3f54);
+                    sm.emissive.setHex(0x78c4f4);
+                    sm.emissiveIntensity = 0.78;
+                    sm.roughness = 0.22;
+                    sm.metalness = 0.42;
+                    sm.envMapIntensity = 1.35;
+                  } else if (matNameLower.includes('scratchedmetaldark')) {
+                    sm.color.setHex(0x6d798b);
+                    sm.metalness = 0.28;
+                    sm.roughness = 0.56;
+                    sm.metalnessMap = null;
+                    sm.roughnessMap = null;
+                    sm.envMapIntensity = 0.92;
+                    sm.side = THREE.DoubleSide;
+                  } else if (matNameLower === 'dark') {
+                    sm.color.setHex(0x414c5b);
+                    sm.metalness = 0.25;
+                    sm.roughness = 0.62;
+                    sm.metalnessMap = null;
+                    sm.roughnessMap = null;
+                    sm.envMapIntensity = 0.85;
+                    sm.side = THREE.DoubleSide;
+                  } else {
+                    sm.color.setHex(0xbcc6d4);
+                    sm.metalness = 0.22;
+                    sm.roughness = 0.58;
+                    sm.metalnessMap = null;
+                    sm.roughnessMap = null;
+                    sm.envMapIntensity = 0.96;
+                    sm.side = THREE.DoubleSide;
+                  }
                 } else if (key === 'venator_republic' && matNameLower.includes('emission')) {
                   sm.emissive.setHex(0x88e8ff);
                   sm.emissiveIntensity = 2.4;
@@ -2780,7 +2811,7 @@ export async function loadFotgModel(
                 }
                 // Capital Ships receive tiled ILM Aztec durasteel plating; Starfighters & Walkers receive tailored PBR metal profiles!
                 if (isCap) {
-                  const capTileScale = 11.5 / maxSpan;
+                  const capTileScale = key === 'executor' ? 46.0 / maxSpan : 11.5 / maxSpan;
                   _capAztecScaleMap.set(sm, capTileScale);
                   if (!isMobileDevice) {
                     attachAztecDetailShader(sm, capTileScale);

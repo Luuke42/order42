@@ -1205,13 +1205,7 @@ export class NonnahMission {
       }
     }
 
-    const bRing = new THREE.Mesh(
-      new THREE.TorusGeometry(22, 0.55, 8, 36).rotateX(Math.PI / 2),
-      new THREE.MeshBasicMaterial({ color: 0x56ecff, transparent: true, opacity: 0.42, depthWrite: false }),
-    );
-    bRing.position.set(0, -1.5, 0);
-    this.beaconRing = bRing;
-    this.nonnahGroup.add(bRing);
+    this.beaconRing = null;
 
     // Hyperspace jump flash sprite attached for Phase 3 jump-out!
     const fc = document.createElement('canvas');

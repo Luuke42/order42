@@ -1070,7 +1070,6 @@ class CapitalShip {
   private ceilingGlowMat!: THREE.MeshBasicMaterial;
   private fieldRimMat!: THREE.MeshBasicMaterial;
   private fieldCurtainMat!: THREE.MeshBasicMaterial;
-  private shieldAuraMat: THREE.MeshBasicMaterial | null = null;
   private readonly baseAlarmHex: number;
   private readonly baseCeilingHex: number;
   private readonly baseFieldHex: number;
@@ -1245,14 +1244,6 @@ class CapitalShip {
     const primaryHullMat = this.variantIdx === 1 ? a.impHullMid : a.impHullLight;
     const secondaryHullMat = this.variantIdx === 1 ? a.impDreadMid : a.impHullMid;
 
-    this.shieldAuraMat = new THREE.MeshBasicMaterial({
-      color: 0x38d6ff,
-      transparent: true,
-      opacity: 0.24,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-
     // 1. Main 360m Triangular Wedge Hull
     const mainHull = new THREE.Mesh(a.sdHullGeo, primaryHullMat);
     addInkOutline(mainHull, 1.014);
@@ -1358,9 +1349,6 @@ class CapitalShip {
 
     // 4. Two Destructible Deflector Shield Generator Domes atop the Bridge (hp = 160 each)
     const domeGeo = new THREE.IcosahedronGeometry(6.8, 1);
-    const eqRingGeo = new THREE.TorusGeometry(7.5, 0.52, 8, 24).rotateX(Math.PI / 2);
-    const vaneGeo = new THREE.TorusGeometry(7.1, 0.25, 6, 18);
-    const auraGeo = new THREE.SphereGeometry(9.4, 14, 10);
 
     for (const side of [-1, 1]) {
       const label = `${this.name} ${side > 0 ? 'Port' : 'Starboard'} Shield Dome`;
@@ -1375,10 +1363,7 @@ class CapitalShip {
       const intact = new THREE.Group();
       const dome = new THREE.Mesh(domeGeo, primaryHullMat);
       addInkOutline(dome, 1.035);
-      const eqRing = new THREE.Mesh(eqRingGeo, a.shieldCyan);
-      const vertVane1 = new THREE.Mesh(vaneGeo, a.shieldCyan);
-      const aura = new THREE.Mesh(auraGeo, this.shieldAuraMat);
-      intact.add(dome, eqRing, vertVane1, aura);
+      intact.add(dome);
 
       const wreck = new THREE.Group();
       const crater = new THREE.Mesh(new THREE.DodecahedronGeometry(4.2, 0), a.scorched);
@@ -1403,7 +1388,7 @@ class CapitalShip {
           wreck,
           null,
           new THREE.Vector3(0, 0, 0),
-          aura,
+          null,
           (sub, destroyed) => this.handleSubsystemHit(sub, destroyed),
         ),
       );
@@ -1420,9 +1405,7 @@ class CapitalShip {
     ];
     const barbGeo = new THREE.CylinderGeometry(4.8, 5.8, 3.6, 8);
     const houseGeo = new THREE.BoxGeometry(6.8, 3.6, 7.6);
-    const capRingGeo = new THREE.TorusGeometry(3.8, 0.28, 6, 16).rotateX(Math.PI / 2);
     const barrelGeo = new THREE.CylinderGeometry(0.42, 0.58, 9.2, 8).rotateX(Math.PI / 2);
-    const tipGeo = new THREE.CylinderGeometry(0.56, 0.56, 1.1, 8).rotateX(Math.PI / 2);
 
     batteryCoords.forEach(([bx, by, bz], idx) => {
       const side = bx >= 0 ? 1 : -1;
@@ -1443,18 +1426,13 @@ class CapitalShip {
       house.position.y = 1.6;
       addInkOutline(house, 1.035);
 
-      const capRing = new THREE.Mesh(capRingGeo, a.turboGreen);
-      capRing.position.y = 0.2;
-
       for (const gx of [-1.85, 1.85]) {
         const barrel = new THREE.Mesh(barrelGeo, a.darkMetal);
         barrel.position.set(gx, 2.1, 5.2);
         barrel.rotation.x = -0.12;
-        const tip = new THREE.Mesh(tipGeo, a.turboGreen);
-        tip.position.set(gx, 2.6, 9.6);
-        pivot.add(barrel, tip);
+        pivot.add(barrel);
       }
-      pivot.add(house, capRing);
+      pivot.add(house);
       intact.add(pivot);
 
       const wreck = new THREE.Group();
@@ -1480,7 +1458,7 @@ class CapitalShip {
           wreck,
           pivot,
           new THREE.Vector3(0, 2.5, 10.2),
-          capRing,
+          null,
           (sub, destroyed) => this.handleSubsystemHit(sub, destroyed),
         ),
       );
