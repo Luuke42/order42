@@ -471,12 +471,17 @@ export class HUD {
     if (rcHudEl) {
       rcHudEl.style.display = this.game.started && !this.game.paused && inRc && !this.uiHidden ? 'block' : 'none';
     }
-    this.el['hud'].style.display = this.game.started && !inHangarPhase ? 'block' : 'none';
-    if (!this.game.started || inHangarPhase) {
+    const hideAssaultEnd = !!(this.game.assault?.active && this.game.assault.hideHudForMatchEnd);
+    this.el['hud'].style.display = this.game.started && !inHangarPhase && !hideAssaultEnd ? 'block' : 'none';
+    if (!this.game.started || inHangarPhase || hideAssaultEnd) {
       const sdEl = document.getElementById('stanceDiamond');
       if (sdEl) sdEl.style.display = 'none';
       const ghEl = document.getElementById('glintHud');
       if (ghEl) ghEl.style.display = 'none';
+      if (this.spaceDirty) {
+        this.spaceCtx.clearRect(0, 0, this.spaceCanvas.width, this.spaceCanvas.height);
+        this.spaceDirty = false;
+      }
       return;
     }
     if (this.game.input.isMobile && this.uiHidden) {

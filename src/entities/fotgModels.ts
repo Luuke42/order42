@@ -621,11 +621,294 @@ function getBrushedMetalDetailTexture(): THREE.DataTexture {
  * - Anodized gunmetal F0 floor on dark TIE solar grilles & dual-lobe grazing metallic Fresnel luster
  */
 export type ShipMetalProfile = 'weathered' | 'alloy' | 'chrome' | 'anodized';
+export type CockpitCanopyStyle = 'bubble_hoop' | 'trapezoid' | 'tie_octagonal';
+
+export function getCockpitCanopyStyle(variant: ShipVariant): CockpitCanopyStyle {
+  if (variant.startsWith('tie_')) return 'tie_octagonal';
+  if (
+    variant === 'awing' ||
+    variant === 'vwing' ||
+    variant === 'n1' ||
+    variant === 'delta7' ||
+    variant === 'cloud_car' ||
+    variant === 'nantex' ||
+    variant.startsWith('eta2_')
+  ) {
+    return 'bubble_hoop';
+  }
+  return 'trapezoid';
+}
+
+const COCKPIT_LIGHT_UNIFORMS = {
+  uCkSunDir: { value: new THREE.Vector3(0.45, 0.72, 0.52) },
+  uCkSunCol: { value: new THREE.Color(0xfff1dc) },
+  uCkSkyCol: { value: new THREE.Color(0x7cb8ea) },
+  uCkDashCol: { value: new THREE.Color(0x78ccff) },
+  uCkMuzzleCol: { value: new THREE.Color(0x48ff70) },
+  uCkMuzzleInt: { value: 0.0 },
+  uCkTime: { value: 0.0 },
+  uCkWorldToLocal: { value: new THREE.Matrix4() },
+};
+const _ckInvQuat = new THREE.Quaternion();
+const _ckRootQuat = new THREE.Quaternion();
+
+/** Zero-alloc per-frame sync for curved cockpit canopy glass reflections and moving strut shadows. */
+export function syncCockpitShaderLighting(
+  sunDirWorld: THREE.Vector3,
+  cockpitRoot: THREE.Object3D,
+  sunCol: THREE.Color,
+  skyCol: THREE.Color,
+  dashHex: number,
+  muzzleHex: number,
+  muzzleIntensity: number,
+  timeSec: number,
+): void {
+  cockpitRoot.getWorldQuaternion(_ckRootQuat);
+  _ckInvQuat.copy(_ckRootQuat).invert();
+  COCKPIT_LIGHT_UNIFORMS.uCkSunDir.value.copy(sunDirWorld).applyQuaternion(_ckInvQuat);
+  if (COCKPIT_LIGHT_UNIFORMS.uCkSunDir.value.lengthSq() < 1e-6) {
+    COCKPIT_LIGHT_UNIFORMS.uCkSunDir.value.set(0.45, 0.72, 0.52);
+  }
+  COCKPIT_LIGHT_UNIFORMS.uCkSunDir.value.normalize();
+  COCKPIT_LIGHT_UNIFORMS.uCkWorldToLocal.value.copy(cockpitRoot.matrixWorld).invert();
+  COCKPIT_LIGHT_UNIFORMS.uCkSunCol.value.copy(sunCol);
+  COCKPIT_LIGHT_UNIFORMS.uCkSkyCol.value.copy(skyCol);
+  COCKPIT_LIGHT_UNIFORMS.uCkDashCol.value.setHex(dashHex);
+  COCKPIT_LIGHT_UNIFORMS.uCkMuzzleCol.value.setHex(muzzleHex);
+  COCKPIT_LIGHT_UNIFORMS.uCkMuzzleInt.value = muzzleIntensity;
+  COCKPIT_LIGHT_UNIFORMS.uCkTime.value = timeSec;
+}
+
+const COCKPIT_GLASS_STRUT_GLSL = /* glsl */ `
+float eo42SampleCanopyStrutLight(vec3 armPos, vec3 sunDir, const int ckStyle) {
+  vec3 ellRad = vec3(0.48, 0.45, 0.96);
+  vec3 ellCtr = vec3(0.0, -0.05, 0.16);
+  vec3 p0 = (armPos - ellCtr) / ellRad;
+  float rSq = dot(p0, p0);
+  if (rSq > 1.75) return 1.0;
+  vec3 d0 = normalize(sunDir / ellRad);
+  float bb = dot(p0, d0);
+  float cc = rSq - 1.0;
+  float disc = max(bb * bb - cc, 0.0);
+  float tHit = max(-bb + sqrt(disc), 0.0);
+  vec3 hitU = p0 + d0 * tHit;
+  vec3 hitL = hitU * ellRad + ellCtr;
+  float clearVal = 1.0;
+  if (ckStyle == 0) {
+    float hoopMask = smoothstep(0.024, 0.074, abs(hitL.z - 0.14));
+    float railX = 0.30 - 0.12 * clamp(hitL.z, -0.20, 1.15);
+    float ribMask = smoothstep(0.022, 0.058, abs(abs(hitL.x) - railX));
+    float sillMask = smoothstep(-0.14, 0.03, hitL.y);
+    clearVal = sillMask * mix(0.22, 1.0, hoopMask * ribMask);
+  } else if (ckStyle == 1) {
+    float pillarX = 0.32 - 0.15 * clamp(hitL.z, 0.0, 1.15);
+    float pillarMask = smoothstep(0.026, 0.068, abs(abs(hitL.x) - pillarX));
+    float headerMask = smoothstep(0.028, 0.072, abs(hitL.z - 0.44));
+    float spineMask = smoothstep(0.020, 0.052, abs(hitL.x) + step(0.34, hitL.z));
+    float sillMask = smoothstep(-0.14, 0.03, hitL.y);
+    clearVal = sillMask * mix(0.20, 1.0, pillarMask * headerMask * spineMask);
+  } else {
+    vec2 txy = hitL.xy / max(0.32, hitL.z + 0.24);
+    float tr = length(txy);
+    float inFwdPort = smoothstep(-0.12, 0.22, hitU.z);
+    float rimPort = 1.0 - smoothstep(0.46, 0.64, tr);
+    float innerRing = smoothstep(0.016, 0.052, abs(tr - 0.21));
+    float angSpoke = abs(sin(atan(txy.y, txy.x) * 4.0));
+    float spokeGap = smoothstep(0.14, 0.34, angSpoke + smoothstep(0.24, 0.03, tr) * 0.46);
+    clearVal = inFwdPort * rimPort * mix(0.22, 1.0, innerRing * spokeGap);
+  }
+  float tubWeight = 1.0 - smoothstep(0.88, 1.32, sqrt(rSq));
+  return mix(1.0, clearVal, tubWeight);
+}
+`;
+
+function createCurvedCanopyGlassMaterial(
+  name: string,
+  style: CockpitCanopyStyle,
+  tintHex = 0x7cb8ea,
+): THREE.ShaderMaterial {
+  const mat = new THREE.ShaderMaterial({
+    name,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    fog: false,
+    uniforms: {
+      uTint: { value: new THREE.Color(tintHex) },
+      uStyle: { value: style === 'bubble_hoop' ? 0.0 : style === 'trapezoid' ? 1.0 : 2.0 },
+      uCkSunDir: COCKPIT_LIGHT_UNIFORMS.uCkSunDir,
+      uCkSunCol: COCKPIT_LIGHT_UNIFORMS.uCkSunCol,
+      uCkSkyCol: COCKPIT_LIGHT_UNIFORMS.uCkSkyCol,
+      uCkDashCol: COCKPIT_LIGHT_UNIFORMS.uCkDashCol,
+      uCkMuzzleCol: COCKPIT_LIGHT_UNIFORMS.uCkMuzzleCol,
+      uCkMuzzleInt: COCKPIT_LIGHT_UNIFORMS.uCkMuzzleInt,
+      uCkTime: COCKPIT_LIGHT_UNIFORMS.uCkTime,
+      uCkWorldToLocal: COCKPIT_LIGHT_UNIFORMS.uCkWorldToLocal,
+    },
+    vertexShader: /* glsl */ `
+      uniform mat4 uCkWorldToLocal;
+      varying vec3 vCkPos;
+      varying vec3 vCkNorm;
+      varying vec3 vCkView;
+      void main() {
+        vec4 worldPos = modelMatrix * vec4(position, 1.0);
+        mat3 inv3 = mat3(uCkWorldToLocal[0].xyz, uCkWorldToLocal[1].xyz, uCkWorldToLocal[2].xyz);
+        mat3 mod3 = mat3(modelMatrix[0].xyz, modelMatrix[1].xyz, modelMatrix[2].xyz);
+        vCkPos = (uCkWorldToLocal * worldPos).xyz;
+        vCkNorm = normalize(inv3 * (mod3 * normal));
+        vec3 camLoc = (uCkWorldToLocal * vec4(cameraPosition, 1.0)).xyz;
+        vec3 vd = camLoc - vCkPos;
+        vCkView = length(vd) > 1e-4 ? normalize(vd) : vec3(0.0, 0.0, -1.0);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uTint;
+      uniform float uStyle;
+      uniform vec3 uCkSunDir;
+      uniform vec3 uCkSunCol;
+      uniform vec3 uCkSkyCol;
+      uniform vec3 uCkDashCol;
+      uniform vec3 uCkMuzzleCol;
+      uniform float uCkMuzzleInt;
+      varying vec3 vCkPos;
+      varying vec3 vCkNorm;
+      varying vec3 vCkView;
+      void main() {
+        vec3 N = normalize(vCkNorm);
+        vec3 V = normalize(vCkView);
+        vec3 Nf = dot(N, V) >= 0.0 ? N : -N;
+        float ndv = clamp(abs(dot(N, V)), 0.0, 1.0);
+        vec3 R = reflect(-V, Nf);
+        vec3 L = normalize(uCkSunDir);
+        float sunAbove = smoothstep(-0.30, 0.16, L.y);
+
+        float fres = pow(1.0 - ndv, 2.55);
+        float fwdProj = length(vCkPos.xy / max(0.32, abs(vCkPos.z) + 0.30));
+        float reticleClear = mix(0.28, 1.0, smoothstep(0.10, 0.44, fwdProj));
+
+        // Curved sky & horizon gradient sweeping across curved bubble/arch canopy panes
+        float skyGrad = smoothstep(-0.35, 0.58, R.y);
+        float curveSweep = 0.72 + 0.28 * sin(vCkPos.x * 6.4 - vCkPos.z * 2.8 + R.x * 2.2);
+        vec3 skyRefl = mix(uCkSkyCol * 0.22 + vec3(0.04, 0.06, 0.09), uCkSkyCol * 1.18, skyGrad) * curveSweep;
+
+        // Curved sun highlight core + tangential aerospace curvature caustic flare
+        float sunAlign = max(dot(R, L), 0.0);
+        float tightGlint = pow(sunAlign, 46.0) * 0.92;
+        float curveStreak = pow(sunAlign, 8.0) * 0.34 * (uStyle < 0.5 ? 1.30 : 1.0);
+        vec3 sunRefl = uCkSunCol * (tightGlint + curveStreak) * (0.32 + 0.68 * fres) * sunAbove;
+
+        // Subtle curved dashboard & instrument gauge ghost reflection on inner glass curve
+        float dashBand = smoothstep(0.30, -0.18, vCkPos.y) * smoothstep(-0.20, 0.46, vCkPos.z);
+        float gaugeBars = 0.52 + 0.48 * sin(vCkPos.x * 28.0) * cos(vCkPos.y * 22.0 + vCkPos.z * 11.0);
+        vec3 dashGhost = uCkDashCol * (0.14 * dashBand * (0.32 + 0.68 * fres) * gaugeBars);
+
+        // Live laser bolt muzzle flash shimmer across forward glass
+        vec3 muzzleRefl = uCkMuzzleCol * (uCkMuzzleInt * (0.16 + 0.54 * fres) * smoothstep(-0.25, 0.75, vCkPos.z));
+
+        // Optional perimeter bevel gleam for TIE octagonal viewport glass
+        float edgeBevel = uStyle > 1.5 ? smoothstep(0.28, 0.47, length(vCkPos.xy)) * 0.26 : 0.0;
+
+        vec3 col = uTint * (0.14 + 0.38 * fres + edgeBevel) + skyRefl * (0.16 + 0.58 * fres) + sunRefl + dashGhost + muzzleRefl;
+        float alpha = clamp((0.032 + fres * 0.19 + (tightGlint * 0.34 + curveStreak * 0.24) * sunAbove + edgeBevel * 0.45 + uCkMuzzleInt * 0.14) * reticleClear, 0.018, 0.42);
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+  });
+  _skipTierMaterials.add(mat);
+  return mat;
+}
+
+function enhanceGlbCockpitGlassMaterial(sm: THREE.MeshStandardMaterial, style: CockpitCanopyStyle): void {
+  _skipTierMaterials.add(sm);
+  sm.transparent = true;
+  sm.depthWrite = false;
+  sm.side = THREE.DoubleSide;
+  sm.roughness = 0.05;
+  sm.metalness = 0.16;
+  sm.envMapIntensity = 2.05;
+  const styleVal = style === 'bubble_hoop' ? 0.0 : style === 'trapezoid' ? 1.0 : 2.0;
+  sm.customProgramCacheKey = () => `eo42-ck-glb-glass-v1-${style}`;
+  sm.onBeforeCompile = (shader) => {
+    shader.uniforms.uCkStyle = { value: styleVal };
+    shader.uniforms.uCkSunDir = COCKPIT_LIGHT_UNIFORMS.uCkSunDir;
+    shader.uniforms.uCkSunCol = COCKPIT_LIGHT_UNIFORMS.uCkSunCol;
+    shader.uniforms.uCkSkyCol = COCKPIT_LIGHT_UNIFORMS.uCkSkyCol;
+    shader.uniforms.uCkDashCol = COCKPIT_LIGHT_UNIFORMS.uCkDashCol;
+    shader.uniforms.uCkMuzzleCol = COCKPIT_LIGHT_UNIFORMS.uCkMuzzleCol;
+    shader.uniforms.uCkMuzzleInt = COCKPIT_LIGHT_UNIFORMS.uCkMuzzleInt;
+    shader.uniforms.uCkWorldToLocal = COCKPIT_LIGHT_UNIFORMS.uCkWorldToLocal;
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform mat4 uCkWorldToLocal;
+        varying vec3 vCkGlbPos;
+        varying vec3 vCkGlbNorm;
+        varying vec3 vCkGlbView;`,
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vec4 eo42GlbW = modelMatrix * vec4(transformed, 1.0);
+        mat3 eo42GlbInv3 = mat3(uCkWorldToLocal[0].xyz, uCkWorldToLocal[1].xyz, uCkWorldToLocal[2].xyz);
+        mat3 eo42GlbMod3 = mat3(modelMatrix[0].xyz, modelMatrix[1].xyz, modelMatrix[2].xyz);
+        vCkGlbPos = (uCkWorldToLocal * eo42GlbW).xyz;
+        vCkGlbNorm = normalize(eo42GlbInv3 * (eo42GlbMod3 * normal));
+        vec3 eo42GlbCamLoc = (uCkWorldToLocal * vec4(cameraPosition, 1.0)).xyz;
+        vec3 eo42GlbVd = eo42GlbCamLoc - vCkGlbPos;
+        vCkGlbView = length(eo42GlbVd) > 1e-4 ? normalize(eo42GlbVd) : vec3(0.0, 0.0, -1.0);`,
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform float uCkStyle;
+        uniform vec3 uCkSunDir;
+        uniform vec3 uCkSunCol;
+        uniform vec3 uCkSkyCol;
+        uniform vec3 uCkDashCol;
+        uniform vec3 uCkMuzzleCol;
+        uniform float uCkMuzzleInt;
+        varying vec3 vCkGlbPos;
+        varying vec3 vCkGlbNorm;
+        varying vec3 vCkGlbView;`,
+      )
+      .replace(
+        '#include <dithering_fragment>',
+        `vec3 gN = normalize(vCkGlbNorm);
+        vec3 gV = normalize(vCkGlbView);
+        vec3 gNf = dot(gN, gV) >= 0.0 ? gN : -gN;
+        float gNdv = clamp(abs(dot(gN, gV)), 0.0, 1.0);
+        vec3 gR = reflect(-gV, gNf);
+        vec3 gL = normalize(uCkSunDir);
+        float gSunUp = smoothstep(-0.30, 0.16, gL.y);
+        float gFres = pow(1.0 - gNdv, 2.5);
+        float gFwdProj = length(vCkGlbPos.xy / max(0.32, abs(vCkGlbPos.z) + 0.30));
+        float gClear = mix(0.28, 1.0, smoothstep(0.10, 0.44, gFwdProj));
+        float gSunAlign = max(dot(gR, gL), 0.0);
+        float gStreak = (pow(gSunAlign, 44.0) * 0.85 + pow(gSunAlign, 8.0) * 0.30 * (uCkStyle < 0.5 ? 1.25 : 1.0)) * gSunUp;
+        float gDashBand = smoothstep(0.30, -0.18, vCkGlbPos.y) * smoothstep(-0.20, 0.46, vCkGlbPos.z);
+        float gGauges = 0.55 + 0.45 * sin(vCkGlbPos.x * 26.0) * cos(vCkGlbPos.y * 22.0 + vCkGlbPos.z * 10.0);
+        vec3 gAdd = uCkSkyCol * (0.14 + 0.44 * gFres) * smoothstep(-0.35, 0.55, gR.y)
+          + uCkSunCol * gStreak * (0.35 + 0.65 * gFres)
+          + uCkDashCol * (0.12 * gDashBand * (0.35 + 0.65 * gFres) * gGauges)
+          + uCkMuzzleCol * (uCkMuzzleInt * (0.15 + 0.48 * gFres));
+        gl_FragColor.rgb += gAdd * gClear;
+        gl_FragColor.a = clamp(max(gl_FragColor.a * 0.65, (0.04 + gFres * 0.18 + gStreak * 0.25 + uCkMuzzleInt * 0.12) * gClear), 0.03, 0.44);
+        #include <dithering_fragment>`,
+      );
+  };
+  sm.needsUpdate = true;
+}
 
 export function attachStarshipMetalShader(
   sm: THREE.MeshStandardMaterial,
   objGrainScale: number,
   profileOrChrome: ShipMetalProfile | boolean = 'weathered',
+  cockpitCanopyStyle?: CockpitCanopyStyle,
 ): void {
   if (!isMaterialTierEligible(sm) || sm.transparent || sm.blending === THREE.AdditiveBlending || _shipMetalHookedMats.has(sm)) {
     return;
@@ -643,7 +926,8 @@ export function attachStarshipMetalShader(
   const grainScaleUniform = { value: objGrainScale };
   const chromeFlagUniform = { value: isChromeCraft ? 1.0 : 0.0 };
   const roughProfileUniform = { value: roughProfileVal };
-  const keyStr = `${objGrainScale.toFixed(3)}-${profile}`;
+  const ckStyleId = cockpitCanopyStyle === 'bubble_hoop' ? 0 : cockpitCanopyStyle === 'trapezoid' ? 1 : cockpitCanopyStyle === 'tie_octagonal' ? 2 : -1;
+  const keyStr = `${objGrainScale.toFixed(3)}-${profile}${cockpitCanopyStyle ? `-ck-${cockpitCanopyStyle}` : ''}`;
 
   sm.customProgramCacheKey = () => `eo42-starship-metal-pbr-v5-${keyStr}`;
   sm.onBeforeCompile = (shader) => {
@@ -652,19 +936,48 @@ export function attachStarshipMetalShader(
     shader.uniforms.uShipMetalStrength = _shipMetalStrength;
     shader.uniforms.uIsChromeCraft = chromeFlagUniform;
     shader.uniforms.uRoughProfile = roughProfileUniform;
+    if (cockpitCanopyStyle) {
+      shader.uniforms.uCkSunDir = COCKPIT_LIGHT_UNIFORMS.uCkSunDir;
+      shader.uniforms.uCkSunCol = COCKPIT_LIGHT_UNIFORMS.uCkSunCol;
+      shader.uniforms.uCkSkyCol = COCKPIT_LIGHT_UNIFORMS.uCkSkyCol;
+      shader.uniforms.uCkDashCol = COCKPIT_LIGHT_UNIFORMS.uCkDashCol;
+      shader.uniforms.uCkMuzzleCol = COCKPIT_LIGHT_UNIFORMS.uCkMuzzleCol;
+      shader.uniforms.uCkMuzzleInt = COCKPIT_LIGHT_UNIFORMS.uCkMuzzleInt;
+      shader.uniforms.uCkWorldToLocal = COCKPIT_LIGHT_UNIFORMS.uCkWorldToLocal;
+    }
 
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
         `#include <common>
         varying vec3 vMetalObjPos;
-        varying vec3 vMetalObjNorm;`,
+        varying vec3 vMetalObjNorm;${
+          cockpitCanopyStyle
+            ? `
+        uniform mat4 uCkWorldToLocal;
+        varying vec3 vCkArmPos;
+        varying vec3 vCkArmNorm;
+        varying vec3 vCkArmView;`
+            : ''
+        }`,
       )
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
         vMetalObjPos = position;
-        vMetalObjNorm = normal;`,
+        vMetalObjNorm = normal;${
+          cockpitCanopyStyle
+            ? `
+        vec4 eo42CkW = modelMatrix * vec4(transformed, 1.0);
+        mat3 eo42CkInv3 = mat3(uCkWorldToLocal[0].xyz, uCkWorldToLocal[1].xyz, uCkWorldToLocal[2].xyz);
+        mat3 eo42CkMod3 = mat3(modelMatrix[0].xyz, modelMatrix[1].xyz, modelMatrix[2].xyz);
+        vCkArmPos = (uCkWorldToLocal * eo42CkW).xyz;
+        vCkArmNorm = normalize(eo42CkInv3 * (eo42CkMod3 * normal));
+        vec3 eo42CkCamLoc = (uCkWorldToLocal * vec4(cameraPosition, 1.0)).xyz;
+        vec3 eo42CkVd = eo42CkCamLoc - vCkArmPos;
+        vCkArmView = length(eo42CkVd) > 1e-4 ? normalize(eo42CkVd) : vec3(0.0, 0.0, -1.0);`
+            : ''
+        }`,
       );
 
     shader.fragmentShader = shader.fragmentShader
@@ -677,7 +990,21 @@ export function attachStarshipMetalShader(
         uniform float uIsChromeCraft;
         uniform float uRoughProfile;
         varying vec3 vMetalObjPos;
-        varying vec3 vMetalObjNorm;
+        varying vec3 vMetalObjNorm;${
+          cockpitCanopyStyle
+            ? `
+        uniform vec3 uCkSunDir;
+        uniform vec3 uCkSunCol;
+        uniform vec3 uCkSkyCol;
+        uniform vec3 uCkDashCol;
+        uniform vec3 uCkMuzzleCol;
+        uniform float uCkMuzzleInt;
+        varying vec3 vCkArmPos;
+        varying vec3 vCkArmNorm;
+        varying vec3 vCkArmView;
+        ${COCKPIT_GLASS_STRUT_GLSL}`
+            : ''
+        }
 
         vec3 sampleBrushedMetalTri(vec3 pIn, vec3 n) {
           vec3 p = vec3(pIn.x * 1.15, pIn.y * 1.15, pIn.z * 0.36);
@@ -826,6 +1153,30 @@ export function attachStarshipMetalShader(
           float dirSpecBoost = mix(0.28, 0.06, uRoughProfile);
           reflectedLight.indirectSpecular += metalTint * (fresnelM * rimWeight * uShipMetalStrength);
           reflectedLight.directSpecular *= 1.0 + dirSpecBoost * smoothnessM * uShipMetalStrength;
+        }${
+          cockpitCanopyStyle
+            ? `
+        // Dynamic cockpit canopy strut shadows & curved glass light sweep across dashboard armatures
+        {
+          vec3 ckSunL = normalize(uCkSunDir);
+          float ckSunVis = smoothstep(-0.28, 0.14, ckSunL.y);
+          float ckStrutClear = eo42SampleCanopyStrutLight(vCkArmPos, ckSunL, ${ckStyleId});
+          float ckTubFade = 1.0 - smoothstep(1.10, 1.65, length(vCkArmPos * vec3(1.15, 1.25, 0.72)));
+          float ckGate = mix(0.32, 1.22, ckStrutClear);
+          reflectedLight.directDiffuse *= mix(1.0, ckGate, 0.72 * ckSunVis * ckTubFade);
+          reflectedLight.directSpecular *= mix(1.0, ckGate, 0.90 * ckSunVis * ckTubFade);
+          vec3 ckN = normalize(vCkArmNorm);
+          vec3 ckV = normalize(vCkArmView);
+          vec3 ckH = normalize(ckSunL + ckV);
+          float ckSpec = pow(max(dot(ckN, ckH), 0.0), mix(20.0, 6.0, clamp(roughnessFactor, 0.0, 1.0)));
+          float ckTopWash = max(dot(ckN, ckSunL), 0.0);
+          reflectedLight.directSpecular += uCkSunCol * (ckSpec * 0.30 * ckStrutClear * ckSunVis * ckTubFade);
+          reflectedLight.indirectDiffuse += (uCkSunCol * (ckTopWash * 0.075 * ckStrutClear * ckSunVis) + uCkSkyCol * (0.04 + 0.06 * max(ckN.y, 0.0)) * (0.40 + 0.60 * ckStrutClear)) * ckTubFade;
+          float ckDashGlow = smoothstep(0.18, -0.36, vCkArmPos.y) * smoothstep(-0.25, 0.68, vCkArmPos.z) * (0.45 + 0.55 * max(-ckN.z, 0.0));
+          reflectedLight.indirectDiffuse += uCkDashCol * (0.065 * ckDashGlow * ckTubFade);
+          reflectedLight.directSpecular += uCkMuzzleCol * (uCkMuzzleInt * (0.14 * max(ckN.z, 0.0) + 0.10 * ckStrutClear) * ckTubFade);
+        }`
+            : ''
         }`,
       );
   };
@@ -2061,27 +2412,56 @@ function paintCustomLivery(key: FotgModelKey, root: THREE.Object3D): void {
 export function applyDelta7Color(root: THREE.Object3D, color: Delta7Color): void {
   const key: FotgModelKey = color === 'yellow' ? 'delta7_yellow' : color === 'blue' ? 'delta7_blue' : 'delta7';
   const src = cache[key];
-  if (!src) return;
-  const matByName = new Map<string, THREE.MeshStandardMaterial>();
-  src.traverse((obj) => {
-    const m = obj as THREE.Mesh;
-    if (!m.isMesh || Array.isArray(m.material)) return;
-    const std = (_phongToStdMap.get(m.material as THREE.MeshPhongMaterial) ?? m.material) as THREE.MeshStandardMaterial;
-    if (std.name === 'Delta7_hull' || std.name === 'Delta7_other' || std.name === 'Astromech_VW') {
-      matByName.set(std.name, std);
+  if (src) {
+    const matByName = new Map<string, THREE.MeshStandardMaterial>();
+    src.traverse((obj) => {
+      const m = obj as THREE.Mesh;
+      if (!m.isMesh || Array.isArray(m.material)) return;
+      const std = (_phongToStdMap.get(m.material as THREE.MeshPhongMaterial) ?? m.material) as THREE.MeshStandardMaterial;
+      if (std.name === 'Delta7_hull' || std.name === 'Delta7_other' || std.name === 'Astromech_VW') {
+        matByName.set(std.name, std);
+      }
+    });
+    if (matByName.size > 0) {
+      root.traverse((obj) => {
+        const m = obj as THREE.Mesh;
+        if (!m.isMesh || Array.isArray(m.material)) return;
+        const std = _phongToStdMap.get(m.material as THREE.MeshPhongMaterial);
+        const cur = (std ?? m.material) as THREE.MeshStandardMaterial;
+        const target = matByName.get(cur.name);
+        if (!target || cur === target) return;
+        _origMeshMaterials.set(m, target);
+        m.material = std ? getOrCreateMobilePhong(target) : target;
+      });
     }
-  });
-  if (matByName.size === 0) return;
-  root.traverse((obj) => {
-    const m = obj as THREE.Mesh;
-    if (!m.isMesh || Array.isArray(m.material)) return;
-    const std = _phongToStdMap.get(m.material as THREE.MeshPhongMaterial);
-    const cur = (std ?? m.material) as THREE.MeshStandardMaterial;
-    const target = matByName.get(cur.name);
-    if (!target || cur === target) return;
-    _origMeshMaterials.set(m, target);
-    m.material = std ? getOrCreateMobilePhong(target) : target;
-  });
+  }
+
+  // Keep mounted R4 astromech dome harmonized with Red / Yellow / Blue Delta-7 hull livery
+  const astroStyle: AstromechStyle = color === 'yellow' ? 'r4_yellow' : color === 'blue' ? 'r4_blue' : 'r4p17';
+  const pal = ASTROMECH_PALETTES[astroStyle];
+  const domeMesh = root.getObjectByName('AstromechDomeShell') as THREE.Mesh | undefined;
+  if (domeMesh && domeMesh.material && !Array.isArray(domeMesh.material)) {
+    const std = (_phongToStdMap.get(domeMesh.material as THREE.MeshPhongMaterial) ?? domeMesh.material) as THREE.MeshStandardMaterial;
+    if (std.isMeshStandardMaterial) {
+      std.map = getAstromechDomeTexture(astroStyle);
+      std.roughness = pal.roughness;
+      std.metalness = pal.metalness;
+      std.needsUpdate = true;
+    }
+  }
+  const collarMesh = root.getObjectByName('AstromechCollar') as THREE.Mesh | undefined;
+  if (collarMesh && collarMesh.material && !Array.isArray(collarMesh.material)) {
+    const std = (_phongToStdMap.get(collarMesh.material as THREE.MeshPhongMaterial) ?? collarMesh.material) as THREE.MeshStandardMaterial;
+    if (std.isMeshStandardMaterial) {
+      std.color.setHex(pal.collarHex);
+      std.needsUpdate = true;
+    }
+  }
+  const ledMesh = root.getObjectByName('AstromechLed') as THREE.Mesh | undefined;
+  if (ledMesh && ledMesh.material && !Array.isArray(ledMesh.material)) {
+    const bm = ledMesh.material as THREE.MeshBasicMaterial;
+    if (bm.color) bm.color.setHex(pal.ledHex);
+  }
 }
 
 /** Canonical standard-tier hull material for one Firespray livery, or null while assets are still loading. */
@@ -2990,6 +3370,88 @@ function attachVWingExternalCanopy(root: THREE.Group): void {
   headrest.position.set(0, 0.56, 0.08);
   canopyWrap.add(torso, helmet, crest, visor, headrest);
 
+  // Seal the hollow aft dorsal channel under the floating R2 astromech dome (hull-local z in [-1.76..-0.22])
+  // with a watertight Republic dorsal deck, sloped aft spine fairing, and beveled astromech socket collar.
+  const deckMat = new THREE.MeshStandardMaterial({
+    name: 'vwing_hull_deck',
+    color: 0xc2c8d0,
+    roughness: 0.48,
+    metalness: 0.36,
+    envMapIntensity: 1.25,
+  });
+  attachStarshipMetalShader(deckMat, 4.2, false);
+  const darkWellMat = new THREE.MeshStandardMaterial({
+    name: 'vwing_droid_well',
+    color: 0x1a1e26,
+    roughness: 0.68,
+    metalness: 0.35,
+  });
+
+  const deckStations: readonly [number, number, number, number][] = [
+    [-0.22, 0.41, -0.32, 0.66],
+    [-0.50, 0.40, -0.44, 0.61],
+    [-0.81, 0.39, -0.46, 0.585],
+    [-1.12, 0.37, -0.46, 0.57],
+    [-1.44, 0.33, -0.45, 0.54],
+    [-1.76, 0.29, -0.42, 0.50],
+  ];
+  const deckVerts: number[] = [];
+  const deckIdx: number[] = [];
+  const pushDeckBox = (
+    z0: number, hw0: number, b0: number, t0: number,
+    z1: number, hw1: number, b1: number, t1: number,
+  ) => {
+    const vBase = deckVerts.length / 3;
+    const crown0 = t0 + 0.04;
+    const crown1 = t1 + 0.04;
+    // 6-point cross-section (bottom-L, top-L, crown, top-R, bottom-R, bottom-mid) -> watertight hull fairing
+    deckVerts.push(
+      -hw0, b0, z0,  -hw0, t0, z0,  0, crown0, z0,  hw0, t0, z0,  hw0, b0, z0,
+      -hw1, b1, z1,  -hw1, t1, z1,  0, crown1, z1,  hw1, t1, z1,  hw1, b1, z1,
+    );
+    const quad = (a: number, b: number, c: number, d: number) => {
+      deckIdx.push(vBase + a, vBase + b, vBase + c, vBase + a, vBase + c, vBase + d);
+    };
+    quad(0, 1, 6, 5); // left wall
+    quad(1, 2, 7, 6); // upper-left deck bevel
+    quad(2, 3, 8, 7); // upper-right deck bevel
+    quad(3, 4, 9, 8); // right wall
+    quad(4, 0, 5, 9); // bottom seal
+  };
+  for (let i = 0; i < deckStations.length - 1; i++) {
+    const s0 = deckStations[i];
+    const s1 = deckStations[i + 1];
+    pushDeckBox(s0[0], s0[1], s0[2], s0[3], s1[0], s1[1], s1[2], s1[3]);
+  }
+  // Front & aft end-caps
+  deckIdx.push(0, 4, 3, 0, 3, 2, 0, 2, 1);
+  const lastBase = (deckStations.length - 2) * 10 + 5;
+  deckIdx.push(lastBase, lastBase + 1, lastBase + 2, lastBase, lastBase + 2, lastBase + 3, lastBase, lastBase + 3, lastBase + 4);
+
+  const deckGeo = new THREE.BufferGeometry();
+  deckGeo.setAttribute('position', new THREE.Float32BufferAttribute(deckVerts, 3));
+  deckGeo.setIndex(deckIdx);
+  deckGeo.computeVertexNormals();
+  const deckMesh = new THREE.Mesh(deckGeo, deckMat);
+  deckMesh.name = 'VWingDorsalDeck';
+  canopyWrap.add(deckMesh);
+
+  // Armored astromech socket well + beveled gunmetal ring collar cradling the R2 dome (center z = -0.807, y = 0.585)
+  const droidZ = -0.807;
+  const socketWell = new THREE.Mesh(new THREE.CylinderGeometry(0.252, 0.245, 0.44, 20), darkWellMat);
+  socketWell.position.set(0, 0.39, droidZ);
+  const socketCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.278, 0.332, 0.13, 22), deckMat);
+  socketCollar.position.set(0, 0.565, droidZ);
+  const socketBezel = new THREE.Mesh(
+    new THREE.TorusGeometry(0.270, 0.025, 8, 24).rotateX(Math.PI * 0.5),
+    frameMat,
+  );
+  socketBezel.position.set(0, 0.625, droidZ);
+  const spineFairing = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.22, 0.36), frameMat);
+  spineFairing.position.set(0, 0.64, -0.34);
+  spineFairing.rotation.x = 0.22;
+  canopyWrap.add(socketWell, socketCollar, socketBezel, spineFairing);
+
   targetParent.add(canopyWrap);
 }
 
@@ -3043,17 +3505,7 @@ function attachAWingCockpitCanopy(root: THREE.Group): void {
   fpGlassGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   fpGlassGeo.setIndex(idx);
   fpGlassGeo.computeVertexNormals();
-  const fpGlassMat = new THREE.MeshStandardMaterial({
-    name: 'awing_fp_canopy_glass',
-    color: 0x7cb8ea,
-    roughness: 0.04,
-    metalness: 0.14,
-    envMapIntensity: 1.95,
-    transparent: true,
-    opacity: 0.085,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  });
+  const fpGlassMat = createCurvedCanopyGlassMaterial('awing_fp_canopy_glass', 'bubble_hoop', 0x7cb8ea);
   const fpGlassMesh = new THREE.Mesh(fpGlassGeo, fpGlassMat);
   fpGlassMesh.frustumCulled = false;
   root.add(fpGlassMesh);
@@ -3865,8 +4317,8 @@ export async function preloadFotgForMap(
     lucrehulk_dock: ['lucrehulk', 'munificent'],
     endor_executor: ['executor', 'death_star_ii', 'gozanti', 'sentinel_shuttle'],
     hoth: isMobileDevice ? ['executor', 'gozanti'] : ['executor', 'gozanti', 'sentinel_shuttle'],
-    bespin: ['executor', 'gozanti', 'sentinel_shuttle'],
-    cloud_city: ['executor', 'gozanti', 'sentinel_shuttle'],
+    bespin: ['gozanti', 'sentinel_shuttle'],
+    cloud_city: ['gozanti', 'sentinel_shuttle'],
     sullust: ['executor', 'gozanti', 'sentinel_shuttle'],
     scarif: ['gozanti', 'sentinel_shuttle'],
     death_star: ['gozanti', 'sentinel_shuttle'],
@@ -5514,6 +5966,7 @@ function augmentStarfighterCockpitForVR(root: THREE.Group, variant: ShipVariant)
   const seatColor = isImperial ? 0x111419 : isRepublic ? 0x3b2322 : 0x2e2620;
   const suitColor = isImperial ? 0x14171c : isJedi ? 0x5c4028 : isRepublic ? 0xcfd6e0 : 0xd4581a;
   const gloveColor = isImperial ? 0x0c0e12 : 0x1f2228;
+  const canopyStyle = getCockpitCanopyStyle(variant);
 
   const cabinMat = new THREE.MeshStandardMaterial({
     name: 'vr_ck_cabin',
@@ -5523,6 +5976,7 @@ function augmentStarfighterCockpitForVR(root: THREE.Group, variant: ShipVariant)
     envMapIntensity: 1.15,
     side: THREE.DoubleSide,
   });
+  attachStarshipMetalShader(cabinMat, 4.4, isImperial ? 'anodized' : 'alloy', canopyStyle);
   const trimMat = new THREE.MeshStandardMaterial({
     name: 'vr_ck_trim',
     color: trimColor,
@@ -5530,6 +5984,12 @@ function augmentStarfighterCockpitForVR(root: THREE.Group, variant: ShipVariant)
     metalness: variant === 'n1' ? 0.92 : 0.74,
     envMapIntensity: 1.45,
   });
+  attachStarshipMetalShader(
+    trimMat,
+    4.4,
+    variant === 'n1' ? 'chrome' : isImperial ? 'anodized' : 'alloy',
+    canopyStyle,
+  );
   const seatMat = new THREE.MeshStandardMaterial({
     name: 'vr_ck_seat',
     color: seatColor,
@@ -5780,17 +6240,27 @@ function augmentStarfighterCockpitForVR(root: THREE.Group, variant: ShipVariant)
   }
   vrStation.add(thrPivot);
 
-  // 7. Curved Overhead Interior Canopy Windshield Glass Dome on open-top fighter cockpits
-  if (variant !== 'awing' && (!Number.isFinite(bbox.max.y) || bbox.max.y < 0.44)) {
-    const domeW = Math.min(0.56, stationW + 0.06);
-    const domeCtrl: readonly [number, number, number, number][] = [
-      [rearZ, domeW * 0.92, 0.04, 0.38],
-      [-0.15, domeW, 0.02, 0.46],
-      [0.25, domeW * 0.98, 0.00, 0.44],
-      [0.68, domeW * 0.88, -0.04, 0.34],
-      [1.08, domeW * 0.68, -0.10, 0.18],
-      [1.38, domeW * 0.44, -0.15, -0.02],
-    ];
+  // 7. Curved Overhead Interior Canopy Windshield Glass Dome on open-top fighter cockpits & V-Wing bubble
+  if (variant !== 'awing' && !isImperial && (!Number.isFinite(bbox.max.y) || bbox.max.y < 0.44)) {
+    const domeW = variant === 'vwing' ? 0.44 : Math.min(0.56, stationW + 0.06);
+    const domeCtrl: readonly [number, number, number, number][] =
+      variant === 'vwing'
+        ? [
+            [-0.42, 0.36, -0.05, 0.33],
+            [-0.10, 0.43, -0.02, 0.44],
+            [0.34, 0.42, -0.02, 0.41],
+            [0.80, 0.34, -0.06, 0.29],
+            [1.18, 0.23, -0.11, 0.15],
+            [1.48, 0.13, -0.14, 0.03],
+          ]
+        : [
+            [rearZ, domeW * 0.92, 0.04, 0.38],
+            [-0.15, domeW, 0.02, 0.46],
+            [0.25, domeW * 0.98, 0.00, 0.44],
+            [0.68, domeW * 0.88, -0.04, 0.34],
+            [1.08, domeW * 0.68, -0.10, 0.18],
+            [1.38, domeW * 0.44, -0.15, -0.02],
+          ];
     const nz = 12;
     const nx = 14;
     const gPos = new Float32Array((nz + 1) * (nx + 1) * 3);
@@ -5827,17 +6297,7 @@ function augmentStarfighterCockpitForVR(root: THREE.Group, variant: ShipVariant)
     domeGeo.setAttribute('position', new THREE.BufferAttribute(gPos, 3));
     domeGeo.setIndex(gIdx);
     domeGeo.computeVertexNormals();
-    const domeGlassMat = new THREE.MeshStandardMaterial({
-      name: 'vr_ck_overhead_glass',
-      color: 0x7cb8ea,
-      roughness: 0.04,
-      metalness: 0.14,
-      envMapIntensity: 1.9,
-      transparent: true,
-      opacity: 0.072,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
+    const domeGlassMat = createCurvedCanopyGlassMaterial('vr_ck_overhead_glass', canopyStyle, 0x7cb8ea);
     const domeMesh = new THREE.Mesh(domeGeo, domeGlassMat);
     domeMesh.frustumCulled = false;
     vrStation.add(domeMesh);
@@ -5862,6 +6322,65 @@ function augmentStarfighterCockpitForVR(root: THREE.Group, variant: ShipVariant)
       hoop.frustumCulled = false;
       vrStation.add(hoop);
     }
+
+    // Twin sleek raked windscreen bow ribs framing V-Wing curved bubble canopy
+    if (variant === 'vwing') {
+      for (const s of [-1, 1] as const) {
+        const bow = new THREE.Mesh(
+          new THREE.TubeGeometry(
+            new THREE.CatmullRomCurve3([
+              new THREE.Vector3(s * 0.36, 0.12, 0.16),
+              new THREE.Vector3(s * 0.28, 0.26, 0.66),
+              new THREE.Vector3(s * 0.18, 0.16, 1.12),
+              new THREE.Vector3(s * 0.10, 0.02, 1.44),
+            ]),
+            12,
+            0.011,
+            6,
+            false,
+          ),
+          trimMat,
+        );
+        bow.frustumCulled = false;
+        vrStation.add(bow);
+      }
+    }
+  } else if (canopyStyle === 'tie_octagonal') {
+    // Curved forward TIE octagonal viewport glass lens catching Fresnel sheen and muzzle glint
+    const nr = 7;
+    const ns = 16;
+    const tiePos = new Float32Array((nr + 1) * (ns + 1) * 3);
+    const tieIdx: number[] = [];
+    const maxR = 0.46;
+    let tp = 0;
+    for (let ir = 0; ir <= nr; ir++) {
+      const rf = (ir / nr) * maxR;
+      const zCurve = 0.78 - 0.08 * ((ir / nr) * (ir / nr));
+      for (let is = 0; is <= ns; is++) {
+        const ang = (is / ns) * Math.PI * 2;
+        tiePos[tp++] = Math.cos(ang) * rf;
+        tiePos[tp++] = Math.sin(ang) * rf;
+        tiePos[tp++] = zCurve;
+      }
+    }
+    const trs = ns + 1;
+    for (let ir = 0; ir < nr; ir++) {
+      for (let is = 0; is < ns; is++) {
+        const a = ir * trs + is;
+        const b = a + 1;
+        const c = a + trs;
+        const d = c + 1;
+        tieIdx.push(a, c, b, b, c, d);
+      }
+    }
+    const tieGlassGeo = new THREE.BufferGeometry();
+    tieGlassGeo.setAttribute('position', new THREE.BufferAttribute(tiePos, 3));
+    tieGlassGeo.setIndex(tieIdx);
+    tieGlassGeo.computeVertexNormals();
+    const tieGlassMat = createCurvedCanopyGlassMaterial('tie_fp_viewport_glass', 'tie_octagonal', 0x74a8cc);
+    const tieGlassMesh = new THREE.Mesh(tieGlassGeo, tieGlassMat);
+    tieGlassMesh.frustumCulled = false;
+    vrStation.add(tieGlassMesh);
   }
 
   vrStation.traverse((o) => {
@@ -5955,10 +6474,9 @@ function buildLaatGunshipCockpit(): THREE.Group | null {
       const mats = Array.isArray(m.material) ? m.material : [m.material];
       for (const mat of mats) {
         if ((mat as THREE.MeshStandardMaterial).isMeshStandardMaterial && mat.transparent) {
-          const glassClone = mat.clone();
+          const glassClone = mat.clone() as THREE.MeshStandardMaterial;
+          enhanceGlbCockpitGlassMaterial(glassClone, 'trapezoid');
           glassClone.opacity = 0.14;
-          glassClone.depthWrite = false;
-          glassClone.side = THREE.DoubleSide;
           m.material = glassClone;
         }
       }
@@ -5974,12 +6492,14 @@ function buildLaatGunshipCockpit(): THREE.Group | null {
     metalness: 0.65,
     envMapIntensity: 1.25,
   });
+  attachStarshipMetalShader(consoleMat, 4.4, 'alloy', 'trapezoid');
   const maroonTrim = new THREE.MeshStandardMaterial({
     name: 'laat_ck_maroon',
     color: 0x7c1d20,
     roughness: 0.40,
     metalness: 0.45,
   });
+  attachStarshipMetalShader(maroonTrim, 4.4, 'alloy', 'trapezoid');
   const dash = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.24, 0.34), consoleMat);
   dash.position.set(0, -0.34, 0.56);
   dash.rotation.x = -0.28;
@@ -6031,6 +6551,9 @@ export async function loadFotgCockpit(variant: ShipVariant): Promise<THREE.Group
       .loadAsync(`${fotgBaseUrl}cockpits/${file}`)
       .then((gltf) => {
         const root = gltf.scene;
+        const cockpitCanopyStyle = getCockpitCanopyStyle(variant);
+        const cockpitProfile: ShipMetalProfile =
+          variant === 'n1' ? 'chrome' : variant.startsWith('tie_') ? 'anodized' : 'alloy';
         root.traverse((obj) => {
           if ((obj as THREE.Mesh).isMesh) {
             const m = obj as THREE.Mesh;
@@ -6047,9 +6570,11 @@ export async function loadFotgCockpit(variant: ShipVariant): Promise<THREE.Group
                   sm.transparent = true;
                   sm.opacity = 0.28;
                   sm.depthWrite = false;
-                } else if (!sm.transparent && !ckName.includes('glass')) {
+                } else if (sm.transparent || ckName.includes('glass')) {
+                  enhanceGlbCockpitGlassMaterial(sm, cockpitCanopyStyle);
+                } else {
                   if (sm.normalMap) sm.normalScale.set(1.08, 1.08);
-                  attachStarshipMetalShader(sm, 4.2, variant === 'n1');
+                  attachStarshipMetalShader(sm, 4.2, cockpitProfile, cockpitCanopyStyle);
                 }
                 if (sm.emissiveMap) {
                   sm.emissive.setHex(0xffffff);
@@ -6194,7 +6719,7 @@ function attachSnowspeederControlSurfaces(model: THREE.Object3D): void {
   }
 }
 
-export type AstromechStyle = 'r2d2' | 'r4p17' | 'r7a7' | 'r8b7' | 'r5';
+export type AstromechStyle = 'r2d2' | 'r4p17' | 'r4_yellow' | 'r4_blue' | 'r4g9' | 'r7a7' | 'r8b7' | 'r5';
 
 interface AstromechPalette {
   domeHex: string;
@@ -6207,162 +6732,288 @@ interface AstromechPalette {
 }
 
 const ASTROMECH_PALETTES: Record<AstromechStyle, AstromechPalette> = {
-  // R2-D2: silver metallic dome, royal blue panels (#1f58c4), red status LED
-  r2d2: { domeHex: '#cdd4dc', panelHex: '#1f58c4', accentHex: '#2c6be0', collarHex: 0x3b424c, ledHex: 0xff2828, metalness: 0.72, roughness: 0.28 },
-  // R4-P17 / R4-G9: white dome, crimson-red panels (#a82428), bronze optic
-  r4p17: { domeHex: '#eceae4', panelHex: '#a82428', accentHex: '#c87e34', collarHex: 0x524844, ledHex: 0xd88836, metalness: 0.36, roughness: 0.38 },
-  // R7-A7 (Ahsoka): white/silver dome, lime-green lower band & top cap (#82b838), glowing cyan optic, maroon collar
-  r7a7: { domeHex: '#e2e6ea', panelHex: '#82b838', accentHex: '#5a8e24', collarHex: 0x7a2224, ledHex: 0x56f0ff, metalness: 0.48, roughness: 0.34 },
-  // R8-B7 (Mace Windu): off-white dome, royal amethyst-purple (#6a32cc) & gold panels, cyan optic
-  r8b7: { domeHex: '#ece8e0', panelHex: '#6a32cc', accentHex: '#d8b248', collarHex: 0x3f2468, ledHex: 0x62f0ff, metalness: 0.45, roughness: 0.34 },
+  // R2-D2: brushed silver metallic dome, royal cobalt-blue panels (#1c52b8), red status LED
+  r2d2: { domeHex: '#d4dbe4', panelHex: '#1c52b8', accentHex: '#2c6be0', collarHex: 0x3b424c, ledHex: 0xff2c2c, metalness: 0.78, roughness: 0.22 },
+  // R4-P17 (Obi-Wan Red Delta-7 / Eta-2 / ARC-170): burgundy-crimson dome matching hull with brushed white/silver panels
+  r4p17: { domeHex: '#8f222c', panelHex: '#eae8e4', accentHex: '#c8ccd2', collarHex: 0x3e424a, ledHex: 0x66e4ff, metalness: 0.44, roughness: 0.30 },
+  // R4 Yellow Squadron (Geonosis Delta-7 Gold): warm golden-ochre dome with crisp off-white/silver panels
+  r4_yellow: { domeHex: '#cca02c', panelHex: '#eceae4', accentHex: '#cfd3d8', collarHex: 0x42464e, ledHex: 0x66e4ff, metalness: 0.42, roughness: 0.32 },
+  // R4 Blue Squadron (Geonosis Delta-7 Cobalt): Republic cobalt-blue dome with silver-white panels
+  r4_blue: { domeHex: '#2456a8', panelHex: '#e6eaf0', accentHex: '#ccd2da', collarHex: 0x38404c, ledHex: 0x68e8ff, metalness: 0.48, roughness: 0.28 },
+  // R4-G9 (Obi-Wan Utapau Blue Eta-2): canonical metallic copper-bronze dome with white panels & silver trim
+  r4g9: { domeHex: '#b27636', panelHex: '#eceae4', accentHex: '#d0d4da', collarHex: 0x4c423c, ledHex: 0x68e8ff, metalness: 0.56, roughness: 0.28 },
+  // R7-A7 (Ahsoka): pearl-white/silver dome, burgundy-maroon & lime-green panels/trim, cyan optic, maroon collar
+  r7a7: { domeHex: '#e4e8ec', panelHex: '#7ab836', accentHex: '#7e2428', collarHex: 0x6e2024, ledHex: 0x56f0ff, metalness: 0.46, roughness: 0.32 },
+  // R8-B7 (Mace Windu): pearl-white dome, royal amethyst-purple & brushed gold panels, cyan optic
+  r8b7: { domeHex: '#eae7e0', panelHex: '#662ec4', accentHex: '#c8a64a', collarHex: 0x3d2462, ledHex: 0x62f0ff, metalness: 0.46, roughness: 0.32 },
   // R5 / R2 Rebel Y-Wing unit: off-white dome, crimson-red & slate panels, amber optic
-  r5: { domeHex: '#e8e4da', panelHex: '#b8322c', accentHex: '#4a5562', collarHex: 0x424852, ledHex: 0xffaa38, metalness: 0.38, roughness: 0.40 },
+  r5: { domeHex: '#e4e0d6', panelHex: '#a82a26', accentHex: '#505864', collarHex: 0x424852, ledHex: 0xffaa38, metalness: 0.38, roughness: 0.38 },
 };
 
 const _astromechTexCache = new Map<AstromechStyle, THREE.CanvasTexture>();
+let _astromechBumpTex: THREE.CanvasTexture | null = null;
 
-function getAstromechDomeTexture(style: AstromechStyle): THREE.CanvasTexture {
-  const cached = _astromechTexCache.get(style);
-  if (cached) return cached;
-  const pal = ASTROMECH_PALETTES[style];
-  const w = 256;
-  const h = 128;
+function getAstromechDomeBumpTexture(): THREE.CanvasTexture {
+  if (_astromechBumpTex) return _astromechBumpTex;
+  const w = 512;
+  const h = 256;
   const c = document.createElement('canvas');
   c.width = w;
   c.height = h;
   const ctx = c.getContext('2d')!;
 
-  // Base metallic/painted dome finish
-  ctx.fillStyle = pal.domeHex;
+  ctx.fillStyle = '#c8c8c8';
   ctx.fillRect(0, 0, w, h);
 
-  // Subtle horizontal seam grooves
-  ctx.strokeStyle = 'rgba(20, 26, 34, 0.32)';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(0, 34);
-  ctx.lineTo(w, 34);
-  ctx.moveTo(0, 96);
-  ctx.lineTo(w, 96);
-  ctx.stroke();
+  // Recessed machined circumferential seam grooves (v=1 is canvasY=0, v=0 is canvasY=256)
+  ctx.fillStyle = '#606060';
+  ctx.fillRect(0, 44, w, 4);
+  ctx.fillRect(0, 132, w, 4);
+  ctx.fillRect(0, 204, w, 4);
+  ctx.fillRect(0, 232, w, 6);
 
-  // Top cap crown ring
-  ctx.fillStyle = pal.panelHex;
-  ctx.fillRect(0, 0, w, style === 'r7a7' ? 28 : 18);
-
-  // Geometric trapezoid/rectangular astromech dome panels around circumference
-  const panels = 8;
+  // Recessed seams around 10 symmetrically spaced trapezoid & rectangular panels
+  const panels = 10;
+  const step = w / panels;
+  ctx.strokeStyle = '#585858';
+  ctx.lineWidth = 3;
   for (let i = 0; i < panels; i++) {
-    const x0 = (i / panels) * w + 4;
-    const pw = w / panels - 8;
-    // Upper trapezoid panel
-    ctx.fillStyle = i % 3 === 0 && style === 'r8b7' ? pal.accentHex : pal.panelHex;
+    const cx = (i + 0.5) * step;
+    const hwTop = step * 0.31;
+    const hwBot = step * 0.37;
     ctx.beginPath();
-    ctx.moveTo(x0 + 3, 38);
-    ctx.lineTo(x0 + pw - 3, 38);
-    ctx.lineTo(x0 + pw, 68);
-    ctx.lineTo(x0, 68);
+    ctx.moveTo(cx - hwTop, 56);
+    ctx.lineTo(cx + hwTop, 56);
+    ctx.lineTo(cx + hwBot, 124);
+    ctx.lineTo(cx - hwBot, 124);
+    ctx.closePath();
+    ctx.stroke();
+
+    ctx.strokeRect(cx - hwBot + 2, 144, hwBot * 2 - 4, 52);
+  }
+
+  const bump = new THREE.CanvasTexture(c);
+  bump.wrapS = THREE.RepeatWrapping;
+  bump.anisotropy = 4;
+  bump.needsUpdate = true;
+  _astromechBumpTex = bump;
+  return bump;
+}
+
+function getAstromechDomeTexture(style: AstromechStyle): THREE.CanvasTexture {
+  const cached = _astromechTexCache.get(style);
+  if (cached) return cached;
+  const pal = ASTROMECH_PALETTES[style];
+  const w = 512;
+  const h = 256;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d')!;
+
+  // Smooth vertical shading gradient on main dome surface (brighter crown, gentle shadow toward skirt lip)
+  const baseGrad = ctx.createLinearGradient(0, 0, 0, h);
+  baseGrad.addColorStop(0.0, pal.domeHex);
+  baseGrad.addColorStop(0.84, pal.domeHex);
+  baseGrad.addColorStop(1.0, '#32363e');
+  ctx.fillStyle = baseGrad;
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle concentric crown cap ring (y = 0..42)
+  ctx.fillStyle = pal.panelHex;
+  ctx.fillRect(0, 0, w, style === 'r7a7' ? 40 : 34);
+  ctx.fillStyle = 'rgba(18, 22, 28, 0.28)';
+  ctx.fillRect(0, 44, w, 3);
+
+  // 10 cleanly proportioned ILM-style astromech radar panels (u=0 / x=0,512 sits cleanly between panels 9 and 0!)
+  const panels = 10;
+  const step = w / panels;
+  for (let i = 0; i < panels; i++) {
+    const cx = (i + 0.5) * step;
+    const hwTop = step * 0.31;
+    const hwBot = step * 0.37;
+
+    // Upper curved-bevel trapezoid panel
+    const upperCol =
+      (style === 'r8b7' || style === 'r7a7') && i % 2 === 1
+        ? pal.accentHex
+        : pal.panelHex;
+    ctx.fillStyle = upperCol;
+    ctx.beginPath();
+    ctx.moveTo(cx - hwTop, 56);
+    ctx.lineTo(cx + hwTop, 56);
+    ctx.lineTo(cx + hwBot, 124);
+    ctx.lineTo(cx - hwBot, 124);
     ctx.closePath();
     ctx.fill();
 
-    // Lower rectangular band blocks
-    ctx.fillStyle = style === 'r7a7' ? pal.panelHex : i % 2 === 0 ? pal.panelHex : pal.accentHex;
-    ctx.fillRect(x0 + 1, 78, pw - 2, 16);
+    // Subtle crisp dark panel groove & bright upper metallic rim highlight
+    ctx.strokeStyle = 'rgba(16, 20, 26, 0.34)';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    // Lower rectangular utility bay panels (skip rear slot behind logic display around x = 256)
+    ctx.fillStyle =
+      style === 'r5' && i % 2 === 1
+        ? pal.accentHex
+        : pal.panelHex;
+    ctx.fillRect(cx - hwBot + 2, 144, hwBot * 2 - 4, 52);
+    ctx.strokeStyle = 'rgba(16, 20, 26, 0.30)';
+    ctx.strokeRect(cx - hwBot + 2, 144, hwBot * 2 - 4, 52);
   }
 
-  // Lower trim band (solid lime-green band on R7-A7, crisp accent band on others)
-  ctx.fillStyle = style === 'r7a7' ? pal.panelHex : pal.accentHex;
-  ctx.fillRect(0, 102, w, style === 'r7a7' ? 20 : 12);
+  // Horizontal mid seam groove & clean continuous lower trim band (ZERO jagged triangles!)
+  ctx.fillStyle = 'rgba(16, 20, 26, 0.30)';
+  ctx.fillRect(0, 132, w, 3);
+  ctx.fillRect(0, 204, w, 3);
 
-  // Rear sensor strip (around u = 0.75)
-  ctx.fillStyle = '#1b2028';
-  ctx.fillRect(w * 0.70, 50, 26, 14);
-  ctx.fillStyle = '#58c8ff';
-  ctx.fillRect(w * 0.71, 53, 8, 8);
-  ctx.fillStyle = '#90f0a0';
-  ctx.fillRect(w * 0.75, 53, 8, 8);
+  ctx.fillStyle = pal.accentHex;
+  ctx.fillRect(0, 209, w, 22);
+
+  // Clean uniform dark gunmetal skirt bevel right down to bottom rim (y = 232..256)
+  ctx.fillStyle = '#252932';
+  ctx.fillRect(0, 232, w, 24);
+
+  // Rear sensor strip micro-bars centered at u = 0.5 (-Z rear) between panels 4 and 5
+  ctx.fillStyle = '#181c24';
+  ctx.fillRect(236, 86, 40, 24);
+  ctx.fillStyle = '#62d4ff';
+  ctx.fillRect(241, 92, 12, 12);
+  ctx.fillStyle = '#8ef5a8';
+  ctx.fillRect(259, 92, 12, 12);
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
-  tex.anisotropy = 4;
+  tex.anisotropy = 8;
   tex.needsUpdate = true;
   _astromechTexCache.set(style, tex);
   return tex;
 }
 
 /**
- * Build a crisp low-poly Canon Astromech Droid Dome seated at local y = 0 (dome rises +Y, eye faces +Z).
- * Rotating the returned Group around local Y spins the astromech head smoothly inside its starfighter socket!
+ * Build a crisp seamless Canon Astromech Droid Dome seated cleanly at local y = 0 (+Y up, +Z forward).
+ * Uses a single continuous 32-segment LatheGeometry shell + recessed inner neck plug (zero z-fighting or sawtooth edges).
  */
 export function buildAstromechDroid(style: AstromechStyle, radius: number): THREE.Group {
   const pal = ASTROMECH_PALETTES[style];
   const root = new THREE.Group();
   root.name = `CanonAstromech_${style}`;
 
-  // Static-feeling lower neck collar recessed into socket
+  // Recessed inner neck plug strictly narrower than outer skirt (0.88r < 1.00r -> never clips through dome shell!)
   const collarMat = new THREE.MeshStandardMaterial({
     color: pal.collarHex,
-    roughness: 0.46,
-    metalness: 0.55,
+    roughness: 0.42,
+    metalness: 0.62,
   });
   const collar = new THREE.Mesh(
-    new THREE.CylinderGeometry(radius * 0.99, radius * 1.03, radius * 0.34, 16),
+    new THREE.CylinderGeometry(radius * 0.88, radius * 0.90, radius * 0.22, 24),
     collarMat,
   );
-  collar.position.y = -radius * 0.06;
+  collar.name = 'AstromechCollar';
+  collar.position.y = -radius * 0.13;
   root.add(collar);
 
-  // Painted metallic hemisphere dome
+  // Sleek machined base flange ring cleanly grounding the dome rim
+  const metalTrimMat = new THREE.MeshStandardMaterial({
+    color: 0x3b424c,
+    roughness: 0.30,
+    metalness: 0.78,
+  });
+  const baseFlange = new THREE.Mesh(
+    new THREE.TorusGeometry(radius * 0.995, radius * 0.024, 10, 32).rotateX(Math.PI * 0.5),
+    metalTrimMat,
+  );
+  baseFlange.position.y = -radius * 0.042;
+  root.add(baseFlange);
+
+  // Single seamless 32-segment LatheGeometry shell: cylindrical base skirt -> smooth hemisphere apex
+  const yC = radius * 0.14;
+  const lathePts: THREE.Vector2[] = [
+    new THREE.Vector2(radius * 0.96, -radius * 0.07),
+    new THREE.Vector2(radius, -radius * 0.04),
+    new THREE.Vector2(radius, yC),
+  ];
+  const arcSteps = 16;
+  for (let i = 1; i <= arcSteps; i++) {
+    const a = (i / arcSteps) * (Math.PI * 0.5);
+    lathePts.push(new THREE.Vector2(Math.max(0.001, Math.cos(a) * radius), yC + Math.sin(a) * radius));
+  }
+  const domeGeo = new THREE.LatheGeometry(lathePts, 32);
   const domeMat = new THREE.MeshStandardMaterial({
     map: getAstromechDomeTexture(style),
+    bumpMap: getAstromechDomeBumpTexture(),
+    bumpScale: 0.012,
     roughness: pal.roughness,
     metalness: pal.metalness,
   });
-  const dome = new THREE.Mesh(
-    new THREE.SphereGeometry(radius, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.54),
-    domeMat,
-  );
-  dome.position.y = radius * 0.08;
+  const dome = new THREE.Mesh(domeGeo, domeMat);
+  dome.name = 'AstromechDomeShell';
   root.add(dome);
 
-  // Dark chamfered front photoreceptor eye housing (+Z) + glossy dark lens
-  const darkMat = new THREE.MeshStandardMaterial({ color: 0x161a22, roughness: 0.25, metalness: 0.72 });
-  const housing = new THREE.Mesh(new THREE.BoxGeometry(radius * 0.44, radius * 0.28, radius * 0.22), darkMat);
-  housing.position.set(0, radius * 0.54, radius * 0.80);
-  housing.rotation.x = -0.34;
+  // Sculpted front photoreceptor bezel + dark chamfered radar eye housing + glossy curved optical lens (+Z)
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x161a22, roughness: 0.24, metalness: 0.78 });
+  const housing = new THREE.Mesh(new THREE.BoxGeometry(radius * 0.36, radius * 0.23, radius * 0.14), darkMat);
+  housing.position.set(0, yC + radius * 0.44, radius * 0.85);
+  housing.rotation.x = -0.44;
   root.add(housing);
 
-  const lens = new THREE.Mesh(
-    new THREE.CylinderGeometry(radius * 0.11, radius * 0.11, radius * 0.08, 12).rotateX(Math.PI * 0.5),
-    new THREE.MeshStandardMaterial({ color: 0x090c12, roughness: 0.08, metalness: 0.92 }),
+  const lensRing = new THREE.Mesh(
+    new THREE.CylinderGeometry(radius * 0.115, radius * 0.115, radius * 0.06, 16).rotateX(Math.PI * 0.5),
+    metalTrimMat,
   );
-  lens.position.set(0, radius * 0.56, radius * 0.90);
-  lens.rotation.x = -0.34;
+  lensRing.position.set(0, yC + radius * 0.455, radius * 0.905);
+  lensRing.rotation.x = -0.44;
+  root.add(lensRing);
+
+  const lens = new THREE.Mesh(
+    new THREE.SphereGeometry(radius * 0.09, 14, 10),
+    new THREE.MeshStandardMaterial({ color: 0x080b10, roughness: 0.05, metalness: 0.94 }),
+  );
+  lens.scale.set(1, 1, 0.55);
+  lens.position.set(0, yC + radius * 0.46, radius * 0.92);
+  lens.rotation.x = -0.44;
   root.add(lens);
 
-  // Glowing holo-projector / status LED beside the photoreceptor
-  const led = new THREE.Mesh(
-    new THREE.SphereGeometry(radius * 0.085, 8, 6),
-    new THREE.MeshBasicMaterial({ color: pal.ledHex }),
-  );
-  led.position.set(radius * 0.30, radius * 0.36, radius * 0.87);
-  root.add(led);
-
-  // Front holo-projector lens bezel on upper-left brow
-  const holo = new THREE.Mesh(
-    new THREE.CylinderGeometry(radius * 0.08, radius * 0.09, radius * 0.10, 10).rotateX(Math.PI * 0.35),
-    collarMat,
-  );
-  holo.position.set(-radius * 0.32, radius * 0.66, radius * 0.68);
-  root.add(holo);
-
-  // Rear sensor strip badge (-Z)
-  const rearStrip = new THREE.Mesh(
-    new THREE.BoxGeometry(radius * 0.38, radius * 0.14, radius * 0.10),
+  // Proportional recessed status indicator bezel & crisp miniature LED beside photoreceptor
+  const ledBezel = new THREE.Mesh(
+    new THREE.CylinderGeometry(radius * 0.068, radius * 0.072, radius * 0.05, 12).rotateX(Math.PI * 0.5),
     darkMat,
   );
-  rearStrip.position.set(0, radius * 0.42, -radius * 0.88);
+  ledBezel.position.set(radius * 0.26, yC + radius * 0.29, radius * 0.88);
+  ledBezel.rotation.set(-0.30, 0.26, 0);
+  root.add(ledBezel);
+
+  const led = new THREE.Mesh(
+    new THREE.SphereGeometry(radius * 0.044, 10, 8),
+    new THREE.MeshBasicMaterial({ color: pal.ledHex }),
+  );
+  led.name = 'AstromechLed';
+  led.position.set(radius * 0.265, yC + radius * 0.295, radius * 0.90);
+  root.add(led);
+
+  // Front-left metallic holoprojector bezel & curved lens sphere
+  const holo = new THREE.Mesh(
+    new THREE.CylinderGeometry(radius * 0.078, radius * 0.09, radius * 0.08, 12).rotateX(Math.PI * 0.35),
+    metalTrimMat,
+  );
+  holo.position.set(-radius * 0.30, yC + radius * 0.58, radius * 0.72);
+  holo.rotation.y = -0.35;
+  root.add(holo);
+
+  const holoEye = new THREE.Mesh(
+    new THREE.SphereGeometry(radius * 0.052, 10, 8),
+    new THREE.MeshStandardMaterial({ color: 0x0b1118, roughness: 0.08, metalness: 0.92 }),
+  );
+  holoEye.position.set(-radius * 0.315, yC + radius * 0.60, radius * 0.745);
+  root.add(holoEye);
+
+  // Flush rear sensor housing (-Z)
+  const rearStrip = new THREE.Mesh(
+    new THREE.BoxGeometry(radius * 0.34, radius * 0.13, radius * 0.08),
+    darkMat,
+  );
+  rearStrip.position.set(0, yC + radius * 0.34, -radius * 0.90);
   rearStrip.rotation.x = 0.28;
   root.add(rearStrip);
 
@@ -6949,6 +7600,76 @@ export function buildFotgFighterMesh(
     // Exact calibrated GLB wide horizontal cyan sublight bars inside lambda.glb stern thruster bays (y = -2.135, z = -5.92)
     makeHorizontalBarPlume(root, -1.895, -2.135, -5.92, 3.26, 0.72, 3.2);
     makeHorizontalBarPlume(root, 1.895, -2.135, -5.92, 3.26, 0.72, 3.2);
+
+    // Articulated Imperial Lambda T-4a stern twin-barrel laser turret cupola mounted aft of the dorsal stabilizer
+    const turretArmorMat = new THREE.MeshStandardMaterial({
+      name: 'lambda_tail_armor',
+      color: 0xc6cbd2,
+      roughness: 0.46,
+      metalness: 0.42,
+      envMapIntensity: 1.25,
+    });
+    const turretMetalMat = new THREE.MeshStandardMaterial({
+      name: 'lambda_tail_gunmetal',
+      color: 0x3b424c,
+      roughness: 0.34,
+      metalness: 0.78,
+      envMapIntensity: 1.35,
+    });
+    attachStarshipMetalShader(turretArmorMat, 4.2, false);
+    attachStarshipMetalShader(turretMetalMat, 4.2, false);
+
+    const lambdaYaw = new THREE.Group();
+    lambdaYaw.name = 'LambdaTailYaw';
+    lambdaYaw.position.set(0, 1.50, -6.55);
+
+    const cupolaBase = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.46, 0.24, 16), turretArmorMat);
+    cupolaBase.position.set(0, 0.06, 0);
+    const cupolaDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 0.22, 14), turretMetalMat);
+    cupolaDrum.position.set(0, 0.20, 0);
+    lambdaYaw.add(cupolaBase, cupolaDrum);
+    for (const side of [-1, 1]) {
+      const cheek = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.24, 0.34), turretMetalMat);
+      cheek.position.set(side * 0.16, 0.24, -0.06);
+      lambdaYaw.add(cheek);
+    }
+
+    const lambdaPitch = new THREE.Group();
+    lambdaPitch.name = 'LambdaTailPitch';
+    lambdaPitch.position.set(0, 0.24, -0.14);
+
+    const breech = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.20, 0.44), turretArmorMat);
+    breech.position.set(0, 0, -0.14);
+    lambdaPitch.add(breech);
+
+    for (const bs of [
+      { side: -1, name: 'LambdaTailMuzzleL' },
+      { side: 1, name: 'LambdaTailMuzzleR' },
+    ] as const) {
+      const barrel = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.032, 0.056, 1.85, 8).rotateX(Math.PI * 0.5),
+        turretMetalMat,
+      );
+      barrel.position.set(bs.side * 0.21, 0, -1.04);
+      const collar = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.062, 0.062, 0.28, 8).rotateX(Math.PI * 0.5),
+        turretArmorMat,
+      );
+      collar.position.set(bs.side * 0.21, 0, -0.34);
+      const flashSupp = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.044, 0.036, 0.16, 8).rotateX(Math.PI * 0.5),
+        turretMetalMat,
+      );
+      flashSupp.position.set(bs.side * 0.21, 0, -1.94);
+      const muz = new THREE.Object3D();
+      muz.name = bs.name;
+      muz.position.set(bs.side * 0.21, 0, -2.04);
+      lambdaPitch.add(barrel, collar, flashSupp, muz);
+    }
+
+    lambdaYaw.add(lambdaPitch);
+    root.add(lambdaYaw);
+
     muzzleOffsets = [new THREE.Vector3(-4.2, -1.9, 2.4), new THREE.Vector3(4.2, -1.9, 2.4)];
     contrailOffsets = [new THREE.Vector3(-11.5, -12.5, -3.6), new THREE.Vector3(11.5, -12.5, -3.6)];
   } else if (variant === 'tie_interceptor') {
@@ -7518,19 +8239,21 @@ export function buildFotgFighterMesh(
     } | null =
       variant === 'eta2_anakin' || variant === 'eta2_mustafar'
         ? { style: 'r2d2', pos: [1.062, 0.14, -0.064], radius: 0.345 }
-        : variant === 'eta2_obiwan' || variant === 'eta2_utapau'
+        : variant === 'eta2_obiwan'
           ? { style: 'r4p17', pos: [1.062, 0.14, -0.064], radius: 0.345 }
-          : variant === 'eta2_ahsoka'
-            ? { style: 'r7a7', pos: [1.062, 0.14, -0.064], radius: 0.345 }
-            : variant === 'eta2_mace'
-              ? { style: 'r8b7', pos: [1.062, 0.14, -0.064], radius: 0.345 }
-              : variant === 'delta7'
-                ? {
-                    style: 'r4p17',
-                    pos: [0.785, 0.32, -0.611],
-                    radius: 0.285,
-                    hideMatRe: /^(Astromech_VW|R2D2_eye|R2_glow|R2_glow_green|BlueGlow|BlueGlow_trans|RedGlow|WhiteGlow)$/i,
-                  }
+          : variant === 'eta2_utapau'
+            ? { style: 'r4g9', pos: [1.062, 0.14, -0.064], radius: 0.345 }
+            : variant === 'eta2_ahsoka'
+              ? { style: 'r7a7', pos: [1.062, 0.14, -0.064], radius: 0.345 }
+              : variant === 'eta2_mace'
+                ? { style: 'r8b7', pos: [1.062, 0.14, -0.064], radius: 0.345 }
+                : variant === 'delta7'
+                  ? {
+                      style: delta7Color === 'yellow' ? 'r4_yellow' : delta7Color === 'blue' ? 'r4_blue' : 'r4p17',
+                      pos: [0.759, 0.242, -0.605],
+                      radius: 0.288,
+                      hideMatRe: /^(Astromech_VW|R2D2_eye|R2_glow|R2_glow_green|BlueGlow|BlueGlow_trans|RedGlow|WhiteGlow)$/i,
+                    }
                 : variant === 'starfighter'
                   ? { style: 'r2d2', pos: [0.0, 0.98, -2.0], radius: 0.35, hideMatRe: /^r2red$/i }
                   : variant === 'ywing'

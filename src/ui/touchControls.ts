@@ -489,6 +489,7 @@ export class TouchControls {
   shouldShow(): boolean {
     const inp = this.game.input;
     if (!this.game.started || this.game.paused || this.game.hud.showBig || this.game.hud.showHelp) return false;
+    if (this.game.assault?.active && this.game.assault.hideHudForMatchEnd) return false;
     if (this.game.republicCommando?.active) {
       const ph = this.game.republicCommando.getHudState().phase;
       if (ph === 'intro' || ph === 'finale') return false;

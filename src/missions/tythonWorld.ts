@@ -2763,6 +2763,7 @@ export class TythonWorld {
       vertexColors: true,
       roughness: 0.9,
       metalness: 0.02,
+      side: THREE.DoubleSide,
     });
     // True 3D spherical tri-planar photogrammetry PBR + fwidth orbital AA
     upgradeTythonTerrainMaterial(terrainMat, shared, isMobile);
@@ -2791,12 +2792,13 @@ export class TythonWorld {
       innerAo.fill(0.92);
       innerGeo.setAttribute('aAO', new THREE.BufferAttribute(innerAo, 1));
       const innerMat = terrainMat.clone();
+      innerMat.side = THREE.FrontSide;
       innerMat.polygonOffset = true;
       innerMat.polygonOffsetFactor = -1;
-      innerMat.polygonOffsetUnits = -1;
+      innerMat.polygonOffsetUnits = -2;
       upgradeTythonTerrainMaterial(innerMat, shared, false);
       this.innerTerrainMesh = new THREE.Mesh(innerGeo, innerMat);
-      this.innerTerrainMesh.renderOrder = -1;
+      this.innerTerrainMesh.renderOrder = 0;
       this.innerTerrainMesh.receiveShadow = true;
       this.innerTerrainMesh.frustumCulled = false;
       this.group.add(this.innerTerrainMesh);
@@ -5649,7 +5651,7 @@ export class TythonWorld {
     const mesh = this.innerTerrainMesh;
     if (!mesh) return;
     const dom = resolveDominantSphericalBody(fp, TYTHON_SPHERICAL_BODIES, _domRes);
-    if (!dom || dom.alt > 340) {
+    if (!dom || dom.alt > 165) {
       mesh.visible = false;
       this.sphericalFoliage?.updatePatch(TYTHON_SPHERE_BODY, this.innerPatchDir, this.foliageClearings, 999);
       return;
@@ -5691,9 +5693,11 @@ export class TythonWorld {
     const pos = geo.attributes.position as THREE.BufferAttribute;
     const nrm = geo.attributes.normal as THREE.BufferAttribute;
     const cols = geo.attributes.color as THREE.BufferAttribute;
+    const aoAttr = geo.attributes.aAO as THREE.BufferAttribute;
     const posArr = pos.array as Float32Array;
     const nrmArr = nrm.array as Float32Array;
     const colArr = cols.array as Float32Array;
+    const aoArr = aoAttr.array as Float32Array;
     const half = this.innerTerrainSize * 0.5;
     const segs = this.innerTerrainSegs;
     const step = this.innerTerrainSize / segs;
@@ -5704,7 +5708,7 @@ export class TythonWorld {
     const vDir = _v1;
     const tmpC = _tyTmpCol;
 
-    // 1. Place every curved patch vertex at center + dir * (surfaceRadiusAt(dir) + 0.06 - skirt)
+    // 1. Place every curved patch vertex at center + dir * (surfaceRadiusAt(dir) + 0.06 - circular skirt)
     if (!this.innerElevGrid || this.innerElevGrid.length !== n * n) {
       this.innerElevGrid = new Float32Array(n * n);
     }
@@ -5721,8 +5725,8 @@ export class TythonWorld {
           .normalize();
         const elev = tythonSphereElev(vDir);
         elevGrid[idx] = elev;
-        const edge = Math.max(Math.abs(i / segs - 0.5), Math.abs(j / segs - 0.5)) * 2;
-        const skirt = smoothstep(0.80, 1.0, edge) * 0.85;
+        const edge = Math.min(1, Math.hypot((i / segs - 0.5) * 2, (j / segs - 0.5) * 2));
+        const skirt = smoothstep(0.76, 1.0, edge) * 1.65;
         const r = body.radius + elev + 0.06 - skirt;
         const o = idx * 3;
         posArr[o] = body.center.x + vDir.x * r;
@@ -5736,17 +5740,21 @@ export class TythonWorld {
       }
     }
 
-    // 2. Inline finite-difference radial normals directly from elevGrid (zero computeVertexNormals() spike!)
+    // 2. Inline finite-difference radial normals & matched valley AO directly from elevGrid (zero computeVertexNormals() spike!)
     const inv2Step = 0.5 / step;
     for (let j = 0; j < n; j++) {
       const jPrev = j > 0 ? j - 1 : j;
       const jNext = j < segs ? j + 1 : j;
       const dsScale = j > 0 && j < segs ? inv2Step : 1 / step;
+      const jAo0 = Math.max(0, j - 2);
+      const jAo1 = Math.min(segs, j + 2);
       const sOff = -half + j * step;
       for (let i = 0; i < n; i++) {
         const iPrev = i > 0 ? i - 1 : i;
         const iNext = i < segs ? i + 1 : i;
         const deScale = i > 0 && i < segs ? inv2Step : 1 / step;
+        const iAo0 = Math.max(0, i - 2);
+        const iAo1 = Math.min(segs, i + 2);
         const eOff = -half + i * step;
 
         vDir
@@ -5761,15 +5769,21 @@ export class TythonWorld {
         const ny = vDir.y - _vEast.y * dhE + _vNorth.y * dhS;
         const nz = vDir.z - _vEast.z * dhE + _vNorth.z * dhS;
         const invL = 1 / Math.max(1e-6, Math.hypot(nx, ny, nz));
-        const o = (j * n + i) * 3;
+        const idx = j * n + i;
+        const o = idx * 3;
         nrmArr[o] = nx * invL;
         nrmArr[o + 1] = ny * invL;
         nrmArr[o + 2] = nz * invL;
+
+        const avgNbr = (elevGrid[j * n + iAo0] + elevGrid[j * n + iAo1] + elevGrid[jAo0 * n + i] + elevGrid[jAo1 * n + i]) * 0.25;
+        const concave = Math.max(0, avgNbr - elevGrid[idx]);
+        aoArr[idx] = clamp(1 - concave * 0.045, 0.42, 1.0);
       }
     }
     pos.needsUpdate = true;
     nrm.needsUpdate = true;
     cols.needsUpdate = true;
+    aoAttr.needsUpdate = true;
   }
 
   private updateOrbitalAscentAndCycle(dt: number): void {
