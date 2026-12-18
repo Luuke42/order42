@@ -10,6 +10,19 @@ Every target filename, triangle count, texture resolution, and multi-biome reuse
 
 ---
 
+## North Star Vision & Game-Wide Quality Pillars
+
+All Blender assets, shader pipelines, animations, VFX, and combat systems serve these overarching product goals:
+
+1. **Cohesive AAA Polish Across the Entire Game**: Every mode, cockpit, character, walker, capital ship, UI transition, and environment must feel unified, intentional, and production-polished with zero placeholder look.
+2. **High-Quality Animations for Every Character & Vehicle**: Crisp, weightful skeletal animations, smooth blending, accurate ground/cockpit/speeder IK, responsive recoil/hit reactions, and articulated vehicle parts (walker gaits, S-foils, control surfaces, landing gear, turrets).
+3. **Photorealistic PC Visuals at 60+ FPS**: When installed natively on PC (`.exe`), deliver photorealistic PBR materials (2K albedo, tangent-space normals, packed metallic/roughness/AO, curved glass reflections, atmospheric lighting & bloom) while maintaining a locked **60+ FPS**.
+4. **Locked 60 FPS on Mobile with Smart, Readable Scaling**: Automatic mobile quality tiering (scaled resolution, draw-call-consolidated atlases, trimmed triangle budgets, tuned post-processing) that hits **60 FPS** on phones while keeping silhouettes, cockpits, HUD readability, and combat clarity sharp and recognizable.
+5. **Cinema-Grade Explosions & VFX**: Multi-stage volumetric fireballs, shockwave rings, glowing embers, scorch decals, secondary hull detonations, sparks, and dynamic lighting impacts that make every starfighter kill and capital ship breach unforgettable.
+6. **Best-in-Class Lightsaber Combat (Surpassing *Jedi: Fallen Order* & *Ghost of Tsushima*)**: Razor-sharp, deeply responsive lightsaber combat against both **blaster enemies** (timed deflections, directional bolt return, aggressive gap-closing, Force integration) and **lightsaber duelists** (telegraphed stances, crisp parry/clash windows, posture/guard breaking, fluid freeflow footwork, micro-hitstop, directional finishers, and zero floaty/janky animation locks).
+
+---
+
 ## 0. Mandatory Technical Constraints & Quality Guardrails (WebGL2 / Mobile-Safe)
 
 Obey ALL export rules so every asset boosts visual fidelity while preserving 60+ FPS and zero WebGL2 stalls:

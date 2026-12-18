@@ -18,16 +18,21 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import gc
+import json
 import math
 import os
+import re
 import shutil
+import site
+import struct
 import subprocess
 import sys
 import time
 import traceback
 import zipfile
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Set, Tuple
 
 try:
     import bpy
@@ -46,7 +51,15 @@ try:
 
     HAS_PIL = True
 except ImportError:
-    HAS_PIL = False
+    try:
+        _user_site = site.getusersitepackages()
+        if _user_site and _user_site not in sys.path and os.path.isdir(_user_site):
+            sys.path.append(_user_site)
+        from PIL import Image, ImageFilter
+
+        HAS_PIL = True
+    except ImportError:
+        HAS_PIL = False
 
 
 # ---------------------------------------------------------------------------
@@ -126,6 +139,11 @@ def clear_scene() -> None:
         bpy.data.collections.remove(col)
 
 
+def safe_name(raw: str, max_len: int = 56) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9_.-]+", "_", raw).strip("._")
+    return (cleaned or "item")[:max_len]
+
+
 def configure_cycles(samples: int = 16) -> None:
     scene = bpy.context.scene
     scene.render.engine = "CYCLES"
@@ -136,16 +154,20 @@ def configure_cycles(samples: int = 16) -> None:
     scene.cycles.diffuse_bounces = 1
     scene.cycles.glossy_bounces = 1
 
-    # Try GPU acceleration silently if available
+    # Try GPU acceleration silently if available (enable matching GPU devices only)
     try:
         prefs = bpy.context.preferences.addons["cycles"].preferences
         for dev_type in ("OPTIX", "CUDA", "HIP", "METAL", "ONEAPI"):
             try:
                 prefs.compute_device_type = dev_type
-                prefs.get_devices()
-                if any(d.type != "CPU" for d in prefs.devices):
+                if hasattr(prefs, "refresh_devices"):
+                    prefs.refresh_devices()
+                else:
+                    prefs.get_devices()
+                gpu_devs = [d for d in prefs.devices if d.type == dev_type]
+                if gpu_devs:
                     for d in prefs.devices:
-                        d.use = True
+                        d.use = d.type == dev_type
                     scene.cycles.device = "GPU"
                     return
             except Exception:
@@ -229,15 +251,36 @@ def set_bsdf_input(bsdf: bpy.types.Node, names: Sequence[str], val: object) -> N
             return
 
 
+def material_has_real_alpha(mat: Optional[bpy.types.Material]) -> bool:
+    if not mat:
+        return False
+    # Blender 4.2+ / 5.x defaults all opaque materials to blend_method='HASHED'
+    # (surface_render_method='DITHERED'), so only check true alpha usage.
+    srm = getattr(mat, "surface_render_method", None)
+    if srm == "BLENDED":
+        return True
+    if srm is None:
+        bm = getattr(mat, "blend_method", "OPAQUE")
+        if bm in ("BLEND", "CLIP"):
+            return True
+    if mat.node_tree:
+        bsdf = next((n for n in mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED"), None)
+        if bsdf is not None:
+            alpha_sock = bsdf.inputs.get("Alpha")
+            if alpha_sock is not None:
+                if alpha_sock.is_linked:
+                    return True
+                if float(alpha_sock.default_value) < 0.999:
+                    return True
+            trans_sock = bsdf.inputs.get("Transmission Weight") or bsdf.inputs.get("Transmission")
+            if trans_sock is not None and not trans_sock.is_linked and float(trans_sock.default_value) > 0.05:
+                return True
+    return False
+
+
 def scene_uses_alpha() -> bool:
     for mat in bpy.data.materials:
-        if not mat:
-            continue
-        bm = getattr(mat, "blend_method", "OPAQUE")
-        if bm in ("BLEND", "CLIP", "HASHED"):
-            return True
-        lname = mat.name.lower()
-        if "glass" in lname or "canopy" in lname or "hud" in lname or "trans" in lname:
+        if material_has_real_alpha(mat):
             return True
     return False
 
@@ -333,14 +376,21 @@ def resize_and_sharpen_array(
     # Try external Real-ESRGAN AI 4x upscaler if strictly enlarging
     if upscaler is not None and (tw > sw or th > sh):
         try:
-            in_png = WORK_DIR / f"{work_tag}_in.png"
-            out_png = WORK_DIR / f"{work_tag}_out.png"
+            in_png = WORK_DIR / f"{safe_name(work_tag)}_in.png"
+            out_png = WORK_DIR / f"{safe_name(work_tag)}_out.png"
             save_numpy_image(arr, in_png)
             cmd = [str(upscaler), "-i", str(in_png), "-o", str(out_png), "-s", "4"]
             res = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
-            if res.returncode == 0 and out_png.exists() and HAS_PIL:
-                im = Image.open(out_png).convert("RGBA").resize((tw, th), Image.Resampling.LANCZOS)
-                return np.asarray(im, dtype=np.float32) / 255.0
+            if res.returncode == 0 and out_png.exists():
+                if HAS_PIL:
+                    im = Image.open(out_png).convert("RGBA").resize((tw, th), Image.Resampling.LANCZOS)
+                    return np.asarray(im, dtype=np.float32) / 255.0
+                tmp_up = bpy.data.images.load(str(out_png), check_existing=False)
+                try:
+                    tmp_up.scale(tw, th)
+                    return image_to_numpy(tmp_up)
+                finally:
+                    bpy.data.images.remove(tmp_up)
         except Exception:
             pass
 
@@ -422,6 +472,30 @@ def make_seamless_tile(arr: np.ndarray, blend_frac: float = 0.22) -> np.ndarray:
 # ---------------------------------------------------------------------------
 
 
+def find_upstream_image_nodes(sock: Optional[bpy.types.NodeSocket], max_depth: int = 5) -> List[bpy.types.Node]:
+    found: List[bpy.types.Node] = []
+    if sock is None or not sock.is_linked:
+        return found
+    visited: Set[int] = set()
+    stack: List[Tuple[bpy.types.Node, int]] = [(link.from_node, 0) for link in sock.links]
+    while stack:
+        node, depth = stack.pop()
+        if node is None or depth > max_depth:
+            continue
+        nid = node.as_pointer()
+        if nid in visited:
+            continue
+        visited.add(nid)
+        if node.type == "TEX_IMAGE" and node.image is not None:
+            found.append(node)
+            continue
+        for inp in node.inputs:
+            if inp.is_linked:
+                for link in inp.links:
+                    stack.append((link.from_node, depth + 1))
+    return found
+
+
 def upgrade_material_textures(
     target_px: int,
     add_normals: bool,
@@ -433,30 +507,31 @@ def upgrade_material_textures(
     max_seen = 0
     upgraded_cnt = 0
     WORK_DIR.mkdir(parents=True, exist_ok=True)
+    safe_prefix = safe_name(tag_prefix)
 
     # Track per-image scaled outputs so shared images only convert once
     converted_images: Dict[int, bpy.types.Image] = {}
+    replaced_old_images: List[bpy.types.Image] = []
 
     for mat in bpy.data.materials:
-        if not mat or not mat.use_nodes or not mat.node_tree:
+        if not mat or not mat.node_tree:
             continue
         lname = mat.name.lower()
-        if "glass" in lname or "canopy" in lname or "hud" in lname:
-            continue
+        is_glass = ("glass" in lname or "canopy" in lname) or material_has_real_alpha(mat)
 
         nt = mat.node_tree
         bsdf = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None)
         if bsdf is None:
             continue
 
-        base_sock = bsdf.inputs.get("Base Color")
-        base_img_node = None
-        if base_sock and base_sock.is_linked:
-            src_node = base_sock.links[0].from_node
-            if src_node.type == "TEX_IMAGE" and src_node.image is not None:
-                base_img_node = src_node
+        base_nodes = find_upstream_image_nodes(bsdf.inputs.get("Base Color"))
+        base_img_node = base_nodes[0] if base_nodes else None
+        emissive_sock = bsdf.inputs.get("Emission Color") or bsdf.inputs.get("Emission")
+        emissive_nodes = set(find_upstream_image_nodes(emissive_sock))
+        normal_nodes = set(find_upstream_image_nodes(bsdf.inputs.get("Normal")))
+        color_nodes = set(base_nodes) | emissive_nodes
 
-        # Upgrade any oversized (> max_tex) or blurry (< target_px) image textures wired to this material
+        # Upgrade any oversized (> max_tex) or blurry (< desired) image textures wired to this material
         for node in list(nt.nodes):
             if node.type != "TEX_IMAGE" or node.image is None:
                 continue
@@ -467,24 +542,49 @@ def upgrade_material_textures(
             cur_max = max(w, h)
             max_seen = max(max_seen, cur_max)
 
-            is_color = (node == base_img_node) or ("emissive" in img.name.lower())
-            desired = target_px if is_color else min(target_px, 1024)
+            is_color = (node in color_nodes) or ("emissive" in img.name.lower())
+            is_normal = node in normal_nodes
+            if is_color:
+                desired = target_px
+            elif is_normal:
+                desired = min(target_px, 1024 if target_px <= 1024 else 2048)
+            else:
+                desired = min(target_px, 1024)
+
             if cur_max == desired:
                 continue
-            if cur_max > target_px or (is_color and cur_max < desired):
+            need_downscale = cur_max > desired
+            need_upscale = cur_max < desired
+            if need_downscale or need_upscale:
                 key = img.as_pointer()
                 if key not in converted_images:
                     scale = desired / float(cur_max)
                     nw = max(64, int(round(w * scale / 2.0) * 2))
                     nh = max(64, int(round(h * scale / 2.0) * 2))
-                    arr = image_to_numpy(img)
-                    resized = resize_and_sharpen_array(
-                        arr, (nw, nh), upscaler, f"{tag_prefix}_{upgraded_cnt}", sharpen=0.28 if is_color else 0.10
-                    )
-                    out_tex = WORK_DIR / f"{tag_prefix}_tex_{upgraded_cnt}.png"
+                    # Fast path for huge 4K/8K downscales using PIL directly from disk when available
+                    src_disk = Path(bpy.path.abspath(img.filepath)) if img.filepath else None
+                    if HAS_PIL and need_downscale and src_disk is not None and src_disk.is_file():
+                        with Image.open(src_disk) as pil_im:
+                            pil_rgba = pil_im.convert("RGBA").resize((nw, nh), Image.Resampling.LANCZOS)
+                            resized = np.asarray(pil_rgba, dtype=np.float32) / 255.0
+                    else:
+                        arr = image_to_numpy(img)
+                        use_ai = upscaler if is_color else None
+                        sharp = 0.28 if is_color else 0.0
+                        resized = resize_and_sharpen_array(
+                            arr, (nw, nh), use_ai, f"{safe_prefix}_{upgraded_cnt}", sharpen=sharp
+                        )
+                        del arr
+                    if is_normal:
+                        nxyz = resized[:, :, :3] * 2.0 - 1.0
+                        nlen = np.sqrt(np.sum(nxyz * nxyz, axis=2, keepdims=True) + 1e-8)
+                        resized[:, :, :3] = np.clip((nxyz / nlen) * 0.5 + 0.5, 0.0, 1.0)
+                    out_tex = WORK_DIR / f"{safe_prefix}_tex_{upgraded_cnt}.png"
                     cs = img.colorspace_settings.name
-                    new_img = numpy_to_image(resized, f"{img.name}_{nw}", colorspace=cs, out_file=out_tex)
+                    new_img = numpy_to_image(resized, f"{safe_name(img.name, 32)}_{nw}", colorspace=cs, out_file=out_tex)
+                    del resized
                     converted_images[key] = new_img
+                    replaced_old_images.append(img)
                     upgraded_cnt += 1
                     max_seen = max(max_seen, max(nw, nh))
                 node.image = converted_images[key]
@@ -492,14 +592,16 @@ def upgrade_material_textures(
         # Ensure every opaque material has a tangent-space normal map + roughness contrast
         norm_sock = bsdf.inputs.get("Normal")
         has_norm = norm_sock is not None and norm_sock.is_linked
-        if add_normals and not has_norm and base_img_node is not None and base_img_node.image is not None:
+        if add_normals and not is_glass and not has_norm and base_img_node is not None and base_img_node.image is not None:
             try:
                 albedo = image_to_numpy(base_img_node.image)
                 n_arr, r_arr = compute_normal_and_roughness(albedo, strength=normal_strength, base_rough=rough_floor)
-                n_file = WORK_DIR / f"{tag_prefix}_{mat.name}_N.png"
-                r_file = WORK_DIR / f"{tag_prefix}_{mat.name}_R.png"
-                n_img = numpy_to_image(n_arr, f"{mat.name}_Normal", colorspace="Non-Color", out_file=n_file)
-                r_img = numpy_to_image(r_arr, f"{mat.name}_Rough", colorspace="Non-Color", out_file=r_file)
+                mtag = safe_name(mat.name, 32)
+                n_file = WORK_DIR / f"{safe_prefix}_{mtag}_N.png"
+                r_file = WORK_DIR / f"{safe_prefix}_{mtag}_R.png"
+                n_img = numpy_to_image(n_arr, f"{mtag}_Normal", colorspace="Non-Color", out_file=n_file)
+                r_img = numpy_to_image(r_arr, f"{mtag}_Rough", colorspace="Non-Color", out_file=r_file)
+                del albedo, n_arr, r_arr
 
                 tex_n = nt.nodes.new("ShaderNodeTexImage")
                 tex_n.image = n_img
@@ -516,6 +618,15 @@ def upgrade_material_textures(
                 upgraded_cnt += 1
             except Exception:
                 pass
+
+    # Release replaced high-res source images from Blender memory (critical for 8K assets)
+    for old_img in replaced_old_images:
+        try:
+            if old_img.users == 0:
+                bpy.data.images.remove(old_img)
+        except Exception:
+            pass
+    gc.collect()
 
     return max_seen, upgraded_cnt
 
@@ -584,31 +695,55 @@ def decimate_scene_to_budget(target_tris: int) -> int:
     cur = count_scene_tris()
     if cur <= target_tris or cur <= 0:
         return cur
-    ratio = max(0.12, min(0.95, float(target_tris) / float(cur)))
+    ratio = max(0.02, min(0.95, float(target_tris) / float(cur)))
     for obj in bpy.data.objects:
         if obj.type != "MESH" or obj.data is None:
             continue
         if len(obj.data.polygons) < 400:
             continue
+        if obj.data.shape_keys is not None:
+            continue
+        if obj.data.users > 1:
+            obj.data = obj.data.copy()
+        obj.hide_viewport = False
+        obj.hide_set(False)
         mod = obj.modifiers.new(name="OvernightDecimate", type="DECIMATE")
         mod.decimate_type = "COLLAPSE"
         mod.ratio = ratio
         mod.use_collapse_triangulate = True
+        bpy.ops.object.select_all(action="DESELECT")
         bpy.context.view_layer.objects.active = obj
         obj.select_set(True)
         try:
+            if any(m.type == "ARMATURE" for m in obj.modifiers):
+                bpy.ops.object.modifier_move_to_index(modifier=mod.name, index=0)
             bpy.ops.object.modifier_apply(modifier=mod.name)
         except Exception:
-            obj.modifiers.remove(mod)
+            if mod.name in obj.modifiers:
+                obj.modifiers.remove(mod)
         obj.select_set(False)
     return count_scene_tris()
 
 
 def ensure_uv_layer(obj: bpy.types.Object, uv_name: str = "UVAtlas") -> None:
     mesh = obj.data
+    orig_render_uv = next((u.name for u in mesh.uv_layers if u.active_render), None)
+    if orig_render_uv is None and len(mesh.uv_layers) > 0:
+        orig_render_uv = mesh.uv_layers[0].name
+        mesh.uv_layers[0].active_render = True
+
     if uv_name not in mesh.uv_layers:
+        # Blender caps UV layers at 8 per mesh; drop non-render extras if full
+        while len(mesh.uv_layers) >= 8:
+            drop = next((u for u in reversed(mesh.uv_layers) if u.name != orig_render_uv), mesh.uv_layers[-1])
+            mesh.uv_layers.remove(drop)
         mesh.uv_layers.new(name=uv_name)
     mesh.uv_layers.active = mesh.uv_layers[uv_name]
+    if orig_render_uv and orig_render_uv in mesh.uv_layers:
+        mesh.uv_layers[orig_render_uv].active_render = True
+
+    obj.hide_viewport = False
+    obj.hide_set(False)
     bpy.ops.object.select_all(action="DESELECT")
     bpy.context.view_layer.objects.active = obj
     obj.select_set(True)
@@ -620,31 +755,125 @@ def ensure_uv_layer(obj: bpy.types.Object, uv_name: str = "UVAtlas") -> None:
 
 
 def bake_single_atlas_for_object(obj: bpy.types.Object, size: int, tag: str) -> None:
-    """Bake multi-material object onto ONE 2K PBR atlas (BaseColor + Normal + Roughness) while keeping skins/armature."""
+    """Bake multi-material object onto ONE 2K PBR atlas (BaseColor + Normal + ORM + Emission) while keeping skins/armature."""
     if len(obj.material_slots) <= 1:
         return
+    if obj.data.users > 1:
+        obj.data = obj.data.copy()
+    stag = safe_name(tag, 40)
     ensure_uv_layer(obj, "UVAtlas")
 
-    img_albedo = bpy.data.images.new(f"{tag}_AtlasAlbedo", width=size, height=size)
-    img_norm = bpy.data.images.new(f"{tag}_AtlasNorm", width=size, height=size)
+    img_albedo = bpy.data.images.new(f"{stag}_AtlasAlbedo", width=size, height=size)
+    img_norm = bpy.data.images.new(f"{stag}_AtlasNorm", width=size, height=size)
     img_norm.colorspace_settings.name = "Non-Color"
-    img_rough = bpy.data.images.new(f"{tag}_AtlasRough", width=size, height=size)
+    img_rough = bpy.data.images.new(f"{stag}_AtlasRough", width=size, height=size)
     img_rough.colorspace_settings.name = "Non-Color"
+    img_metal = bpy.data.images.new(f"{stag}_AtlasMetal", width=size, height=size)
+    img_metal.colorspace_settings.name = "Non-Color"
+    img_emit = bpy.data.images.new(f"{stag}_AtlasEmit", width=size, height=size)
 
-    # Place target Bake Image nodes cleanly inside every existing material
-    temp_nodes: List[Tuple[bpy.types.NodeTree, bpy.types.Node]] = []
+    mat_records = []
+    any_metal = False
+    any_emit = False
+    seen_mats: Set[int] = set()
     for slot in obj.material_slots:
         mat = slot.material
-        if not mat or not mat.use_nodes or not mat.node_tree:
+        if not mat or not mat.node_tree:
             continue
+        mid = mat.as_pointer()
+        if mid in seen_mats:
+            continue
+        seen_mats.add(mid)
         nt = mat.node_tree
+        bsdf = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None)
+        out_node = next((n for n in nt.nodes if n.type == "OUTPUT_MATERIAL" and n.is_active_output), None)
+        if out_node is None:
+            out_node = next((n for n in nt.nodes if n.type == "OUTPUT_MATERIAL"), None)
+        if bsdf is None or out_node is None:
+            continue
+
+        ms = bsdf.inputs.get("Metallic")
+        if ms is not None and (ms.is_linked or float(ms.default_value) > 0.02):
+            any_metal = True
+        es = bsdf.inputs.get("Emission Color") or bsdf.inputs.get("Emission")
+        estr = bsdf.inputs.get("Emission Strength")
+        if es is not None:
+            if es.is_linked:
+                any_emit = True
+            elif max(es.default_value[:3]) > 0.05 and (estr is None or float(estr.default_value) > 0.01):
+                any_emit = True
+
         bn = nt.nodes.new("ShaderNodeTexImage")
         bn.name = "__OVERNIGHT_BAKE_TARGET__"
         nt.nodes.active = bn
-        temp_nodes.append((nt, bn))
+        orig_surf = out_node.inputs["Surface"].links[0].from_socket if out_node.inputs["Surface"].is_linked else None
+        mat_records.append((nt, bsdf, out_node, bn, orig_surf))
+
+    if not mat_records:
+        return
+
+    def clear_temp_emit_nodes(created: List[Tuple[bpy.types.NodeTree, bpy.types.Node]]) -> None:
+        for nt_i, n_i in created:
+            try:
+                nt_i.nodes.remove(n_i)
+            except Exception:
+                pass
+        created.clear()
+
+    def restore_surface_links() -> None:
+        for nt, _, out_node, _, orig_surf in mat_records:
+            for l in list(out_node.inputs["Surface"].links):
+                nt.links.remove(l)
+            if orig_surf is not None:
+                nt.links.new(orig_surf, out_node.inputs["Surface"])
+
+    def wire_channel_as_emit(channel: str, created: List[Tuple[bpy.types.NodeTree, bpy.types.Node]]) -> None:
+        for nt, bsdf, out_node, _, _ in mat_records:
+            em = nt.nodes.new("ShaderNodeEmission")
+            created.append((nt, em))
+            for l in list(out_node.inputs["Surface"].links):
+                nt.links.remove(l)
+            nt.links.new(em.outputs["Emission"], out_node.inputs["Surface"])
+
+            if channel == "BASE_COLOR":
+                sock = bsdf.inputs.get("Base Color")
+                if sock and sock.is_linked:
+                    nt.links.new(sock.links[0].from_socket, em.inputs["Color"])
+                elif sock:
+                    em.inputs["Color"].default_value = tuple(sock.default_value)
+                em.inputs["Strength"].default_value = 1.0
+            elif channel == "METALLIC":
+                sock = bsdf.inputs.get("Metallic")
+                if sock and sock.is_linked:
+                    nt.links.new(sock.links[0].from_socket, em.inputs["Color"])
+                else:
+                    v = float(sock.default_value) if sock else 0.0
+                    em.inputs["Color"].default_value = (v, v, v, 1.0)
+                em.inputs["Strength"].default_value = 1.0
+            elif channel == "ROUGHNESS":
+                sock = bsdf.inputs.get("Roughness")
+                if sock and sock.is_linked:
+                    nt.links.new(sock.links[0].from_socket, em.inputs["Color"])
+                else:
+                    v = float(sock.default_value) if sock else 0.5
+                    em.inputs["Color"].default_value = (v, v, v, 1.0)
+                em.inputs["Strength"].default_value = 1.0
+            elif channel == "EMISSION":
+                es = bsdf.inputs.get("Emission Color") or bsdf.inputs.get("Emission")
+                estr = bsdf.inputs.get("Emission Strength")
+                strength_val = float(estr.default_value) if (estr and not estr.is_linked) else 1.0
+                if es and es.is_linked and strength_val > 0.001:
+                    nt.links.new(es.links[0].from_socket, em.inputs["Color"])
+                    em.inputs["Strength"].default_value = min(strength_val, 2.0)
+                elif es and max(es.default_value[:3]) > 0.01 and strength_val > 0.001:
+                    em.inputs["Color"].default_value = tuple(es.default_value)
+                    em.inputs["Strength"].default_value = min(strength_val, 2.0)
+                else:
+                    em.inputs["Color"].default_value = (0.0, 0.0, 0.0, 1.0)
+                    em.inputs["Strength"].default_value = 0.0
 
     def run_bake(bake_type: str, target_img: bpy.types.Image) -> None:
-        for _, bn in temp_nodes:
+        for _, _, _, bn, _ in mat_records:
             bn.image = target_img
         bpy.ops.object.select_all(action="DESELECT")
         bpy.context.view_layer.objects.active = obj
@@ -656,23 +885,60 @@ def bake_single_atlas_for_object(obj: bpy.types.Object, size: int, tag: str) -> 
         bpy.ops.object.bake(type=bake_type)
         obj.select_set(False)
 
-    configure_cycles(samples=8)
-    run_bake("DIFFUSE", img_albedo)
-    run_bake("NORMAL", img_norm)
-    run_bake("ROUGHNESS", img_rough)
+    temp_emit_nodes: List[Tuple[bpy.types.NodeTree, bpy.types.Node]] = []
+    try:
+        configure_cycles(samples=2)
+        wire_channel_as_emit("BASE_COLOR", temp_emit_nodes)
+        run_bake("EMIT", img_albedo)
+        clear_temp_emit_nodes(temp_emit_nodes)
 
-    for nt, bn in temp_nodes:
-        nt.nodes.remove(bn)
+        wire_channel_as_emit("ROUGHNESS", temp_emit_nodes)
+        run_bake("EMIT", img_rough)
+        clear_temp_emit_nodes(temp_emit_nodes)
 
-    a_file = WORK_DIR / f"{tag}_atlas_albedo.jpg"
-    n_file = WORK_DIR / f"{tag}_atlas_normal.png"
-    r_file = WORK_DIR / f"{tag}_atlas_rough.jpg"
+        if any_metal:
+            wire_channel_as_emit("METALLIC", temp_emit_nodes)
+            run_bake("EMIT", img_metal)
+            clear_temp_emit_nodes(temp_emit_nodes)
+
+        if any_emit:
+            wire_channel_as_emit("EMISSION", temp_emit_nodes)
+            run_bake("EMIT", img_emit)
+            clear_temp_emit_nodes(temp_emit_nodes)
+
+        restore_surface_links()
+        configure_cycles(samples=8)
+        run_bake("NORMAL", img_norm)
+    finally:
+        clear_temp_emit_nodes(temp_emit_nodes)
+        restore_surface_links()
+        for nt, _, _, bn, _ in mat_records:
+            try:
+                nt.nodes.remove(bn)
+            except Exception:
+                pass
+
+    a_file = WORK_DIR / f"{stag}_atlas_albedo.jpg"
+    n_file = WORK_DIR / f"{stag}_atlas_normal.png"
+    orm_file = WORK_DIR / f"{stag}_atlas_orm.jpg"
+    e_file = WORK_DIR / f"{stag}_atlas_emit.jpg"
+
     save_numpy_image(image_to_numpy(img_albedo), a_file)
     save_numpy_image(image_to_numpy(img_norm), n_file)
-    save_numpy_image(image_to_numpy(img_rough), r_file)
 
-    # Create unified consolidated PBR material on UVAtlas
-    unified = bpy.data.materials.new(name=f"{tag}_UnifiedAtlas")
+    r_arr = image_to_numpy(img_rough)[:, :, 0]
+    m_arr = image_to_numpy(img_metal)[:, :, 0] if any_metal else np.zeros_like(r_arr)
+    orm_arr = np.stack([np.ones_like(r_arr), r_arr, m_arr], axis=2).astype(np.float32)
+    save_numpy_image(orm_arr, orm_file)
+
+    emit_has_signal = False
+    if any_emit:
+        e_arr = image_to_numpy(img_emit)[:, :, :3]
+        if float(e_arr.max()) > 0.04:
+            save_numpy_image(e_arr, e_file)
+            emit_has_signal = True
+
+    unified = bpy.data.materials.new(name=f"{stag}_UnifiedAtlas")
     unified.use_nodes = True
     nt = unified.node_tree
     bsdf = next(n for n in nt.nodes if n.type == "BSDF_PRINCIPLED")
@@ -682,10 +948,13 @@ def bake_single_atlas_for_object(obj: bpy.types.Object, size: int, tag: str) -> 
     ta.image.colorspace_settings.name = "sRGB"
     nt.links.new(ta.outputs["Color"], bsdf.inputs["Base Color"])
 
-    tr = nt.nodes.new("ShaderNodeTexImage")
-    tr.image = bpy.data.images.load(str(r_file))
-    tr.image.colorspace_settings.name = "Non-Color"
-    nt.links.new(tr.outputs["Color"], bsdf.inputs["Roughness"])
+    torm = nt.nodes.new("ShaderNodeTexImage")
+    torm.image = bpy.data.images.load(str(orm_file))
+    torm.image.colorspace_settings.name = "Non-Color"
+    sep = nt.nodes.new("ShaderNodeSeparateColor")
+    nt.links.new(torm.outputs["Color"], sep.inputs["Color"])
+    nt.links.new(sep.outputs["Green"], bsdf.inputs["Roughness"])
+    nt.links.new(sep.outputs["Blue"], bsdf.inputs["Metallic"])
 
     tn = nt.nodes.new("ShaderNodeTexImage")
     tn.image = bpy.data.images.load(str(n_file))
@@ -694,14 +963,27 @@ def bake_single_atlas_for_object(obj: bpy.types.Object, size: int, tag: str) -> 
     nt.links.new(tn.outputs["Color"], nm.inputs["Color"])
     nt.links.new(nm.outputs["Normal"], bsdf.inputs["Normal"])
 
+    if emit_has_signal:
+        te = nt.nodes.new("ShaderNodeTexImage")
+        te.image = bpy.data.images.load(str(e_file))
+        te.image.colorspace_settings.name = "sRGB"
+        em_sock = bsdf.inputs.get("Emission Color") or bsdf.inputs.get("Emission")
+        if em_sock is not None:
+            nt.links.new(te.outputs["Color"], em_sock)
+        estr_sock = bsdf.inputs.get("Emission Strength")
+        if estr_sock is not None:
+            estr_sock.default_value = 1.0
+
     obj.data.materials.clear()
     obj.data.materials.append(unified)
     for poly in obj.data.polygons:
         poly.material_index = 0
-    # Drop old UV maps so glTF exports clean UVAtlas
     for uv in list(obj.data.uv_layers):
         if uv.name != "UVAtlas":
             obj.data.uv_layers.remove(uv)
+    if "UVAtlas" in obj.data.uv_layers:
+        obj.data.uv_layers["UVAtlas"].active = True
+        obj.data.uv_layers["UVAtlas"].active_render = True
 
 
 # ---------------------------------------------------------------------------
@@ -847,6 +1129,10 @@ def normalize_root_to_canon(target_axis: str, target_meters: float) -> Tuple[flo
 
     # Clear Sketchfab parent hierarchy while baking world transforms into vertex coordinates
     for o in meshes:
+        if o.data and o.data.users > 1:
+            o.data = o.data.copy()
+        o.hide_viewport = False
+        o.hide_set(False)
         bpy.context.view_layer.objects.active = o
         o.select_set(True)
         bpy.ops.object.parent_clear(type="CLEAR_KEEP_TRANSFORM")
@@ -975,7 +1261,15 @@ def run_phase_2(args: argparse.Namespace, assets_dir: Path, upscaler: Optional[P
             out_glb = ENV_DIR / f"{tag}.glb"
             if not args.dry_run:
                 export_glb_safe(out_glb, keep_alpha=False)
-                atlas_alb = WORK_DIR / f"{tag}_atlas_albedo.jpg"
+                atlas_alb = WORK_DIR / f"{safe_name(tag, 40)}_atlas_albedo.jpg"
+                if not atlas_alb.exists() and schemes and main_obj and main_obj.data.materials:
+                    # Single-material env mesh: export primary Base Color image so biome skins still generate
+                    mat0 = main_obj.data.materials[0]
+                    if mat0 and mat0.node_tree:
+                        bsdf0 = next((n for n in mat0.node_tree.nodes if n.type == "BSDF_PRINCIPLED"), None)
+                        b_nodes = find_upstream_image_nodes(bsdf0.inputs.get("Base Color")) if bsdf0 else []
+                        if b_nodes and b_nodes[0].image is not None:
+                            save_numpy_image(image_to_numpy(b_nodes[0].image), atlas_alb)
                 if atlas_alb.exists() and schemes:
                     generate_biome_variants(atlas_alb, skins_dir, tag, schemes)
 
@@ -1098,6 +1392,53 @@ def run_phase_5(args: argparse.Namespace, upscaler: Optional[Path], logger: Logg
 # ---------------------------------------------------------------------------
 
 
+def verify_core_glbs(logger: Logger) -> None:
+    """Validate binary glTF 2.0 header, mesh count and skin joint count matching scripts/selftest.mjs."""
+    logger.log("=== POST-RUN VERIFICATION: Core GLB Binary & Rig Integrity ===")
+    specs = [
+        (FOTG_DIR / "mace_windu.glb", 1, 20),
+        (FOTG_DIR / "v-wing.glb", 1, 0),
+        (FOTG_DIR / "atat.glb", 1, 0),
+        (FOTG_DIR / "atst.glb", 1, 0),
+        (FOTG_DIR / "atte.glb", 1, 50),
+        (FOTG_DIR / "hailfire.glb", 1, 0),
+        (FOTG_DIR / "clone_p1_guard.glb", 1, 10),
+        (FOTG_DIR / "clone_p2_guard.glb", 1, 10),
+    ]
+    failures = 0
+    for fpath, min_meshes, min_joints in specs:
+        if not fpath.exists():
+            logger.log(f"  [FAIL] Missing {fpath.relative_to(REPO_ROOT)}")
+            failures += 1
+            continue
+        try:
+            data = fpath.read_bytes()
+            if len(data) < 28:
+                raise ValueError("Truncated GLB")
+            magic = data[0:4]
+            version, total_len, json_len, json_type = struct.unpack("<IIII", data[4:20])
+            if magic != b"glTF" or version != 2 or json_type != 0x4E4F534A or total_len > len(data):
+                raise ValueError(f"Invalid glTF2 header (magic={magic!r}, v={version})")
+            doc = json.loads(data[20 : 20 + json_len].decode("utf-8"))
+            mesh_cnt = len(doc.get("meshes", []))
+            joint_cnt = sum(len(sk.get("joints", [])) for sk in doc.get("skins", []))
+            mb = len(data) / 1048576.0
+            if mesh_cnt < min_meshes or joint_cnt < min_joints:
+                logger.log(
+                    f"  [FAIL] {fpath.relative_to(REPO_ROOT)}: meshes={mesh_cnt} (min {min_meshes}), "
+                    f"joints={joint_cnt} (min {min_joints}), {mb:.2f} MB"
+                )
+                failures += 1
+            else:
+                logger.log(
+                    f"  [PASS] {fpath.relative_to(REPO_ROOT)}: meshes={mesh_cnt}, joints={joint_cnt}, {mb:.2f} MB"
+                )
+        except Exception as exc:
+            logger.log(f"  [FAIL] {fpath.relative_to(REPO_ROOT)}: {exc}")
+            failures += 1
+    logger.log(f"Verification complete: {len(specs) - failures}/{len(specs)} passed")
+
+
 def main() -> int:
     args = parse_args()
     assets_dir = Path(args.assets).resolve()
@@ -1108,8 +1449,8 @@ def main() -> int:
     logger.log(f"Escape Order 42 Overnight Pipeline starting (Blender {bpy.app.version_string})")
     logger.log(f"Repo: {REPO_ROOT}")
     logger.log(f"Raw Assets: {assets_dir} (exists={assets_dir.exists()})")
-    logger.log(f"Phases: {sorted(phases)}, MaxTex={args.max_tex}, DryRun={args.dry_run}")
-    logger.log(f"AI Upscaler: {upscaler if upscaler else 'NumPy/Pillow Lanczos+Unsharp fallback'}")
+    logger.log(f"Phases: {sorted(phases)}, MaxTex={args.max_tex}, DryRun={args.dry_run}, PIL={HAS_PIL}")
+    logger.log(f"AI Upscaler: {upscaler if upscaler else 'Pillow Lanczos+Unsharp fallback' if HAS_PIL else 'NumPy fallback'}")
 
     WORK_DIR.mkdir(parents=True, exist_ok=True)
     start_all = time.time()
@@ -1125,6 +1466,7 @@ def main() -> int:
             run_phase_4(args, assets_dir, upscaler, logger)
         if 5 in phases:
             run_phase_5(args, upscaler, logger)
+        verify_core_glbs(logger)
     except Exception:
         logger.log("FATAL EXCEPTION:\n" + traceback.format_exc())
 
