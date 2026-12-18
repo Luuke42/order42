@@ -42,17 +42,17 @@ jobs:
         run: |
           npm ci --no-audit --no-fund || npm install --no-audit --no-fund
 
-      - name: Compute & stamp deterministic SemVer into Tauri & Web configs
+      - name: Compute & stamp unified SemVer into Tauri & Web configs
         id: ver
         shell: bash
         run: |
-          BASE_MM=$(node -p "require('./package.json').version.split('.').slice(0,2).join('.')")
+          CLEAN_VER=$(node -p "require('./package.json').version.trim().replace(/^v/i, '').replace(/[a-z]+$/i, '')")
           COMMIT_COUNT=$(git rev-list --count HEAD)
-          TAG="v${BASE_MM}.${COMMIT_COUNT}"
+          TAG="v${CLEAN_VER}"
           if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
             TAG="${{ github.ref_name }}"
+            CLEAN_VER=$(echo "${TAG}" | sed -E 's/^[vV]//; s/[a-zA-Z]+$//')
           fi
-          CLEAN_VER="${TAG#v}"
           node -e "
             const fs = require('fs');
             const v = '${CLEAN_VER}';
@@ -97,6 +97,8 @@ jobs:
           {
             "name": "Escape Order 42",
             "version": "${{ steps.ver.outputs.version }}",
+            "displayVersion": "v${{ steps.ver.outputs.version }}p",
+            "platform": "pc",
             "tag": "${{ steps.ver.outputs.tag }}",
             "versionCode": ${{ steps.ver.outputs.code }},
             "apk": "Escape-Order-42.apk",
@@ -125,7 +127,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.ver.outputs.tag }}
         run: |
-          NOTES="Automated release for Escape Order 42 (${TAG}). Includes dedicated PC Discrete-GPU Optimized Windows Edition (Escape-Order-42-PC.exe / Escape-Order-42.exe / Escape-Order-42-Setup.exe) and Android (Escape-Order-42.apk) with automatic in-menu updates."
+          NOTES="Automated release for Escape Order 42 (${TAG} -- PC ${TAG}p, Android ${TAG}a, Web ${TAG}w). Includes dedicated PC Discrete-GPU Optimized Windows Edition (Escape-Order-42-PC.exe / Escape-Order-42.exe / Escape-Order-42-Setup.exe) and Android (Escape-Order-42.apk) with automatic in-menu updates."
           FILES=(
             "win-release/Escape-Order-42.exe"
             "win-release/Escape-Order-42-PC.exe"

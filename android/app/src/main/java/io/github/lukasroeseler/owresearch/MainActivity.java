@@ -415,6 +415,11 @@ public class MainActivity extends Activity {
         public void installWebUpdate(final String bundleUrl, final String version) {
             if (updating) return;
             updating = true;
+            final String cleanVer = (version == null ? "" : version)
+                    .trim()
+                    .replaceFirst("^[vV]", "")
+                    .replaceFirst("[a-zA-Z]+$", "");
+            final String dispVer = "v" + cleanVer + "a";
             emitUpdateProgress(2, "Connecting to GitHub Releases...", "downloading", "");
 
             new Thread(() -> {
@@ -426,7 +431,7 @@ public class MainActivity extends Activity {
                     HttpURLConnection conn = null;
                     try {
                         if (attempt > 1) {
-                            emitUpdateProgress(3, "Retrying download (attempt 2)...", "downloading", "");
+                            emitUpdateProgress(3, "Retrying download " + dispVer + " (attempt 2)...", "downloading", "");
                         }
                         conn = openFollowingRedirects(bundleUrl, 20000, 180000, "GET");
                         int code = conn.getResponseCode();
@@ -452,14 +457,14 @@ public class MainActivity extends Activity {
                                             : 45;
                                     String mb = String.format("%.1f MB", downloaded / (1024.0 * 1024.0));
                                     String msg = totalBytes > 0
-                                            ? ("Downloading v" + version + "... " + pct + "%")
-                                            : ("Downloading v" + version + "... " + mb);
+                                            ? ("Downloading " + dispVer + "... " + pct + "%")
+                                            : ("Downloading " + dispVer + "... " + mb);
                                     emitUpdateProgress(pct, msg, "downloading", "");
                                 }
                             }
                         }
 
-                        emitUpdateProgress(93, "Extracting update v" + version + "...", "installing", "");
+                        emitUpdateProgress(93, "Extracting update " + dispVer + "...", "installing", "");
                         deleteRecursive(stagingDir);
                         stagingDir.mkdirs();
                         unzipSafely(zipFile, stagingDir);
@@ -493,18 +498,17 @@ public class MainActivity extends Activity {
                                 }
                             }
                         }
-                        writeTextFile(otaVersionFile, version.replaceFirst("^[vV]", ""));
+                        writeTextFile(otaVersionFile, cleanVer);
                         deleteRecursive(stagingDir);
 
-                        emitUpdateProgress(100, "Reloading Escape Order 42 v" + version + "...", "restarting", "");
+                        emitUpdateProgress(100, "Reloading Escape Order 42 " + dispVer + "...", "restarting", "");
                         runOnUiThread(() -> {
                             Toast.makeText(
                                     MainActivity.this,
-                                    "Updated Escape Order 42 to v" + version,
+                                    "Updated Escape Order 42 to " + dispVer,
                                     Toast.LENGTH_SHORT
                             ).show();
                             webView.clearCache(true);
-                            String cleanVer = version.replaceFirst("^[vV]", "");
                             webView.loadUrl(OTA_URL + "?v=" + Uri.encode(cleanVer) + "&t=" + System.currentTimeMillis());
                         });
                         lastErr = null;

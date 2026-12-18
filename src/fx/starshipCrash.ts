@@ -190,12 +190,14 @@ function getArchetype(variant: ShipVariant): CrashArchetype {
     case 'awing':
     case 'vwing':
     case 'delta7':
+    case 'delta7b':
     case 'eta2_anakin':
     case 'eta2_obiwan':
     case 'eta2_ahsoka':
     case 'eta2_mace':
     case 'eta2_mustafar':
     case 'eta2_utapau':
+    case 'eta2_yoda':
     case 'cloud_car':
     case 'snowspeeder':
     case 'nantex':
@@ -252,6 +254,8 @@ function getEngineFireOffset(variant: ShipVariant, side: number): THREE.Vector3 
       return new THREE.Vector3(0, 0.45, -3.85);
     case 'delta7':
       return new THREE.Vector3(s * 0.66, -0.22, -3.18);
+    case 'delta7b':
+      return new THREE.Vector3(s * 0.27, 0.02, -3.55);
     case 'eta2_anakin':
     case 'eta2_obiwan':
     case 'eta2_ahsoka':
@@ -259,6 +263,8 @@ function getEngineFireOffset(variant: ShipVariant, side: number): THREE.Vector3 
     case 'eta2_mustafar':
     case 'eta2_utapau':
       return new THREE.Vector3(s * 0.42, -0.09, -4.05);
+    case 'eta2_yoda':
+      return new THREE.Vector3(s * 0.41, -0.51, -2.27);
     case 'ewing':
       return new THREE.Vector3(s * 2.9, -0.85, -2.75);
     case 'z95':
@@ -332,6 +338,8 @@ function getPlaneCutSpec(variant: ShipVariant, preferProcedural: boolean): { axi
       return { axis: 'x', threshold: 1.15 };
     case 'delta7':
       return { axis: 'x', threshold: 1.35 };
+    case 'delta7b':
+      return { axis: 'x', threshold: 1.25 };
     case 'eta2_anakin':
     case 'eta2_obiwan':
     case 'eta2_ahsoka':
@@ -339,6 +347,8 @@ function getPlaneCutSpec(variant: ShipVariant, preferProcedural: boolean): { axi
     case 'eta2_mustafar':
     case 'eta2_utapau':
       return { axis: 'x', threshold: 1.65 };
+    case 'eta2_yoda':
+      return { axis: 'x', threshold: 1.30 };
     case 'bwing':
       return { axis: 'y', threshold: -3.20 };
     case 'uwing':

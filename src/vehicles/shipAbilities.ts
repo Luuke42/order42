@@ -329,6 +329,10 @@ export const SHIP_ABILITY_LOADOUTS: Record<ShipVariant, ShipAbilityLoadout> = {
     slot1: slot('jedi_focus', 'Force Reflexes', 'Reflex'),
     slot2: slot('force_lightning', 'Force Lightning', 'Force Arc'),
   },
+  delta7b: {
+    slot1: slot('jedi_focus', 'Force Reflexes', 'Reflex'),
+    slot2: slot('force_lightning', 'Force Lightning', 'Force Arc'),
+  },
   eta2_anakin: {
     slot1: slot('afterburner', 'Radiator Boost', 'Boost'),
     slot2: slot('force_lightning', 'Force Lightning', 'Force Arc'),
@@ -352,6 +356,10 @@ export const SHIP_ABILITY_LOADOUTS: Record<ShipVariant, ShipAbilityLoadout> = {
   eta2_utapau: {
     slot1: slot('afterburner', 'Radiator Boost', 'Boost'),
     slot2: slot('astromech_repair', 'R4-G9 Repair', 'R4 Repair', 12.5),
+  },
+  eta2_yoda: {
+    slot1: slot('jedi_focus', 'Grand Master Reflex', 'Reflex'),
+    slot2: slot('astromech_repair', 'R2-D2 Repair', 'R2 Repair', 11.5),
   },
 
   // --- Separatist Alliance / CIS (Clone Wars) ---

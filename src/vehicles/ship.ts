@@ -28,7 +28,6 @@ import {
   attachVultureWalkerStance,
   buildFotgFighterMesh,
   type FiresprayLivery,
-  tintObjectToTpmBrown,
   type VultureStanceRig,
   CANON_SHIP_GLB_SCALE,
   CANON_SHIP_HIT_RADIUS,
@@ -84,12 +83,14 @@ export type ShipVariant =
   | 'z95'
   | 'n1'
   | 'delta7'
+  | 'delta7b'
   | 'eta2_anakin'
   | 'eta2_obiwan'
   | 'eta2_ahsoka'
   | 'eta2_mace'
   | 'eta2_mustafar'
   | 'eta2_utapau'
+  | 'eta2_yoda'
   | 'vulture'
   | 'vulture_tpm'
   | 'tridroid'
@@ -257,6 +258,13 @@ export const SHIP_SPECS: Record<ShipVariant, ShipSpec> = {
     fireCD: 0.076, heatPerShot: 0.036, laserColor: 0x48ff72, laserDmg: 12.5, missileCD: 2.1,
     camDist: 9.2, camHeight: 2.35,
   },
+  delta7b: {
+    name: "Anakin's Delta-7B Aethersprite",
+    cruiseMin: 21, cruiseSpan: 165, boostSpeed: 294, agility: 1.78, rollSpeed: 4.55,
+    maxShields: 118, shieldRegen: 20, maxHull: 110,
+    fireCD: 0.072, heatPerShot: 0.035, laserColor: 0x48ff72, laserDmg: 13, missileCD: 2.0,
+    camDist: 9.0, camHeight: 2.30,
+  },
   eta2_anakin: {
     name: "Anakin's Eta-2 Interceptor",
     cruiseMin: 22, cruiseSpan: 169, boostSpeed: 298, agility: 1.86, rollSpeed: 4.85,
@@ -298,6 +306,13 @@ export const SHIP_SPECS: Record<ShipVariant, ShipSpec> = {
     maxShields: 124, shieldRegen: 21, maxHull: 116,
     fireCD: 0.073, heatPerShot: 0.034, laserColor: 0x48ff72, laserDmg: 13, missileCD: 2.0,
     camDist: 7.5, camHeight: 2.05,
+  },
+  eta2_yoda: {
+    name: "Yoda's Custom Eta-2 Starfighter",
+    cruiseMin: 22, cruiseSpan: 168, boostSpeed: 296, agility: 2.02, rollSpeed: 5.20,
+    maxShields: 132, shieldRegen: 23, maxHull: 108,
+    fireCD: 0.068, heatPerShot: 0.032, laserColor: 0x3cff68, laserDmg: 13.5, missileCD: 1.85,
+    camDist: 7.0, camHeight: 1.95,
   },
   vulture: {
     name: 'CIS Vulture Droid',
@@ -895,7 +910,7 @@ export class Ship {
     const fotgBuilt = buildFotgFighterMesh(variant);
     const built =
       fotgBuilt ?? (
-        variant === 'awing' || variant === 'vwing' || variant === 'n1' || variant === 'ewing' || variant === 'cloud_car' || variant === 'snowspeeder' || variant === 'v19' || variant === 'delta7' || variant === 'eta2_anakin' || variant === 'eta2_obiwan' || variant === 'eta2_ahsoka' || variant === 'eta2_mace' || variant === 'eta2_mustafar' || variant === 'eta2_utapau' ? buildAWingMesh() :
+        variant === 'awing' || variant === 'vwing' || variant === 'n1' || variant === 'ewing' || variant === 'cloud_car' || variant === 'snowspeeder' || variant === 'v19' || variant === 'delta7' || variant === 'delta7b' || variant === 'eta2_anakin' || variant === 'eta2_obiwan' || variant === 'eta2_ahsoka' || variant === 'eta2_mace' || variant === 'eta2_mustafar' || variant === 'eta2_utapau' || variant === 'eta2_yoda' ? buildAWingMesh() :
         variant === 'tie_fighter' || variant === 'tie_interceptor' || variant === 'tie_phantom' || variant === 'vulture' || variant === 'vulture_tpm' || variant === 'tridroid' ? buildTieInterceptorMesh({ eliteStripe: false }) :
         variant === 'ywing' || variant === 'uwing' || variant === 'bwing' || variant === 'yt1300' || variant === 'ravenclaw' || variant === 'firespray' || variant === 'laat' ? buildYWingMesh() :
         variant === 'tie_bomber' || variant === 'lambda' ? buildTieBomberMesh() :
@@ -932,11 +947,7 @@ export class Ship {
     this.gearHeight = built.gearHeight;
     if ((variant === 'vulture' || variant === 'vulture_tpm') && fotgBuilt && this.model.children[0]) {
       this.vultureStance = attachVultureWalkerStance(this.model, this.model.children[0], this.gearHeight);
-      if (variant === 'vulture_tpm') {
-        const ws = this.model.getObjectByName('VultureWalkerStance');
-        if (ws) tintObjectToTpmBrown(ws);
-      }
-      this.vultureStance?.setStance(1);
+      this.vultureStance?.setStance(1, 0);
     }
     this.baseGlowHex = built.baseGlowHex;
     this.boostGlowHex = built.boostGlowHex;
@@ -1673,11 +1684,27 @@ export class Ship {
   }
 
   tryLand(): boolean {
-    if (this.game.assault?.active || this.game.nonnah?.active || this.game.sullust?.active || this.game.corellia?.active || this.game.kile2?.active || this.game.jediStarfighter?.active) {
-      this.game.hud.toast('Stay airborne - mission in progress', '#70e8ff');
+    const assaultHg = this.game.assault?.active ? this.game.assault.getHangarAt(this.pos) : null;
+    if (!assaultHg && (this.game.assault?.active || this.game.nonnah?.active || this.game.sullust?.active || this.game.corellia?.active || this.game.kile2?.active || this.game.jediStarfighter?.active)) {
+      this.game.hud.toast(
+        this.game.assault?.active && this.game.assault.mapId === 'naboo'
+          ? 'Fly inside the Lucrehulk Bow Hangar Ring to land'
+          : 'Stay airborne - mission in progress',
+        '#70e8ff',
+      );
       return false;
     }
     if (this.state !== 'flying') return false;
+    if (assaultHg) {
+      if (this.speed < 96 && this.pos.y - assaultHg.floorY < 85) {
+        this.state = 'landing'; this.stateT = 0;
+        this.boosting = false;
+        this.game.hud.toast(`Landing in ${assaultHg.shipName}...`, '#8ceeff');
+        return true;
+      }
+      this.game.hud.toast('Slow down or descend closer to the hangar deck to land', '#ffb060');
+      return false;
+    }
     if (this.game.isInSphericalMode()) {
       const dom = resolveDominantSphericalBody(this.pos, this.game.activeSphericalBodies);
       if (dom && this.speed < 96 && dom.walkableAlt < 68 && (!dom.body.isWaterAt(dom.up) || dom.body.oceanRadius === 0)) {
@@ -1857,7 +1884,7 @@ export class Ship {
           this.sync();
           return;
         }
-        const hg = game.space?.getHangarAt(this.pos);
+        const hg = game.space?.getHangarAt(this.pos) ?? (game.assault?.active ? game.assault.getHangarAt(this.pos) : null);
         if (hg) {
           // Smooth low-hover hangar bay launch so ships glide cleanly out the hangar mouth instead of hitting the ceiling!
           const hoverY = hg.floorY + this.gearHeight + 2.8;
@@ -1901,6 +1928,19 @@ export class Ship {
           return;
         }
         this.levelOut(h, 3);
+        const assaultHg = game.assault?.active ? game.assault.getHangarAt(this.pos) : null;
+        if (assaultHg) {
+          const target = assaultHg.floorY + this.gearHeight;
+          this.pos.y = Math.max(target, this.pos.y - Math.max(3.5, (this.pos.y - target) * 1.6) * h);
+          if (this.pos.y <= target + 0.04 && this.speed < 2.2) {
+            this.state = 'landed'; this.speed = 0;
+            if (this.occupied) inp.rumble(110, 0.22, 0.35);
+            game.hud.toast('Landed in Lucrehulk Hangar - press F to exit | Space to lift off', '#7ef4ff');
+            game.research.log('ship_landed', {});
+          }
+          this.sync();
+          return;
+        }
         const g = game.phys.ground(this.pos.x, this.pos.z, this.pos.y + 1, _g);
         const target = g.h + this.gearHeight;
         this.pos.y = Math.max(target, this.pos.y - Math.max(2, (this.pos.y - target) * 1.2) * h);
@@ -2129,10 +2169,16 @@ export class Ship {
         if (this.occupied && Math.random() < 0.01) game.hud.toast('Leaving the area - turning back', '#ffb060');
       }
       // crashes (terrain/structures, or grazing a capital ship hull in orbit / assault)
-      const floor = game.phys.floorAt(this.pos.x, this.pos.z, this.pos.y + 4);
-      const isKaminoSkim = !!(game.assault?.active && game.assault.mapId === 'kamino');
-      const crashMargin = isKaminoSkim ? 0.35 : 1.8;
-      if (this.pos.y < floor + crashMargin || game.phys.insideOBB(this.pos, 1.0)) { this.hull = 0; this.destroy(); return; }
+      const assaultHg = game.assault?.active ? game.assault.getHangarAt(this.pos) : null;
+      if (assaultHg) {
+        const deckSafeY = assaultHg.floorY + this.gearHeight + 0.25;
+        if (this.pos.y < deckSafeY) this.pos.y = deckSafeY;
+      } else {
+        const floor = game.phys.floorAt(this.pos.x, this.pos.z, this.pos.y + 4);
+        const isKaminoSkim = !!(game.assault?.active && game.assault.mapId === 'kamino');
+        const crashMargin = isKaminoSkim ? 0.35 : 1.8;
+        if (this.pos.y < floor + crashMargin || game.phys.insideOBB(this.pos, 1.0)) { this.hull = 0; this.destroy(); return; }
+      }
     }
     const hullCollR = clamp((CANON_SHIP_HIT_RADIUS[this.variant] ?? 6.2) * 0.48, 2.3, 5.4);
     if (game.assault?.active) {
@@ -2344,7 +2390,7 @@ export class Ship {
       this.game.audio.tieLaser();
     } else if (this.variant === 'ywing' || this.variant === 'uwing' || this.variant === 'bwing' || this.variant === 'yt1300' || this.variant === 'lambda' || this.variant === 'cis_shuttle' || this.variant === 'hyena' || this.variant === 'arc170' || this.variant === 'firespray' || this.variant === 'laat') {
       this.game.audio.heavyLaser();
-    } else if ((this.variant === 'awing' || this.variant === 'vwing' || this.variant === 'v19' || this.variant === 'n1' || this.variant === 'ewing' || this.variant === 'cloud_car' || this.variant === 'delta7' || this.variant === 'eta2_anakin' || this.variant === 'eta2_obiwan' || this.variant === 'eta2_ahsoka' || this.variant === 'eta2_mace' || this.variant === 'eta2_mustafar' || this.variant === 'eta2_utapau') && extA.awingLaser) {
+    } else if ((this.variant === 'awing' || this.variant === 'vwing' || this.variant === 'v19' || this.variant === 'n1' || this.variant === 'ewing' || this.variant === 'cloud_car' || this.variant === 'delta7' || this.variant === 'delta7b' || this.variant === 'eta2_anakin' || this.variant === 'eta2_obiwan' || this.variant === 'eta2_ahsoka' || this.variant === 'eta2_mace' || this.variant === 'eta2_mustafar' || this.variant === 'eta2_utapau' || this.variant === 'eta2_yoda') && extA.awingLaser) {
       extA.awingLaser();
     } else {
       this.game.audio.xwingLaser();
@@ -3698,19 +3744,18 @@ export class Ship {
 
     if (this.airbrakeL && this.airbrakeR) this.animateSpeederSurfaces(dt);
 
-    // Vulture Droid: stand up on the four wing-legs once landed, fold back into flight wings on takeoff
+    // Vulture Droid: unfold wings smoothly into four crossed-X walker legs on approach/landing, fold back on takeoff
     if (this.vultureStance) {
-      const wantStand = this.state === 'landed' || (this.state === 'landing' && this.stateT > 0.6) ? 1 : 0;
-      // Constant-rate blend (eased inside setStance): ~0.85 s to unfold onto the legs, ~0.65 s to fold for lift-off
+      const wantStand = this.state === 'landed' || this.state === 'landing' ? 1 : 0;
       if (dt > 0) {
-        const stanceStep = dt / (wantStand ? 0.85 : 0.65);
+        const stanceStep = dt / (wantStand ? 1.15 : 0.80);
         this.vultureStanceK = wantStand
           ? Math.min(1, this.vultureStanceK + stanceStep)
           : Math.max(0, this.vultureStanceK - stanceStep);
       } else {
         this.vultureStanceK = wantStand;
       }
-      this.vultureStance.setStance(this.vultureStanceK);
+      this.vultureStance.setStance(this.vultureStanceK, this.game.time);
     }
 
     // Smoothly animate rotating Canon Astromech Droid Dome (R2-D2, R4-P17, R7-A7, R8-B7, R5)
@@ -3920,6 +3965,9 @@ export class Ship {
             p.scale.set(isBarP ? 1 : plumeRad, plumeRad, plumeLen);
           }
         }
+      }
+      if (this.vultureStance && this.vultureStanceK > 0.35) {
+        for (const p of this.plumes) p.visible = false;
       }
 
       // Progressive Diegetic Hull Damage VFX: volumetric smoke, active turbine fire, electrical sparks & sputter shudder
@@ -4154,7 +4202,7 @@ export class Ship {
         if (
           !this.isSecondaryPlayer &&
           this.state === 'flying' &&
-          (this.variant === 'delta7' || this.variant === 'eta2_anakin' || this.variant === 'eta2_obiwan' || this.variant === 'eta2_ahsoka' || this.variant === 'eta2_mace' || this.variant === 'eta2_mustafar' || this.variant === 'eta2_utapau')
+          (this.variant === 'delta7' || this.variant === 'delta7b' || this.variant === 'eta2_anakin' || this.variant === 'eta2_obiwan' || this.variant === 'eta2_ahsoka' || this.variant === 'eta2_mace' || this.variant === 'eta2_mustafar' || this.variant === 'eta2_utapau' || this.variant === 'eta2_yoda')
         ) {
           this.astromechChirpCD -= dt;
           if (this.astromechChirpCD <= 0) {

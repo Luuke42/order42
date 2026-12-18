@@ -4,6 +4,7 @@ import { clamp, lerp, mulberry32, smoothstep } from '../core/math';
 import { addInkOutline, toonMat } from '../core/toon';
 import { buildAWingMesh, buildRogueLiteFighterMesh, buildTieInterceptorMesh } from '../entities/shipMeshes';
 import { buildFotgFighterMesh } from '../entities/fotgModels';
+import { applyPbrSurface } from '../world/pbrMaterials';
 import type { ForceProp } from '../world/builders';
 import type { OBB } from '../world/physics';
 import { Ship } from '../vehicles/ship';
@@ -3068,11 +3069,15 @@ export class Order66Mission {
     const city = new THREE.Group();
     this.group.add(city);
 
-    const obsidianRoadM = new THREE.MeshStandardMaterial({
-      color: 0x0e121b,
-      roughness: 0.14,
-      metalness: 0.58,
-    });
+    const obsidianRoadM = applyPbrSurface(
+      new THREE.MeshStandardMaterial({
+        color: 0x0e121b,
+        roughness: 0.14,
+        metalness: 0.58,
+      }),
+      'sithObsidian',
+      { repeatX: 4, repeatY: 16 },
+    );
     const sidewalkM = toonMat(0x1b2130);
     const towerDarkM = toonMat(0x141824);
     const towerMidM = toonMat(0x1e2536);

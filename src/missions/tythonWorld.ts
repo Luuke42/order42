@@ -5,7 +5,17 @@ import { PAD } from '../core/input';
 import type { MusicTrack } from '../core/audio';
 import { loadSaberConfig, saveSaberConfig } from '../core/saberConfig';
 import { assetUrl } from '../core/assetUrl';
-import { buildFotgFighterMesh, cloneFotgModel, computeParkedShipBounds, loadFotgModel, protectCustomShaderMaterial } from '../entities/fotgModels';
+import {
+  attachCapitalEngineGlows,
+  buildFotgFighterMesh,
+  cloneFotgModel,
+  computeParkedShipBounds,
+  loadFotgModel,
+  preloadFotgForMap,
+  protectCustomShaderMaterial,
+  type FotgModelKey,
+} from '../entities/fotgModels';
+import { cloneEnvKit, preloadEnvKitsForMap, type EnvKitKey, type EnvSkinKey } from '../world/envPhotogrammetry';
 import { createAtAtRig, type AtAtRigController } from '../entities/vehicleRig';
 import { buildRogueLiteFighterMesh } from '../entities/shipMeshes';
 import {
@@ -31,6 +41,8 @@ import { GlowingBolt } from '../fx/lightning';
 import { openDialogue, isDialogueOpen, type DialogueTree } from '../ui/dialogue';
 import { Ship, type LockableTarget, type ShipVariant } from '../vehicles/ship';
 import { Podracer, SpeederBike } from '../vehicles/hover';
+import { clonePodracerParts, loadPodracerModel } from '../entities/podracerModels';
+import { createPbrMaterial, createSoftGlowSprite } from '../world/pbrMaterials';
 import type { ForceProp } from '../world/builders';
 import type { OBB } from '../world/physics';
 import type { SphericalObstacle } from '../player/player';
@@ -38,8 +50,11 @@ import {
   ALL_TYTHON_SPHERE_POIS,
   ASHLA_SPHERE_BODY,
   POI_ATAT_CLIFF,
+  POI_CRYSTAL_ARCH,
   POI_FIRST_TEMPLE,
+  POI_HIGHLAND_VILLAGE,
   POI_HOME,
+  POI_LAAT_CRASH,
   POI_LIGHTHOUSE,
   POI_MONOLITH,
   POI_PODRACE_START,
@@ -49,8 +64,11 @@ import {
   POI_SITH_TEMPLE,
   POI_SPACEPORTS,
   POI_STONE_CIRCLE,
+  POI_SUNKEN_AQUEDUCT,
   POI_TOWNS,
   POI_VENATOR_WRECK,
+  POI_WATCHTOWER_CITADEL,
+  POI_WATERFALL_SHRINE,
   POI_WHILLS_TEMPLE,
   REBEL_BASE_PAD_OFFSETS,
   TYTHON_ASHLA_CENTER,
@@ -61,6 +79,7 @@ import {
   TYTHON_SPHERE_BODY,
   TYTHON_SPHERE_CENTER,
   TYTHON_SPHERE_RADIUS,
+  TYTHON_SPHERE_RIVERS,
   TYTHON_SPHERICAL_BODIES,
   alignGroupToSphere,
   greatCircleArcMeters,
@@ -82,12 +101,16 @@ import {
   buildCubeSphereGeometry,
   buildTythonHeightField,
   buildTythonScrubBushes,
+  buildTythonSphericalRivers,
   buildTythonSphericalSeaStacks,
   buildTythonTrees,
   buildTythonWbwBanner,
   createAshlaSphereMesh,
   createSphericalTythonFoliage,
+  createTythonAncientMarbleMaterial,
   createTythonAtmosphereShell,
+  createTythonCarvedObsidianMaterial,
+  createTythonKyberCrystalMaterial,
   createTythonSharedUniforms,
   createTythonSky,
   createTythonSphericalCloudDeck,
@@ -161,6 +184,12 @@ export const TYTHON_VENATOR_WRECK_POS = surfacePos(TYTHON_SPHERE_BODY, POI_VENAT
 export const TYTHON_RELAY_SPIRE_POS = surfacePos(TYTHON_SPHERE_BODY, POI_RELAY_SPIRE.dir);
 export const TYTHON_LIGHTHOUSE_POS = surfacePos(TYTHON_SPHERE_BODY, POI_LIGHTHOUSE.dir);
 export const TYTHON_STONE_CIRCLE_POS = surfacePos(TYTHON_SPHERE_BODY, POI_STONE_CIRCLE.dir);
+export const TYTHON_WATERFALL_SHRINE_POS = surfacePos(TYTHON_SPHERE_BODY, POI_WATERFALL_SHRINE.dir);
+export const TYTHON_SUNKEN_AQUEDUCT_POS = surfacePos(TYTHON_SPHERE_BODY, POI_SUNKEN_AQUEDUCT.dir);
+export const TYTHON_LAAT_CRASH_POS = surfacePos(TYTHON_SPHERE_BODY, POI_LAAT_CRASH.dir);
+export const TYTHON_CRYSTAL_ARCH_POS = surfacePos(TYTHON_SPHERE_BODY, POI_CRYSTAL_ARCH.dir);
+export const TYTHON_WATCHTOWER_CITADEL_POS = surfacePos(TYTHON_SPHERE_BODY, POI_WATCHTOWER_CITADEL.dir);
+export const TYTHON_HIGHLAND_VILLAGE_POS = surfacePos(TYTHON_SPHERE_BODY, POI_HIGHLAND_VILLAGE.dir);
 
 // Rebel Base starfighter unlock order (canon progression across Clone Wars -> Rebel Alliance)
 const REBEL_BASE_FLEET: readonly {
@@ -272,6 +301,30 @@ const MINOR_ECHO_REWARDS: Record<string, { title: string; color: string }> = {
   stone_circle: {
     title: 'FORCE ECHO [STONES]: Je-daii balance resonates! Workbench Emerald Harmony Crystal & +2 Resolve unlocked!',
     color: '#78ffa8',
+  },
+  waterfall_shrine: {
+    title: 'FORCE ECHO [FALLS]: Stillness in rushing water felt! Workbench Aqua Flow Emitter & +2 Resolve unlocked!',
+    color: '#6af2ff',
+  },
+  sunken_aqueduct: {
+    title: 'FORCE ECHO [AQUEDUCT]: Old Republic masonry traced! +2 Resolve & full Force restored!',
+    color: '#ffd878',
+  },
+  laat_crash: {
+    title: 'FORCE ECHO [LAAT/i]: Clone pilot logs recovered! +2 Resolve & Shield Surge restored!',
+    color: '#8ceeff',
+  },
+  crystal_arch: {
+    title: 'FORCE ECHO [KYBER ARCH]: Resonance crystal attuned! Workbench Kyber Focus & +2 Resolve unlocked!',
+    color: '#82ffb4',
+  },
+  watchtower_citadel: {
+    title: 'FORCE ECHO [WATCHTOWER]: Ancient Ranger overlook claimed! +2 Resolve & Force restored!',
+    color: '#ffe088',
+  },
+  highland_village: {
+    title: 'FORCE ECHO [TYTHOS]: Pilgrim shelter blessed! +2 Resolve & Full Vitality restored!',
+    color: '#ffb470',
   },
   ashla_moon: {
     title: 'FORCE ECHO [ASHLA]: Moon Obelisk awakened! Workbench Ashla White Focus & Full Force restored!',
@@ -980,7 +1033,7 @@ class TythonGroundUnit implements TythonAgent {
         if (this.attackState === 'idle') {
           syncEnemyGlintSprites(this.blueGlintSpr, this.redGlintSpr, null, 0, t);
           if (flatDist > 3.1) {
-            const spd = this.role === 'eleventh_sister' ? 5.6 : 4.8;
+            const spd = this.role === 'eleventh_sister' ? 4.4 : 3.8;
             this.pos.addScaledVector(_vTang, (spd * dt) / Math.max(0.01, flatDist));
             snapPosToTythonWalkable(this.pos);
             pose = 'walk';
@@ -998,8 +1051,8 @@ class TythonGroundUnit implements TythonAgent {
           }
         } else if (this.attackState === 'windup') {
           const windDur = this.tutorialHoldBack
-            ? (this.attackUnblockable ? 0.88 : 0.78)
-            : (this.attackUnblockable ? 0.72 : 0.58);
+            ? (this.attackUnblockable ? 1.02 : 0.88)
+            : (this.attackUnblockable ? 0.84 : 0.68);
           this.attackT += dt;
           const prog = clamp(this.attackT / windDur, 0, 1);
           const timeToImpact = Math.max(0, windDur - this.attackT);
@@ -1027,7 +1080,7 @@ class TythonGroundUnit implements TythonAgent {
           this.attackT += dt;
           syncEnemyGlintSprites(this.blueGlintSpr, this.redGlintSpr, null, 0, t);
           pose = this.attackPoseKind === 'top' ? 'attack_top' : this.attackPoseKind === 'left' ? 'attack_left' : 'attack_right';
-          if (!this.strikeApplied && this.attackT >= 0.06) {
+          if (!this.strikeApplied && this.attackT >= 0.10) {
             this.strikeApplied = true;
             this.attackTelegraph = null;
             if (flatDist < 3.7 && p.mode === 'foot') {
@@ -1049,7 +1102,7 @@ class TythonGroundUnit implements TythonAgent {
               }
             }
           }
-          if (this.attackT >= 0.34) {
+          if (this.attackT >= 0.42) {
             this.attackState = 'recover';
             this.attackT = 0;
           }
@@ -1057,15 +1110,15 @@ class TythonGroundUnit implements TythonAgent {
           this.attackT += dt;
           syncEnemyGlintSprites(this.blueGlintSpr, this.redGlintSpr, null, 0, t);
           pose = 'parry';
-          if (this.attackT >= 0.45) {
+          if (this.attackT >= 0.56) {
             this.attackState = 'idle';
-            this.fireCD = this.tutorialHoldBack ? 1.35 : 0.95;
+            this.fireCD = this.tutorialHoldBack ? 1.45 : 1.05;
           }
         }
       } else {
         // Ranged Scout Trooper / B1 / B2 Battle Droid AI
         if (flatDist > 22) {
-          const spd = this.role === 'scout' ? 4.4 : 3.2;
+          const spd = this.role === 'scout' ? 3.5 : 2.6;
           this.pos.addScaledVector(_vTang, (spd * dt) / Math.max(0.01, flatDist));
           snapPosToTythonWalkable(this.pos);
           pose = 'walk';
@@ -1105,7 +1158,24 @@ class TythonGroundUnit implements TythonAgent {
 
     alignGroupToSphere(this.group, TYTHON_SPHERE_CENTER, this.pos, this.yaw);
     if (distSq <= 95 * 95 || ((this.poseFrameToggle++ & 1) === 0)) {
-      this.skin.syncPose(t, pose, dt);
+      let attackPhase: 'windup' | 'strike' | 'recover' | null = null;
+      let attackProgress = 0;
+      if (this.attackState === 'windup') {
+        const wDur = this.tutorialHoldBack ? (this.attackUnblockable ? 1.02 : 0.88) : (this.attackUnblockable ? 0.84 : 0.68);
+        attackPhase = 'windup';
+        attackProgress = clamp(this.attackT / Math.max(0.01, wDur), 0, 1);
+      } else if (this.attackState === 'strike') {
+        attackPhase = 'strike';
+        attackProgress = clamp(this.attackT / 0.42, 0, 1);
+      } else if (this.attackState === 'recover') {
+        attackPhase = 'recover';
+        attackProgress = clamp(this.attackT / 0.56, 0, 1);
+      }
+      this.skin.syncPose(t, pose, dt, {
+        attackPhase,
+        attackProgress,
+        moveSpeed01: pose === 'walk' ? 0.85 : 0,
+      });
     }
   }
 }
@@ -1714,7 +1784,7 @@ class DarthJarJarBossUnit implements TythonAgent {
       syncEnemyGlintSprites(this.blueGlintSpr, this.redGlintSpr, null, 0, t);
     } else if (!p.dead && p.mode === 'foot') {
       if (this.attackState === 'leap_up') {
-        const leapDur = 0.78;
+        const leapDur = 0.92;
         this.attackT += dt;
         const u = clamp(this.attackT / leapDur, 0, 1);
         const timeToImpact = Math.max(0, leapDur - this.attackT);
@@ -1748,9 +1818,9 @@ class DarthJarJarBossUnit implements TythonAgent {
       } else if (this.attackState === 'leap_slam') {
         this.attackT += dt;
         pose = 'attack_top';
-        if (this.attackT >= 0.42) {
+        if (this.attackT >= 0.52) {
           this.attackState = 'idle';
-          this.actionCD = 0.75;
+          this.actionCD = 0.85;
         }
       } else if (this.attackState === 'idle') {
         syncEnemyGlintSprites(this.blueGlintSpr, this.redGlintSpr, null, 0, t);
@@ -1775,13 +1845,13 @@ class DarthJarJarBossUnit implements TythonAgent {
           this.game.audio.unblockableGlint(this.pos);
           pose = 'leap';
         } else if (flatDist > 3.2) {
-          const spd = this.bossPhase === 3 ? 7.2 : 6.2;
+          const spd = this.bossPhase === 3 ? 5.6 : 4.8;
           this.pos.addScaledVector(dirToP, spd * dt);
           this.pos.addScaledVector(strafeV, this.strafeDir * 0.42 * spd * dt);
           snapPosToTythonWalkable(this.pos);
           pose = 'walk';
         } else {
-          this.pos.addScaledVector(strafeV, this.strafeDir * 2.4 * dt);
+          this.pos.addScaledVector(strafeV, this.strafeDir * 1.9 * dt);
           snapPosToTythonWalkable(this.pos);
           pose = 'walk';
           this.actionCD -= dt;
@@ -1797,7 +1867,7 @@ class DarthJarJarBossUnit implements TythonAgent {
           }
         }
       } else if (this.attackState === 'windup') {
-        const windDur = this.attackUnblockable ? 0.74 : this.bossPhase === 3 ? 0.52 : 0.58;
+        const windDur = this.attackUnblockable ? 0.88 : this.bossPhase === 3 ? 0.64 : 0.72;
         this.attackT += dt;
         const prog = clamp(this.attackT / windDur, 0, 1);
         const timeToImpact = Math.max(0, windDur - this.attackT);
@@ -1827,7 +1897,7 @@ class DarthJarJarBossUnit implements TythonAgent {
         this.attackT += dt;
         syncEnemyGlintSprites(this.blueGlintSpr, this.redGlintSpr, null, 0, t);
         pose = this.attackPoseKind === 'top' ? 'attack_top' : this.attackPoseKind === 'left' ? 'attack_left' : 'attack_right';
-        if (!this.strikeApplied && this.attackT >= 0.05) {
+        if (!this.strikeApplied && this.attackT >= 0.08) {
           this.strikeApplied = true;
           this.attackTelegraph = null;
           this.game.audio.swing(this.attackUnblockable ? 0.72 : 1.05);
@@ -1849,7 +1919,7 @@ class DarthJarJarBossUnit implements TythonAgent {
             }
           }
         }
-        if (this.attackT >= 0.28) {
+        if (this.attackT >= 0.38) {
           if (this.comboRemaining > 0 && flatDist < 4.6) {
             this.comboRemaining--;
             const poses: ('top' | 'left' | 'right')[] = ['top', 'left', 'right'];
@@ -1868,15 +1938,32 @@ class DarthJarJarBossUnit implements TythonAgent {
         this.attackT += dt;
         syncEnemyGlintSprites(this.blueGlintSpr, this.redGlintSpr, null, 0, t);
         pose = 'parry';
-        if (this.attackT >= 0.42) {
+        if (this.attackT >= 0.54) {
           this.attackState = 'idle';
-          this.actionCD = this.bossPhase === 3 ? 0.55 : 0.85;
+          this.actionCD = this.bossPhase === 3 ? 0.68 : 0.95;
         }
       }
     }
 
     alignGroupToSphere(this.group, TYTHON_SPHERE_CENTER, this.pos, this.yaw);
-    this.skin.syncPose(t, pose, dt);
+    let bPhase: 'windup' | 'strike' | 'recover' | null = null;
+    let bProg = 0;
+    if (this.attackState === 'windup') {
+      const wDur = this.attackUnblockable ? 0.88 : this.bossPhase === 3 ? 0.64 : 0.72;
+      bPhase = 'windup';
+      bProg = clamp(this.attackT / Math.max(0.01, wDur), 0, 1);
+    } else if (this.attackState === 'strike' || this.attackState === 'leap_slam') {
+      bPhase = 'strike';
+      bProg = clamp(this.attackT / (this.attackState === 'leap_slam' ? 0.52 : 0.38), 0, 1);
+    } else if (this.attackState === 'recover') {
+      bPhase = 'recover';
+      bProg = clamp(this.attackT / 0.54, 0, 1);
+    }
+    this.skin.syncPose(t, pose, dt, {
+      attackPhase: bPhase,
+      attackProgress: bProg,
+      moveSpeed01: pose === 'walk' ? 0.85 : 0,
+    });
   }
 }
 
@@ -1961,6 +2048,118 @@ const _spaceBlack = new THREE.Color(0x02040a);
  * - 3 Liberatable Imperial-Occupied Towns, 2.2 km Podrace Circuit, Wildlife (birds & stags), Ground-Safe 4-Ship TIE Patrols
  * - Stormy Western Cliffs AT-AT Boss (Phase 1 Knee Actuator Counter-Strike -> Phase 2 Force-Unleashed Force Grab Sideways Topple)
  */
+/** Build a multi-part sculpted Je'daii stone gateway with plinths, fluted columns, capitals, tapered voussoir arch & bronze crest. */
+function buildSculptedStoneArch(
+  stoneMat: THREE.Material,
+  accentMat: THREE.Material,
+  trimMat: THREE.Material,
+  spanRadius: number,
+  tubeRadius: number,
+  keystoneGlowMat?: THREE.Material,
+): THREE.Group {
+  const g = new THREE.Group();
+  const legH = Math.max(1.2, spanRadius * 0.22);
+  // Left & right stepped foundation pedestals + fluted vertical piers
+  for (const side of [-1, 1]) {
+    const px = side * spanRadius;
+    const plinth = new THREE.Mesh(
+      new THREE.CylinderGeometry(tubeRadius * 1.45, tubeRadius * 1.7, legH * 0.45, 8),
+      accentMat,
+    );
+    plinth.position.set(px, legH * 0.225, 0);
+    const pier = new THREE.Mesh(
+      new THREE.CylinderGeometry(tubeRadius * 1.04, tubeRadius * 1.18, legH, 10),
+      stoneMat,
+    );
+    pier.position.set(px, legH * 0.6, 0);
+    const collar = new THREE.Mesh(
+      new THREE.CylinderGeometry(tubeRadius * 1.32, tubeRadius * 1.14, legH * 0.26, 8),
+      trimMat,
+    );
+    collar.position.set(px, legH * 1.12, 0);
+    g.add(plinth, pier, collar);
+  }
+  // Articulated tapered voussoir arch segments with bronze binding ribs
+  const segCount = 9;
+  const springY = legH * 1.15;
+  const segGeo = new THREE.BoxGeometry(tubeRadius * 2.05, (Math.PI * spanRadius) / segCount + tubeRadius * 0.28, tubeRadius * 2.2);
+  const ribGeo = new THREE.BoxGeometry(tubeRadius * 2.24, tubeRadius * 0.22, tubeRadius * 2.38);
+  for (let i = 0; i < segCount; i++) {
+    const t = (i + 0.5) / segCount;
+    const ang = t * Math.PI;
+    const isKeystone = i === Math.floor(segCount / 2);
+    const vx = Math.cos(ang) * spanRadius;
+    const vy = springY + Math.sin(ang) * spanRadius;
+    const blk = new THREE.Mesh(segGeo, isKeystone ? accentMat : stoneMat);
+    blk.position.set(vx, vy, 0);
+    blk.rotation.z = ang;
+    if (isKeystone) blk.scale.set(1.22, 1.18, 1.18);
+    g.add(blk);
+    if (i > 0 && (i === 2 || i === 4 || i === 5 || i === 7)) {
+      const bandAng = (i / segCount) * Math.PI;
+      const rib = new THREE.Mesh(ribGeo, trimMat);
+      rib.position.set(Math.cos(bandAng) * spanRadius, springY + Math.sin(bandAng) * spanRadius, 0);
+      rib.rotation.z = bandAng;
+      g.add(rib);
+    }
+  }
+  if (keystoneGlowMat) {
+    const crest = new THREE.Mesh(new THREE.OctahedronGeometry(tubeRadius * 0.58, 0), keystoneGlowMat);
+    crest.scale.set(0.75, 1.45, 0.75);
+    crest.position.set(0, springY + spanRadius + tubeRadius * 1.25, 0);
+    g.add(crest);
+  }
+  return g;
+}
+
+/** Build a multi-shard faceted Kyber crystal cluster parented onto the main rotatable crystal mesh. */
+function buildKyberClusterMesh(
+  mainRadius: number,
+  heightScale: number,
+  mat: THREE.MeshStandardMaterial,
+): THREE.Mesh {
+  const mainGeo = new THREE.CylinderGeometry(mainRadius * 0.14, mainRadius * 0.78, mainRadius * heightScale * 1.55, 6);
+  mainGeo.translate(0, mainRadius * heightScale * 0.25, 0);
+  const capGeo = new THREE.ConeGeometry(mainRadius * 0.78, mainRadius * heightScale * 0.55, 6);
+  capGeo.rotateX(Math.PI);
+  capGeo.translate(0, -mainRadius * heightScale * 0.78, 0);
+  const mainMesh = new THREE.Mesh(mainGeo, mat);
+  const lowerTip = new THREE.Mesh(capGeo, mat);
+  mainMesh.add(lowerTip);
+
+  for (let s = 0; s < 4; s++) {
+    const ang = (s / 4) * Math.PI * 2 + 0.35;
+    const sc = 0.42 + (s % 2) * 0.14;
+    const sub = new THREE.Mesh(
+      new THREE.CylinderGeometry(mainRadius * 0.08, mainRadius * 0.45, mainRadius * heightScale * 1.05, 5),
+      mat,
+    );
+    sub.position.set(Math.cos(ang) * mainRadius * 0.56, -mainRadius * heightScale * 0.18, Math.sin(ang) * mainRadius * 0.56);
+    sub.rotation.z = -Math.cos(ang) * 0.38;
+    sub.rotation.x = Math.sin(ang) * 0.38;
+    sub.scale.setScalar(sc);
+    mainMesh.add(sub);
+  }
+  return mainMesh;
+}
+
+const _tythonDaisMaterials = new Map<string, THREE.MeshStandardMaterial>();
+function getForceMandalaTopMaterial(colorHex: number, roughness = 0.72, metalness = 0.16, fog = true): THREE.MeshStandardMaterial {
+  const key = `${colorHex.toString(16)}:${roughness}:${metalness}:${fog ? 1 : 0}`;
+  let m = _tythonDaisMaterials.get(key);
+  if (!m) {
+    m = createPbrMaterial('forceMandalaPaving', {
+      color: colorHex,
+      roughness,
+      metalness,
+      normalScale: 0.75,
+      fog,
+    });
+    _tythonDaisMaterials.set(key, m);
+  }
+  return m;
+}
+
 export class TythonWorld {
   readonly group = new THREE.Group();
   readonly obbs: OBB[] = [];
@@ -2019,7 +2218,7 @@ export class TythonWorld {
 
   // Whills Sanctuary Temple: Force Push 3 Resonance Pillars
   private whillsPillars: WhillsPillar[] = [];
-  private whillsOrbs: { mesh: THREE.Mesh; angle: number; rad: number; height: number }[] = [];
+  private whillsOrbs: { mesh: THREE.Object3D; angle: number; rad: number; height: number }[] = [];
   private whillsBeams: { bolt: GlowingBolt; pts: Float32Array }[] = [];
   private whillsDialogueOpened = false;
   private whillsTrialNotified = false;
@@ -2064,9 +2263,23 @@ export class TythonWorld {
   private seeingStoneOnDais = false;
   private seeingStoneChimeCD = 0;
 
-  // Extra POI animated landmarks (Lighthouse beam, Relay dish)
+  // Extra POI animated landmarks (Lighthouse beam, Relay dish) & Tython Orbital Capital Fleets
   private lighthouseBeamPivot: THREE.Group | null = null;
   private relayDishPivot: THREE.Group | null = null;
+  private orbitalCwGroup: THREE.Group | null = null;
+  private orbitalGcwGroup: THREE.Group | null = null;
+  private orbitalCapitals: {
+    group: THREE.Group;
+    era: 'cw' | 'gcw';
+    faction: 'alliance' | 'empire';
+    name: string;
+    orbitR: number;
+    latRad: number;
+    lonRad: number;
+    speed: number;
+    yawOffset: number;
+  }[] = [];
+  private orbitalSalvoCD = 0.9;
 
   // Immediate-access Base Podracer & Speeder Bike parked right near Mace's Home & Rebel Base
   private basePodracer: Podracer | null = null;
@@ -2171,18 +2384,39 @@ export class TythonWorld {
   }
 
   async preloadAssets(): Promise<void> {
-    const mob = this.game.input.isMobile;
+    const mob = this.game.isMobileGraphics || this.game.input.isMobile;
+    const ultraLow = this.game.isUltraLowGraphics;
     const base = assetUrl('assets/fotg/');
-    const tasks: Promise<unknown>[] = [
-      preloadAct3CharSources(mob),
-      preloadAct4CharSources(mob),
-      loadFotgModel('sentinel_shuttle', mob, base).catch(() => {}),
-      loadFotgModel('gozanti', mob, base).catch(() => {}),
-      loadFotgModel('atpt', mob, base).catch(() => {}),
-    ];
-    if (!mob) {
-      tasks.push(loadFotgModel('venator_republic', false, base).catch(() => {}));
+    if (ultraLow) {
+      await preloadFotgForMap('tython', true, ['eta2_mace']).catch(() => {});
+      await preloadAct3CharSources(true).catch(() => {});
+      return;
     }
+    if (mob) {
+      await preloadFotgForMap('tython', true, ['eta2_mace']).catch(() => {});
+      await preloadAct3CharSources(true).catch(() => {});
+      await preloadAct4CharSources(true).catch(() => {});
+      await loadFotgModel('sentinel_shuttle', true, base).catch(() => {});
+      await loadFotgModel('gozanti', true, base).catch(() => {});
+      await loadFotgModel('atpt', true, base).catch(() => {});
+      await loadPodracerModel('sebulba', true).catch(() => {});
+      await loadPodracerModel('teemto', true).catch(() => {});
+      await loadPodracerModel('bumpy', true).catch(() => {});
+      await preloadEnvKitsForMap('tython', true, false).catch(() => {});
+      return;
+    }
+    const tasks: Promise<unknown>[] = [
+      preloadAct3CharSources(false),
+      preloadAct4CharSources(false),
+      loadFotgModel('sentinel_shuttle', false, base).catch(() => {}),
+      loadFotgModel('gozanti', false, base).catch(() => {}),
+      loadFotgModel('atpt', false, base).catch(() => {}),
+      loadPodracerModel('sebulba', false).catch(() => {}),
+      loadPodracerModel('teemto', false).catch(() => {}),
+      loadPodracerModel('bumpy', false).catch(() => {}),
+      preloadFotgForMap('tython', false).catch(() => {}),
+      preloadEnvKitsForMap('tython', false, false).catch(() => {}),
+    ];
     await Promise.all(tasks);
   }
 
@@ -2240,6 +2474,8 @@ export class TythonWorld {
     for (const u of this.allUnits) {
       u.setGcwEra?.(gcw);
     }
+    if (this.orbitalCwGroup) this.orbitalCwGroup.visible = !gcw;
+    if (this.orbitalGcwGroup) this.orbitalGcwGroup.visible = gcw;
   }
 
   isStormBossNear(): boolean {
@@ -2612,7 +2848,8 @@ export class TythonWorld {
   // World Construction (called once lazily)
   // ---------------------------------------------------------------------------
   private buildWorld(maceEta2: Ship | null): void {
-    const isMob = this.game.input.isMobile;
+    const isMob = this.game.isMobileGraphics || this.game.input.isMobile;
+    const ultraLow = this.game.isUltraLowGraphics;
     // Key-art atmospheric scattering sky dome + canonical Force moons Ashla & Bogan (zero lights)
     this.sky = createTythonSky(isMob);
     this.group.add(this.sky.group);
@@ -2628,10 +2865,13 @@ export class TythonWorld {
     this.buildImperialSpaceports(isMob);
     this.buildExtraPois(isMob);
     this.buildOrbitalMoonAndGlobe(isMob);
+    this.buildOrbitalCapitalFleet(isMob);
     this.buildTiePatrols();
     this.buildPodraceCircuit();
     this.buildAtAtBossArena();
-    this.buildWildlife();
+    if (!ultraLow) {
+      this.buildWildlife();
+    }
     this.buildSphericalObstacles();
     this.initPoiRegistry();
   }
@@ -2768,8 +3008,9 @@ export class TythonWorld {
     // True 3D spherical tri-planar photogrammetry PBR + fwidth orbital AA
     upgradeTythonTerrainMaterial(terrainMat, shared, isMobile);
 
-    // 1. Unified 6-Face Cube-Sphere Planet Tython (R = 2600m, 96x96 desktop / 48x48 mobile per face)
-    const faceSegs = isMobile ? 48 : 96;
+    // 1. Unified 6-Face Cube-Sphere Planet Tython (R = 2600m, 96x96 desktop / 48x48 mobile / 28x28 ultra-low)
+    const ultraLow = this.game.isUltraLowGraphics;
+    const faceSegs = ultraLow ? 28 : isMobile ? 48 : 96;
     const sphereGeo = buildCubeSphereGeometry(TYTHON_SPHERE_RADIUS, faceSegs, tythonSphereElev, {
       computeValleyAO: true,
       colorFn: (dir, elev, out) => this.sphereVertexColor(dir, elev, out),
@@ -2806,11 +3047,6 @@ export class TythonWorld {
       this.innerTerrainMesh = null;
     }
 
-    // 3. Spherical Cloud Deck (R = 2860m) + Rayleigh/Mie Atmospheric Scattering Shell (R = 3220m)
-    this.cloudDeckSphere = createTythonSphericalCloudDeck(shared, isMobile);
-    this.atmosphereShell = createTythonAtmosphereShell(shared, isMobile);
-    this.group.add(this.cloudDeckSphere, this.atmosphereShell);
-
     // Register spherical clearing circles for foliage & forests
     this.foliageClearings = ALL_TYTHON_SPHERE_POIS.map((p) => ({
       dir: p.dir,
@@ -2818,26 +3054,34 @@ export class TythonWorld {
     }));
     this.foliageClearings.push({ dir: TYTHON_MONOLITH_APPROACH_DIR, radiusM: 34 });
 
-    // 4. Radially aligned spherical patch grass tufts, coastal ferns & wildflowers (updates on >= 30m snap)
-    this.sphericalFoliage = createSphericalTythonFoliage(shared, isMobile, this.rnd);
-    this.group.add(this.sphericalFoliage.group);
+    if (!ultraLow) {
+      // 3. Spherical Cloud Deck (R = 2860m) + Rayleigh/Mie Atmospheric Scattering Shell (R = 3220m)
+      this.cloudDeckSphere = createTythonSphericalCloudDeck(shared, isMobile);
+      this.atmosphereShell = createTythonAtmosphereShell(shared, isMobile);
+      this.group.add(this.cloudDeckSphere, this.atmosphereShell);
 
-    // 5. Radially aligned basalt sea stacks along coastal bays across continents
-    const seaStackCoasts = [
-      POI_REBEL_BASE.dir,
-      POI_ATAT_CLIFF.dir,
-      POI_LIGHTHOUSE.dir,
-      POI_TOWNS[0].dir,
-      POI_TOWNS[3].dir,
-    ];
-    for (const o of buildTythonSphericalSeaStacks(seaStackCoasts, isMobile, this.rnd)) {
-      this.group.add(o);
+      // 4. Radially aligned spherical patch grass tufts, coastal ferns & wildflowers (updates on >= 30m snap)
+      this.sphericalFoliage = createSphericalTythonFoliage(shared, isMobile, this.rnd);
+      this.group.add(this.sphericalFoliage.group);
+
+      // 5. Radially aligned basalt sea stacks along coastal bays across continents
+      const seaStackCoasts = [
+        POI_REBEL_BASE.dir,
+        POI_ATAT_CLIFF.dir,
+        POI_LIGHTHOUSE.dir,
+        POI_TOWNS[0].dir,
+        POI_TOWNS[3].dir,
+      ];
+      for (const o of buildTythonSphericalSeaStacks(seaStackCoasts, isMobile, this.rnd)) {
+        this.group.add(o);
+      }
     }
 
     // 6. Organic multi-branch broadleaf & tiered conifer forests radially aligned across all 5 continents
-    const maxTrees = isMobile ? 380 : 1800;
+    const maxTrees = ultraLow ? 220 : isMobile ? 780 : 4800;
     const treeHeights: number[] = [];
     const treeTransforms: THREE.Matrix4[] = [];
+    const worldScrubTransforms: THREE.Matrix4[] = [];
     const dummy = new THREE.Object3D();
     const tDir = new THREE.Vector3();
     const tPos = new THREE.Vector3();
@@ -2848,6 +3092,12 @@ export class TythonWorld {
       POI_FIRST_TEMPLE.dir,
       POI_WHILLS_TEMPLE.dir,
       POI_PODRACE_START.dir,
+      POI_WATERFALL_SHRINE.dir,
+      POI_SUNKEN_AQUEDUCT.dir,
+      POI_LAAT_CRASH.dir,
+      POI_CRYSTAL_ARCH.dir,
+      POI_WATCHTOWER_CITADEL.dir,
+      POI_HIGHLAND_VILLAGE.dir,
       POI_TOWNS[0].dir,
       POI_TOWNS[1].dir,
       POI_TOWNS[2].dir,
@@ -2864,7 +3114,7 @@ export class TythonWorld {
         const seed = biomeSeeds[attempt % biomeSeeds.length];
         surfaceBasis(seed, sE, sN);
         const ang = this.rnd() * Math.PI * 2;
-        const radM = 85 + this.rnd() * 680;
+        const radM = 75 + this.rnd() * 760;
         tDir
           .copy(seed)
           .addScaledVector(sE, (Math.cos(ang) * radM) / TYTHON_SPHERE_RADIUS)
@@ -2879,7 +3129,7 @@ export class TythonWorld {
       }
 
       const elev = tythonSphereElev(tDir);
-      if (elev < 6.8 || elev > 80) continue;
+      if (elev < 6.8 || elev > 92) continue;
 
       let blocked = false;
       for (let k = 0; k < this.foliageClearings.length; k++) {
@@ -2913,11 +3163,91 @@ export class TythonWorld {
         this.group.add(o);
       }
     }
+
+    // 7. Planetary Botanical Scrub Bushes & Coastal Underwood across all continents
+    const maxScrub = ultraLow ? 100 : isMobile ? 450 : 2400;
+    for (let attempt = 0; attempt < maxScrub * 5 && worldScrubTransforms.length < maxScrub; attempt++) {
+      if (attempt % 3 !== 0) {
+        const seed = biomeSeeds[attempt % biomeSeeds.length];
+        surfaceBasis(seed, sE, sN);
+        const ang = this.rnd() * Math.PI * 2;
+        const radM = 46 + this.rnd() * 720;
+        tDir
+          .copy(seed)
+          .addScaledVector(sE, (Math.cos(ang) * radM) / TYTHON_SPHERE_RADIUS)
+          .addScaledVector(sN, (Math.sin(ang) * radM) / TYTHON_SPHERE_RADIUS)
+          .normalize();
+      } else {
+        const u = this.rnd() * 2 - 1;
+        const theta = this.rnd() * Math.PI * 2;
+        const rHor = Math.sqrt(Math.max(0, 1 - u * u));
+        tDir.set(rHor * Math.cos(theta), u, rHor * Math.sin(theta));
+      }
+      const elev = tythonSphereElev(tDir);
+      if (elev < 4.5 || elev > 105) continue;
+      let blocked = false;
+      for (let k = 0; k < this.foliageClearings.length; k++) {
+        const cl = this.foliageClearings[k];
+        if (greatCircleArcMeters(TYTHON_SPHERE_BODY, tDir, cl.dir) < cl.radiusM + 4) {
+          blocked = true;
+          break;
+        }
+      }
+      if (blocked) continue;
+      tPos.copy(tDir).multiplyScalar(TYTHON_SPHERE_RADIUS + elev - 0.15).add(TYTHON_SPHERE_CENTER);
+      alignGroupToSphere(dummy, TYTHON_SPHERE_CENTER, tPos, this.rnd() * Math.PI * 2);
+      const sc = 0.8 + this.rnd() * 0.95;
+      dummy.scale.set(sc * 1.12, sc * 0.92, sc * 1.12);
+      dummy.updateMatrix();
+      worldScrubTransforms.push(dummy.matrix.clone());
+    }
+    if (worldScrubTransforms.length > 0) {
+      const scrubIm = buildTythonScrubBushes(worldScrubTransforms, shared, isMobile, this.rnd);
+      if (scrubIm) this.group.add(scrubIm);
+    }
+
+    // 8. Photogrammetry Rock Outcrops & Weathered Ruins along mountains, rivers & exploration POIs
+    const photoCount = ultraLow ? 0 : isMobile ? 8 : 22;
+    const photoAnchors = [
+      POI_WATERFALL_SHRINE.dir,
+      POI_SUNKEN_AQUEDUCT.dir,
+      POI_CRYSTAL_ARCH.dir,
+      POI_WATCHTOWER_CITADEL.dir,
+      POI_SEEING_STONE.dir,
+      POI_ATAT_CLIFF.dir,
+      POI_FIRST_TEMPLE.dir,
+      POI_LAAT_CRASH.dir,
+    ];
+    for (let i = 0; i < photoCount; i++) {
+      const useKitbash = i % 3 === 2;
+      const kitKey: EnvKitKey = useKitbash ? 'tatooine_kitbash' : 'alpine_glarus';
+      const skinKey: EnvSkinKey = useKitbash ? 'tatooine_sand' : 'tython_granite';
+      const prop = cloneEnvKit(kitKey, skinKey, isMobile);
+      if (!prop) continue;
+      const anchor = photoAnchors[i % photoAnchors.length];
+      surfaceBasis(anchor, sE, sN);
+      const a = this.rnd() * Math.PI * 2;
+      const distM = 48 + this.rnd() * 140;
+      tDir
+        .copy(anchor)
+        .addScaledVector(sE, (Math.cos(a) * distM) / TYTHON_SPHERE_RADIUS)
+        .addScaledVector(sN, (Math.sin(a) * distM) / TYTHON_SPHERE_RADIUS)
+        .normalize();
+      const elev = tythonSphereElev(tDir);
+      if (elev < 6) continue;
+      tPos.copy(tDir).multiplyScalar(TYTHON_SPHERE_RADIUS + elev - 0.6).add(TYTHON_SPHERE_CENTER);
+      const pGrp = new THREE.Group();
+      alignGroupToSphere(pGrp, TYTHON_SPHERE_CENTER, tPos, this.rnd() * Math.PI * 2);
+      const sc = useKitbash ? (0.45 + this.rnd() * 0.35) : (0.65 + this.rnd() * 0.65);
+      prop.scale.setScalar(sc);
+      pGrp.add(prop);
+      this.group.add(pGrp);
+    }
   }
 
   private buildAnimatedWater(isMobile: boolean): void {
     // True 3D Spherical Ocean Cube-Sphere (R = 2600.0m) with radial Gerstner swells, Beer-Lambert depth & shore foam!
-    const segs = isMobile ? 32 : 56;
+    const segs = this.game.isUltraLowGraphics ? 20 : isMobile ? 32 : 56;
     const oceanGeo = buildCubeSphereGeometry(TYTHON_SPHERE_RADIUS, segs, () => 0, {
       groundElevFn: tythonSphereElev,
     });
@@ -2928,6 +3258,7 @@ export class TythonWorld {
       ocean.receiveShadow = true;
       ocean.frustumCulled = false;
       this.group.add(ocean);
+      this.group.add(buildTythonSphericalRivers(TYTHON_SPHERE_RIVERS, TYTHON_SPHERE_BODY, shared, isMobile));
     }
   }
 
@@ -2992,7 +3323,7 @@ export class TythonWorld {
     holoRing.position.set(0, 1.66, 0);
     this.workbenchHolocrystal = new THREE.Mesh(
       new THREE.OctahedronGeometry(0.24, 0),
-      new THREE.MeshBasicMaterial({ color: 0xeef8ff, wireframe: false }),
+      createTythonKyberCrystalMaterial(0xbef6ff, 0x4ad8ff, 1.35),
     );
     this.workbenchHolocrystal.position.set(0, 2.25, 0);
     homeG.add(benchBase, benchTop, holoRing, this.workbenchHolocrystal);
@@ -3154,12 +3485,11 @@ export class TythonWorld {
           }
         }
       } else if (tier === 7) {
-        // Tier 7: Grand Outpost Stone & Durasteel Beacon Arch
-        const arch = new THREE.Mesh(new THREE.TorusGeometry(14, 0.68, 8, 28, Math.PI), metalMat);
-        arch.position.set(0, -0.58, -54);
-        const archGlow = new THREE.Mesh(new THREE.TorusGeometry(13.2, 0.16, 6, 28, Math.PI), goldGlow);
-        archGlow.position.set(0, -0.58, -54);
-        tg.add(arch, archGlow);
+        // Tier 7: Sculpted Outpost Stone & Durasteel Beacon Arch
+        const archBronze = createPbrMaterial('agedBronze', { color: 0xb08a50, roughness: 0.36, metalness: 0.78 });
+        const beaconArch = buildSculptedStoneArch(stoneMat, metalMat, archBronze, 13.8, 0.72, goldGlow);
+        beaconArch.position.set(0, 0, -54);
+        tg.add(beaconArch);
       }
 
       baseG.add(tg);
@@ -3194,29 +3524,43 @@ export class TythonWorld {
 
     const mossyStone = createTythonWeatheredStoneMaterial(0x888f7e, 0.22, 0.72);
     const darkStone = createTythonWeatheredStoneMaterial(0x5e645e, 0.28, 0.54);
+    const bronzeTrim = createPbrMaterial('agedBronze', { color: 0x927850, roughness: 0.44, metalness: 0.72 });
+    const firstFloorMat = getForceMandalaTopMaterial(0xc0baaa, 0.76, 0.14);
     const glowCyan = new THREE.MeshBasicMaterial({ color: 0x72f2ff });
 
-    // Ancient Jedi terraced stone courtyard + broken monolithic pillars
-    const dais = new THREE.Mesh(new THREE.CylinderGeometry(24, 27, 1.4, 16), mossyStone);
+    // Ancient Jedi terraced stone courtyard + inlaid Force mandala floor + sculpted pillars
+    const dais = new THREE.Mesh(new THREE.CylinderGeometry(24, 27, 1.4, 20), [mossyStone, firstFloorMat, darkStone]);
     dais.position.y = 0.7;
-    g.add(dais);
+    dais.receiveShadow = true;
+    const outerCurb = new THREE.Mesh(new THREE.CylinderGeometry(27.2, 28.4, 0.42, 20), darkStone);
+    outerCurb.position.y = 0.21;
+    g.add(dais, outerCurb);
 
     for (let i = 0; i < 10; i++) {
       const a = (i / 10) * Math.PI * 2;
       const r = 21;
       const h = i % 3 === 0 ? 5.5 : 10.5 + (i % 2) * 3;
-      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.25, h, 8), mossyStone);
-      col.position.set(Math.cos(a) * r, h * 0.5 + 0.8, Math.sin(a) * r);
-      if (i % 4 === 1) col.rotation.z = 0.14;
-      g.add(col);
+      const colG = new THREE.Group();
+      colG.position.set(Math.cos(a) * r, 0.8, Math.sin(a) * r);
+      const plinth = new THREE.Mesh(new THREE.CylinderGeometry(1.38, 1.62, 0.9, 8), darkStone);
+      plinth.position.y = 0.45;
+      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.92, 1.22, h, 8), mossyStone);
+      col.position.y = h * 0.5;
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(1.26, 0.98, 0.65, 8), bronzeTrim);
+      cap.position.y = h + 0.15;
+      if (i % 4 === 1) colG.rotation.z = 0.12;
+      colG.add(plinth, col, cap);
+      g.add(colG);
     }
 
     // Central Force Holocron Brazier
     const altar = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 4.4, 1.8, 8), darkStone);
     altar.position.y = 1.6;
+    const altarBand = new THREE.Mesh(new THREE.CylinderGeometry(3.45, 3.65, 0.36, 8), bronzeTrim);
+    altarBand.position.y = 2.15;
     const brazierRing = new THREE.Mesh(new THREE.TorusGeometry(2.6, 0.12, 8, 28).rotateX(Math.PI * 0.5), glowCyan);
     brazierRing.position.y = 2.6;
-    g.add(altar, brazierRing);
+    g.add(altar, altarBand, brazierRing);
 
     // Natural seated Defective B1 Battle Droid propped against a small mossy stone rest block on daisTop (y = 1.4)
     const restBlock = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.72, 0.58), mossyStone);
@@ -3295,22 +3639,39 @@ export class TythonWorld {
     this.sithTempleGroup = g;
     this.group.add(g);
 
-    const obsMat = new THREE.MeshStandardMaterial({ color: 0x18151d, roughness: 0.34, metalness: 0.58 });
+    const obsMat = createTythonCarvedObsidianMaterial(0x282332, 0x7a1628);
+    const darkObsMat = createTythonCarvedObsidianMaterial(0x1b1722, 0x5c1020);
+    const sithBronze = createPbrMaterial('agedBronze', { color: 0x704e3c, roughness: 0.44, metalness: 0.76 });
+    const sithFloorMat = getForceMandalaTopMaterial(0x46343e, 0.48, 0.34);
     const trimRed = new THREE.MeshBasicMaterial({ color: 0xff2838 });
 
-    // Stepped obsidian Sith ziggurat sanctuary + jagged spires
+    // Stepped 2-tier obsidian Sith ziggurat sanctuary + carved ritual floor + chamfered buttresses
+    const subBase = new THREE.Mesh(new THREE.BoxGeometry(39.5, 0.9, 39.5), darkObsMat);
+    subBase.position.y = 0.45;
     const base = new THREE.Mesh(new THREE.BoxGeometry(36, 2.2, 36), obsMat);
     base.position.y = 1.1;
-    g.add(base);
+    const ritualDisc = new THREE.Mesh(new THREE.CylinderGeometry(14.8, 15.2, 0.08, 16), [sithBronze, sithFloorMat, sithBronze]);
+    ritualDisc.position.y = 2.22;
+    const stairsLower = new THREE.Mesh(new THREE.BoxGeometry(12, 0.95, 5.2), darkObsMat);
+    stairsLower.position.set(0, 0.48, 19.6);
+    const stairsUpper = new THREE.Mesh(new THREE.BoxGeometry(9.6, 1.55, 2.8), obsMat);
+    stairsUpper.position.set(0, 0.78, 18.2);
+    g.add(subBase, base, ritualDisc, stairsLower, stairsUpper);
 
     for (let i = 0; i < 4; i++) {
       const sx = i < 2 ? -15 : 15;
       const sz = i % 2 === 0 ? -15 : 15;
+      const obPlinth = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 4.1, 2.2, 4), darkObsMat);
+      obPlinth.rotation.y = Math.PI * 0.25;
+      obPlinth.position.set(sx, 2.2, sz);
+      const obCollar = new THREE.Mesh(new THREE.CylinderGeometry(3.15, 3.35, 0.55, 4), sithBronze);
+      obCollar.rotation.y = Math.PI * 0.25;
+      obCollar.position.set(sx, 3.45, sz);
       const obelisk = new THREE.Mesh(new THREE.ConeGeometry(2.8, 19, 4), obsMat);
-      obelisk.position.set(sx, 10.5, sz);
-      const vein = new THREE.Mesh(new THREE.BoxGeometry(0.28, 15, 0.28), trimRed);
-      vein.position.set(sx, 8.5, sz);
-      g.add(obelisk, vein);
+      obelisk.position.set(sx, 11.2, sz);
+      const vein = new THREE.Mesh(new THREE.BoxGeometry(0.32, 15.4, 0.32), trimRed);
+      vein.position.set(sx, 9.2, sz);
+      g.add(obPlinth, obCollar, obelisk, vein);
 
       const bolt = new GlowingBolt(10, 0xff2a3c, 0.08, 0.36, 0xffd0d4);
       bolt.visible = true;
@@ -3318,15 +3679,19 @@ export class TythonWorld {
       this.sithConduits.push({
         bolt,
         pts: new Float32Array(11 * 3),
-        a: g.localToWorld(new THREE.Vector3(sx, 18.5, sz)),
+        a: g.localToWorld(new THREE.Vector3(sx, 19.2, sz)),
         b: g.localToWorld(new THREE.Vector3(0, 6.2, 0)),
       });
     }
 
-    // Holotable projector with Grand Admiral Thrawn Hologram (Shadow Master fakeout!)
-    const holoPedestal = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 3.2, 1.3, 12), obsMat);
-    holoPedestal.position.y = 2.6;
-    g.add(holoPedestal);
+    // Holotable projector with sculpted tiered pedestal + bronze collar
+    const holoPlinth = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 4.0, 0.65, 8), darkObsMat);
+    holoPlinth.position.y = 2.35;
+    const holoPedestal = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 3.1, 1.3, 12), obsMat);
+    holoPedestal.position.y = 2.68;
+    const holoRing = new THREE.Mesh(new THREE.CylinderGeometry(2.74, 2.74, 0.22, 12), sithBronze);
+    holoRing.position.y = 3.22;
+    g.add(holoPlinth, holoPedestal, holoRing);
 
     this.thrawnHolo = new ThrawnSkin(true, isMobile);
     this.thrawnHolo.group.position.set(0, 3.3, 0);
@@ -3364,41 +3729,82 @@ export class TythonWorld {
     this.whillsGroup = g;
     this.group.add(g);
 
-    const marble = new THREE.MeshStandardMaterial({ color: 0x9ea8b2, roughness: 0.65, metalness: 0.14 });
-    const goldMat = new THREE.MeshStandardMaterial({ color: 0xe6be5c, roughness: 0.34, metalness: 0.72 });
+    const marbleLight = createTythonAncientMarbleMaterial(0xdbd5c8, 0.24);
+    const marbleDark = createTythonAncientMarbleMaterial(0x9a958b, 0.42);
+    const whillsFloorMat = getForceMandalaTopMaterial(0xe4decf, 0.68, 0.18);
+    const electrumMat = createPbrMaterial('templeGold', {
+      color: 0xdcb45c,
+      roughness: 0.32,
+      metalness: 0.78,
+      repeatX: 2,
+      repeatY: 1,
+    });
+    const bronzeMat = createPbrMaterial('agedBronze', {
+      color: 0x8f7348,
+      roughness: 0.42,
+      metalness: 0.74,
+    });
+    const darkBasinMat = createTythonCarvedObsidianMaterial(0x2a2f3a, 0x3a647a);
 
-    // Misty Whills stone dais & 3 grand arched gateways
-    const floor = new THREE.Mesh(new THREE.CylinderGeometry(26, 29, 1.2, 20), marble);
+    // 1. Two-tier carved Je'daii stone dais + inlaid radial Force Mandala top paving + perimeter parapets
+    const outerPlinth = new THREE.Mesh(new THREE.CylinderGeometry(29.2, 31.0, 0.56, 24), marbleDark);
+    outerPlinth.position.y = 0.22;
+    outerPlinth.receiveShadow = true;
+    const floor = new THREE.Mesh(new THREE.CylinderGeometry(26, 28.4, 1.2, 24), [marbleLight, whillsFloorMat, marbleDark]);
     floor.position.y = 0.6;
-    g.add(floor);
+    floor.receiveShadow = true;
+    const rimCollar = new THREE.Mesh(new THREE.CylinderGeometry(26.1, 26.6, 0.24, 24, 1, true), bronzeMat);
+    rimCollar.position.y = 1.12;
+    g.add(outerPlinth, floor, rimCollar);
 
+    for (let k = 0; k < 12; k++) {
+      const a = (k / 12) * Math.PI * 2 + Math.PI / 12;
+      if (k % 4 === 0) continue; // Keep processional stair approaches open
+      const curb = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.68, 0.92), k % 2 === 0 ? marbleLight : marbleDark);
+      curb.position.set(Math.cos(a) * 25.2, 1.48, Math.sin(a) * 25.2);
+      curb.rotation.y = -a + Math.PI * 0.5;
+      const inlay = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.14, 1.0), bronzeMat);
+      inlay.position.y = 0.34;
+      curb.add(inlay);
+      g.add(curb);
+    }
+
+    // 2. Three Grand Sculpted Je'daii Sanctum Gateways (fluted columns + tapered voussoir stone arches + bronze bands)
     for (let i = 0; i < 3; i++) {
       const a = (i / 3) * Math.PI * 2;
-      const arch = new THREE.Mesh(new THREE.TorusGeometry(9.5, 0.9, 8, 24, Math.PI), marble);
-      arch.position.set(Math.cos(a) * 19, 1.0, Math.sin(a) * 19);
+      const arch = buildSculptedStoneArch(marbleLight, marbleDark, electrumMat, 9.5, 0.92);
+      arch.position.set(Math.cos(a) * 19, 1.05, Math.sin(a) * 19);
       arch.rotation.y = -a + Math.PI * 0.5;
       g.add(arch);
     }
 
-    // 3 Force-Push Resonance Pillars (aligning all 3 unlocks the Whills Lorekeeper & Monolith coords!)
+    // 3. Three Force-Push Resonance Pylons with carved stone plinths, bronze containment prongs & multi-shard Kyber clusters
     for (let i = 0; i < 3; i++) {
       const a = (i / 3) * Math.PI * 2 + Math.PI / 6;
       const px = Math.cos(a) * 13.5;
       const pz = Math.sin(a) * 13.5;
       const pg = new THREE.Group();
       pg.position.set(px, 1.2, pz);
-      const base = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.4, 3.8, 8), marble);
-      base.position.y = 1.9;
-      const cMat = new THREE.MeshStandardMaterial({
-        color: 0x5c7a98,
-        emissive: 0x244260,
-        emissiveIntensity: 0.55,
-        roughness: 0.25,
-        metalness: 0.35,
-      });
-      const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.95, 0), cMat);
-      crystal.position.y = 4.9;
-      pg.add(base, crystal);
+
+      const baseFoot = new THREE.Mesh(new THREE.CylinderGeometry(1.55, 1.85, 0.72, 8), marbleDark);
+      baseFoot.position.y = 0.36;
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.38, 3.25, 8), marbleLight);
+      base.position.y = 1.98;
+      const collar = new THREE.Mesh(new THREE.CylinderGeometry(1.32, 1.12, 0.42, 8), electrumMat);
+      collar.position.y = 3.68;
+      for (let pr = 0; pr < 4; pr++) {
+        const pa = (pr / 4) * Math.PI * 2 + Math.PI * 0.25;
+        const prong = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.95, 0.22), bronzeMat);
+        prong.position.set(Math.cos(pa) * 1.12, 4.18, Math.sin(pa) * 1.12);
+        prong.rotation.z = Math.cos(pa) * 0.22;
+        prong.rotation.x = -Math.sin(pa) * 0.22;
+        pg.add(prong);
+      }
+
+      const cMat = createTythonKyberCrystalMaterial(0x6496c4, 0x265884, 0.65);
+      const crystal = buildKyberClusterMesh(0.76, 1.85, cMat);
+      crystal.position.y = 4.95;
+      pg.add(baseFoot, base, collar, crystal);
       g.add(pg);
 
       const worldPos = g.localToWorld(new THREE.Vector3(px, 1.2, pz));
@@ -3410,16 +3816,46 @@ export class TythonWorld {
       this.whillsBeams.push({ bolt, pts: new Float32Array(11 * 3) });
     }
 
-    // Central Lorekeeper Shrine & circling luminescent Force orbs
-    const shrine = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 3.0, 2.2, 12), goldMat);
-    shrine.position.y = 1.8;
-    g.add(shrine);
+    // 4. Central Whills Lorekeeper Reliquary Shrine (grounded tiered stone & electrum bronze monument)
+    const shrineStepA = new THREE.Mesh(new THREE.CylinderGeometry(3.8, 4.5, 0.48, 12), marbleDark);
+    shrineStepA.position.y = 1.28;
+    const shrineStepB = new THREE.Mesh(new THREE.CylinderGeometry(2.85, 3.35, 0.56, 12), marbleLight);
+    shrineStepB.position.y = 1.72;
+    const shrineCore = new THREE.Mesh(new THREE.CylinderGeometry(2.05, 2.45, 1.45, 12), bronzeMat);
+    shrineCore.position.y = 2.52;
+    const shrineFrieze = new THREE.Mesh(new THREE.CylinderGeometry(2.26, 2.34, 0.52, 12), electrumMat);
+    shrineFrieze.position.y = 2.86;
+    const shrineCap = new THREE.Mesh(new THREE.CylinderGeometry(2.38, 2.15, 0.28, 12), marbleLight);
+    shrineCap.position.y = 3.24;
+    const basinMirror = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.75, 1.75, 0.12, 18),
+      [darkBasinMat, getForceMandalaTopMaterial(0xb4f0ff, 0.22, 0.55), darkBasinMat],
+    );
+    basinMirror.position.y = 3.35;
+    g.add(shrineStepA, shrineStepB, shrineCore, shrineFrieze, shrineCap, basinMirror);
 
-    const orbMat = new THREE.MeshBasicMaterial({ color: 0xb0f4ff });
+    for (let fin = 0; fin < 4; fin++) {
+      const fa = (fin / 4) * Math.PI * 2 + Math.PI * 0.25;
+      const buttress = new THREE.Mesh(new THREE.BoxGeometry(0.42, 1.85, 0.85), marbleDark);
+      buttress.position.set(Math.cos(fa) * 2.55, 2.25, Math.sin(fa) * 2.55);
+      buttress.rotation.y = -fa + Math.PI * 0.5;
+      const finTrim = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.45, 0.92), electrumMat);
+      finTrim.position.y = 0.72;
+      buttress.add(finTrim);
+      g.add(buttress);
+    }
+
+    // 5. Six Ethereal Force Light Wisps (soft volumetric glow sprites + tiny translucent Kyber cores)
+    const wispCoreMat = createTythonKyberCrystalMaterial(0xd8fbff, 0x70e8ff, 1.65);
+    const wispCoreGeo = new THREE.OctahedronGeometry(0.18, 0);
     for (let i = 0; i < 6; i++) {
-      const orb = new THREE.Mesh(new THREE.SphereGeometry(0.42, 10, 8), orbMat);
-      g.add(orb);
-      this.whillsOrbs.push({ mesh: orb, angle: (i / 6) * Math.PI * 2, rad: 6 + (i % 2) * 3.5, height: 5.5 + (i % 3) * 2.2 });
+      const orbGroup = new THREE.Group();
+      const core = new THREE.Mesh(wispCoreGeo, wispCoreMat);
+      core.scale.set(0.8, 1.4, 0.8);
+      const glow = createSoftGlowSprite(0xa8f2ff, 1.9, 0.88);
+      orbGroup.add(core, glow);
+      g.add(orbGroup);
+      this.whillsOrbs.push({ mesh: orbGroup, angle: (i / 6) * Math.PI * 2, rad: 6 + (i % 2) * 3.5, height: 5.5 + (i % 3) * 2.2 });
     }
   }
 
@@ -3430,8 +3866,10 @@ export class TythonWorld {
     alignGroupToSphere(g, TYTHON_SPHERE_CENTER, TYTHON_MONOLITH_POS, 0);
     g.updateMatrixWorld(true);
     this.monolithGroup = g;
-    const obs = new THREE.MeshStandardMaterial({ color: 0x101118, roughness: 0.32, metalness: 0.62 });
-    const darkStone = new THREE.MeshStandardMaterial({ color: 0x1c1a24, roughness: 0.62, metalness: 0.34 });
+    const obs = createTythonCarvedObsidianMaterial(0x1a1924, 0x701630);
+    const darkStone = createTythonCarvedObsidianMaterial(0x282534, 0x461c42);
+    const bronzeTrim = createPbrMaterial('agedBronze', { color: 0x624438, roughness: 0.46, metalness: 0.72 });
+    const ritualFloorMat = getForceMandalaTopMaterial(0x3a3242, 0.52, 0.36);
     this.monolithRuneMat = new THREE.MeshBasicMaterial({ color: 0xd8284e });
     const violetGlow = new THREE.MeshBasicMaterial({
       color: 0x9c48ff,
@@ -3442,8 +3880,8 @@ export class TythonWorld {
       depthWrite: false,
     });
 
-    // 1. Carved r=34m obsidian altar ring floor + etched ritual sigil bands
-    const arenaFloor = new THREE.Mesh(new THREE.CylinderGeometry(34, 37.5, 1.4, 36), darkStone);
+    // 1. Carved r=34m obsidian altar ring floor + inlaid mandala paving + etched ritual sigil bands
+    const arenaFloor = new THREE.Mesh(new THREE.CylinderGeometry(34, 37.5, 1.4, 36), [darkStone, ritualFloorMat, darkStone]);
     arenaFloor.position.y = 0;
     arenaFloor.receiveShadow = true;
     const outerSigil = new THREE.Mesh(
@@ -3458,11 +3896,16 @@ export class TythonWorld {
     innerSigil.position.y = 0.74;
     g.add(arenaFloor, outerSigil, innerSigil);
 
-    // Southern entrance causeway linking Monolith Approach (0, 148, -765) to the altar ring
+    // Southern entrance causeway with stone edge parapets linking Monolith Approach to the altar ring
     const causeway = new THREE.Mesh(new THREE.BoxGeometry(11, 1.4, 24), darkStone);
     causeway.position.set(0, 0, 44);
     causeway.receiveShadow = true;
     g.add(causeway);
+    for (const sx of [-5.2, 5.2]) {
+      const curb = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.85, 24), obs);
+      curb.position.set(sx, 0.9, 44);
+      g.add(curb);
+    }
 
     // Stepped obsidian throne stairs on north edge leading up to the towering Monolith slab
     for (let st = 0; st < 4; st++) {
@@ -3471,13 +3914,22 @@ export class TythonWorld {
       g.add(step);
     }
 
-    // 2. Towering 96m Obsidian Monolith Slab & Crown perched on the northern rim of the altar
+    // 2. Towering 96m Carved Obsidian Monolith Slab, Buttresses, Cornice Collars & Crown
     const monolithZ = -24;
     const slab = new THREE.Mesh(new THREE.BoxGeometry(22, 96, 12), obs);
     slab.position.set(0, 44, monolithZ);
+    const slabPlinth = new THREE.Mesh(new THREE.BoxGeometry(26, 8, 16), darkStone);
+    slabPlinth.position.set(0, 4, monolithZ);
+    const slabCrownCollar = new THREE.Mesh(new THREE.BoxGeometry(24.5, 3.2, 14.5), bronzeTrim);
+    slabCrownCollar.position.set(0, 91.5, monolithZ);
     const crown = new THREE.Mesh(new THREE.ConeGeometry(14, 24, 4), obs);
     crown.rotation.y = Math.PI * 0.25;
     crown.position.set(0, 104, monolithZ);
+    for (const bx of [-12.5, 12.5]) {
+      const wing = new THREE.Mesh(new THREE.BoxGeometry(3.4, 58, 9.5), darkStone);
+      wing.position.set(bx, 29, monolithZ);
+      g.add(wing);
+    }
     const rune = new THREE.Mesh(new THREE.BoxGeometry(1.4, 72, 12.6), this.monolithRuneMat);
     rune.position.set(0, 46, monolithZ);
     this.monolithHalo = new THREE.Mesh(
@@ -3491,7 +3943,7 @@ export class TythonWorld {
       }),
     );
     this.monolithHalo.position.set(0, 82, monolithZ);
-    g.add(slab, crown, rune, this.monolithHalo);
+    g.add(slab, slabPlinth, slabCrownCollar, crown, rune, this.monolithHalo);
 
     // Ending sky beam & aurora halo (hidden until Final 3-Choice Whills Ending!)
     this.monolithEndingBeam = new THREE.Mesh(
@@ -3580,19 +4032,7 @@ export class TythonWorld {
     }
 
     // 6. 3 Crimson-Lit Obsidian Force Shards suspended around the altar ring (Force PUSH / GRAB to shatter Phase 2 Barrier!)
-    const shardMat = new THREE.MeshStandardMaterial({
-      color: 0x16101c,
-      emissive: 0xcc1830,
-      emissiveIntensity: 0.95,
-      roughness: 0.26,
-      metalness: 0.52,
-    });
-    const shardRimMat = new THREE.MeshBasicMaterial({
-      color: 0xff4662,
-      wireframe: true,
-      transparent: true,
-      opacity: 0.55,
-    });
+    const shardMat = createTythonKyberCrystalMaterial(0x281420, 0xcc1830, 1.05);
     const shardOffsets: [number, number, number][] = [
       [-13.5, 2.8, 4.5],
       [13.5, 2.8, 4.5],
@@ -3600,10 +4040,8 @@ export class TythonWorld {
     ];
     for (let i = 0; i < shardOffsets.length; i++) {
       const [ox, oy, oz] = shardOffsets[i];
-      const shardMesh = new THREE.Mesh(new THREE.OctahedronGeometry(1.05, 0), shardMat);
-      shardMesh.scale.set(0.85, 1.55, 0.85);
-      const cage = new THREE.Mesh(new THREE.OctahedronGeometry(1.25, 0), shardRimMat);
-      shardMesh.add(cage);
+      const shardMesh = buildKyberClusterMesh(0.88, 1.65, shardMat);
+      shardMesh.add(createSoftGlowSprite(0xff3858, 2.6, 0.55));
       const home = g.localToWorld(new THREE.Vector3(ox, oy, oz));
       shardMesh.position.copy(home);
       shardMesh.visible = false;
@@ -3693,13 +4131,14 @@ export class TythonWorld {
       depthWrite: false,
     });
 
-    // Flat circular ancient stone dais with concentric Force rings
+    // Flat circular ancient stone dais with concentric Force rings & inlaid mandala paving
+    const seeingTopMat = getForceMandalaTopMaterial(0xd8ceb8, 0.72, 0.14);
     const dais = new THREE.Mesh(new THREE.CylinderGeometry(12.2, 13.8, 1.2, 32), sandstoneMat);
     dais.position.y = 0.25;
     dais.receiveShadow = true;
-    const innerRing = new THREE.Mesh(new THREE.CylinderGeometry(7.6, 8.1, 0.35, 28), darkGraniteMat);
+    const innerRing = new THREE.Mesh(new THREE.CylinderGeometry(7.6, 8.1, 0.35, 28), [darkGraniteMat, seeingTopMat, darkGraniteMat]);
     innerRing.position.y = 0.95;
-    const centerAltar = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 3.2, 0.55, 16), sandstoneMat);
+    const centerAltar = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 3.2, 0.55, 16), [sandstoneMat, seeingTopMat, darkGraniteMat]);
     centerAltar.position.y = 1.22;
     const runeRing = new THREE.Mesh(new THREE.RingGeometry(4.2, 4.75, 36).rotateX(-Math.PI * 0.5), runeMat);
     runeRing.position.y = 1.16;
@@ -3825,6 +4264,7 @@ export class TythonWorld {
   private buildImperialTowns(isMobile: boolean): void {
     const wallMat = createTythonWeatheredStoneMaterial(0x88847a, 0.24, 0.42);
     const roofMat = createTythonWeatheredMetalMaterial(0x464e58, 0.58, 0.46);
+    const trimMat = createPbrMaterial('imperialDarkSteel', { color: 0x2b323c, roughness: 0.46, metalness: 0.68 });
     const impRedMat = createTythonWeatheredCanvasMaterial(0x7c282e);
     const rebBannerMat = this.visShared
       ? getTythonWbwBannerClothMaterial(this.visShared)
@@ -3837,7 +4277,7 @@ export class TythonWorld {
       tg.updateMatrixWorld(true);
       this.group.add(tg);
 
-      // Town buildings tailored per outpost
+      // Town buildings tailored per outpost with plinth, fascia trim, corner pilasters & awning canopy
       for (let b = 0; b < 5; b++) {
         const a = (b / 5) * Math.PI * 2 + 0.4;
         const r = 22 + (b % 2) * 8;
@@ -3847,9 +4287,15 @@ export class TythonWorld {
         const house = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), wallMat);
         house.position.set(Math.cos(a) * r, h * 0.5, Math.sin(a) * r);
         house.rotation.y = -a;
+        const baseSkirt = new THREE.Mesh(new THREE.BoxGeometry(w + 0.45, 0.75, d + 0.45), trimMat);
+        baseSkirt.position.y = -h * 0.5 + 0.38;
+        const fascia = new THREE.Mesh(new THREE.BoxGeometry(w + 0.35, 0.5, d + 0.35), trimMat);
+        fascia.position.y = h * 0.5 - 0.35;
         const roof = new THREE.Mesh(new THREE.BoxGeometry(w + 0.6, 0.7, d + 0.6), roofMat);
         roof.position.y = h * 0.5 + 0.35;
-        house.add(roof);
+        const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(2.4, 2.7, d + 0.16), trimMat);
+        doorFrame.position.y = -h * 0.5 + 1.35;
+        house.add(baseSkirt, fascia, roof, doorFrame);
         tg.add(house);
       }
 
@@ -3896,7 +4342,11 @@ export class TythonWorld {
           : idx % 3 === 1
             ? ['scout', 'b1', 'b2', 'b2', 'scout']
             : ['scout', 'scout', 'b2', 'b2', 'b1'];
-      const roles = isMobile ? fullRoles.slice(0, 3) : fullRoles;
+      const roles = this.game.isUltraLowGraphics
+        ? fullRoles.slice(0, 2)
+        : isMobile
+          ? fullRoles.slice(0, 3)
+          : fullRoles;
       const units: TythonGroundUnit[] = [];
       for (let u = 0; u < roles.length; u++) {
         const ua = (u / roles.length) * Math.PI * 2;
@@ -3965,14 +4415,25 @@ export class TythonWorld {
         padHolders.push(padHolder);
       }
 
-      // Imperial flight control tower
+      // Imperial flight control tower with base bunker, structural ribs & antenna spire
+      const towerBase = new THREE.Mesh(new THREE.CylinderGeometry(7.2, 8.6, 3.2, 8), padMat);
+      towerBase.position.set(0, 1.6, -30);
       const tower = new THREE.Mesh(new THREE.BoxGeometry(10, 26, 10), towerMat);
       tower.position.set(0, 13, -30);
+      for (const [rx, rz] of [[-4.9, -4.9], [4.9, -4.9], [-4.9, 4.9], [4.9, 4.9]]) {
+        const rib = new THREE.Mesh(new THREE.BoxGeometry(1.1, 25, 1.1), padMat);
+        rib.position.set(rx, 13, -30 + rz);
+        sg.add(rib);
+      }
       const bridge = new THREE.Mesh(new THREE.BoxGeometry(15, 5, 13), towerMat);
       bridge.position.set(0, 27, -29);
+      const bridgeCap = new THREE.Mesh(new THREE.BoxGeometry(15.8, 0.7, 13.8), padMat);
+      bridgeCap.position.set(0, 29.8, -29);
+      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.42, 9.5, 6), padMat);
+      mast.position.set(0, 34.5, -29);
       const windowStrip = new THREE.Mesh(new THREE.BoxGeometry(15.2, 1.6, 13.2), glowCyan);
       windowStrip.position.set(0, 27.2, -29);
-      sg.add(tower, bridge, windowStrip);
+      sg.add(towerBase, tower, bridge, bridgeCap, mast, windowStrip);
 
       // Cargo crate stacks
       for (let c = 0; c < 6; c++) {
@@ -4069,7 +4530,11 @@ export class TythonWorld {
 
       // Spaceport Garrison (Clone Wars -> GCW transitionable, defeat to liberate spaceport!)
       const fullRoles: TythonUnitRole[] = ['scout', 'scout', 'b2', 'b2', 'scout', 'b1'];
-      const roles = isMobile ? fullRoles.slice(0, 3) : fullRoles;
+      const roles = this.game.isUltraLowGraphics
+        ? fullRoles.slice(0, 2)
+        : isMobile
+          ? fullRoles.slice(0, 3)
+          : fullRoles;
       const units: TythonGroundUnit[] = [];
       for (let u = 0; u < roles.length; u++) {
         const ua = (u / roles.length) * Math.PI * 2;
@@ -4101,57 +4566,75 @@ export class TythonWorld {
 
   private buildExtraPois(_isMobile: boolean): void {
     const stoneMat = createTythonWeatheredStoneMaterial(0x969084, 0.22, 0.48);
+    const stoneDarkMat = createTythonWeatheredStoneMaterial(0x6d685e, 0.26, 0.56);
     const darkMetal = createTythonWeatheredMetalMaterial(0x3e444e, 0.52, 0.62);
+    const bronzeMat = createPbrMaterial('agedBronze', { color: 0x94764c, roughness: 0.44, metalness: 0.72 });
+    const mandalaFloor = getForceMandalaTopMaterial(0xd0c9b8, 0.72, 0.16);
 
-    // 1. Crashed Republic Venator Wreckage half-buried in a western canyon
+    // 1. Crashed Republic Venator Wreckage half-buried in a western canyon (real FotG capital GLB only!)
     const wreckG = new THREE.Group();
     alignGroupToSphere(wreckG, TYTHON_SPHERE_CENTER, TYTHON_VENATOR_WRECK_POS, 0);
-    const ven = cloneFotgModel('venator_republic') ?? cloneFotgModel('venator');
-    if (ven) {
+    const mountVenatorWreck = (ven: THREE.Object3D) => {
       const box = new THREE.Box3().setFromObject(ven);
       const sz = box.getSize(new THREE.Vector3());
-      const sc = 135 / Math.max(1, sz.z);
+      const sc = 135 / Math.max(1, sz.z, sz.x);
       ven.scale.setScalar(sc);
       ven.position.set(0, 6, 0);
       ven.rotation.set(0.18, 0.65, -0.26);
       wreckG.add(ven);
-    } else {
-      const hull = new THREE.Mesh(new THREE.ConeGeometry(28, 120, 4), darkMetal);
-      hull.rotation.set(Math.PI * 0.42, 0.5, 0.25);
-      hull.position.y = 14;
-      wreckG.add(hull);
+    };
+    const ven = cloneFotgModel('venator_republic') ?? cloneFotgModel('venator') ?? cloneFotgModel('arquitens');
+    if (ven) {
+      mountVenatorWreck(ven);
+    } else if (!this.game.isUltraLowGraphics) {
+      void loadFotgModel('venator_republic', _isMobile, assetUrl('assets/fotg/')).then((loaded) => {
+        if (loaded) mountVenatorWreck(loaded.clone(true));
+      });
     }
     this.group.add(wreckG);
 
     // 2. Imperial Communications Relay Spire on highland ridge
     const relayG = new THREE.Group();
     alignGroupToSphere(relayG, TYTHON_SPHERE_CENTER, TYTHON_RELAY_SPIRE_POS, 0);
-    const relayBase = new THREE.Mesh(new THREE.CylinderGeometry(8.5, 11.5, 6, 8), darkMetal);
-    relayBase.position.y = 3;
+    const relayFoot = new THREE.Mesh(new THREE.CylinderGeometry(12.2, 13.8, 2.2, 8), stoneDarkMat);
+    relayFoot.position.y = 1.1;
+    const relayBase = new THREE.Mesh(new THREE.CylinderGeometry(8.5, 11.2, 6, 8), darkMetal);
+    relayBase.position.y = 3.2;
     const relayMast = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 3.6, 78, 8), darkMetal);
     relayMast.position.y = 42;
+    for (let ringY of [20, 42, 62]) {
+      const col = new THREE.Mesh(new THREE.CylinderGeometry(3.8 - ringY * 0.03, 4.1 - ringY * 0.03, 1.4, 8), bronzeMat);
+      col.position.y = ringY;
+      relayG.add(col);
+    }
     const dishPivot = new THREE.Group();
     dishPivot.position.y = 74;
-    const dish = new THREE.Mesh(new THREE.ConeGeometry(9.5, 4.2, 16, 1, true), stoneMat);
+    const dish = new THREE.Mesh(new THREE.ConeGeometry(9.5, 4.2, 16, 1, true), darkMetal);
     dish.rotation.x = Math.PI * 0.35;
+    const dishRim = new THREE.Mesh(new THREE.TorusGeometry(9.5, 0.38, 6, 16), bronzeMat);
+    dishRim.rotation.x = Math.PI * 0.85;
     const dishBeacon = new THREE.Mesh(new THREE.SphereGeometry(1.4, 10, 8), new THREE.MeshBasicMaterial({ color: 0xff3440 }));
     dishBeacon.position.y = 9.5;
-    dishPivot.add(dish, dishBeacon);
+    dishPivot.add(dish, dishRim, dishBeacon);
     this.relayDishPivot = dishPivot;
-    relayG.add(relayBase, relayMast, dishPivot);
+    relayG.add(relayFoot, relayBase, relayMast, dishPivot);
     this.group.add(relayG);
 
-    // 3. Coastal Lighthouse on a rocky promontory
+    // 3. Coastal Lighthouse on a rocky promontory (banded stonework + bronze gallery deck + lantern)
     const lhG = new THREE.Group();
     alignGroupToSphere(lhG, TYTHON_SPHERE_CENTER, TYTHON_LIGHTHOUSE_POS, 0);
+    const lhPlinth = new THREE.Mesh(new THREE.CylinderGeometry(6.2, 7.6, 3.2, 12), stoneDarkMat);
+    lhPlinth.position.y = 1.6;
     const lhTower = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 5.2, 34, 12), stoneMat);
     lhTower.position.y = 17;
+    const lhGallery = new THREE.Mesh(new THREE.CylinderGeometry(4.5, 3.8, 1.2, 12), bronzeMat);
+    lhGallery.position.y = 33.4;
     const lhLantern = new THREE.Mesh(
-      new THREE.CylinderGeometry(3.6, 3.6, 4.2, 12),
+      new THREE.CylinderGeometry(3.4, 3.4, 4.2, 12),
       new THREE.MeshBasicMaterial({ color: 0xffe49c }),
     );
-    lhLantern.position.y = 35.5;
-    const lhCap = new THREE.Mesh(new THREE.ConeGeometry(4.2, 4.5, 12), darkMetal);
+    lhLantern.position.y = 35.6;
+    const lhCap = new THREE.Mesh(new THREE.ConeGeometry(4.4, 4.6, 12), darkMetal);
     lhCap.position.y = 39.8;
     const beamPivot = new THREE.Group();
     beamPivot.position.y = 35.5;
@@ -4170,13 +4653,13 @@ export class TythonWorld {
     lightCone.position.x = 65;
     beamPivot.add(lightCone);
     this.lighthouseBeamPivot = beamPivot;
-    lhG.add(lhTower, lhLantern, lhCap, beamPivot);
+    lhG.add(lhPlinth, lhTower, lhGallery, lhLantern, lhCap, beamPivot);
     this.group.add(lhG);
 
     // 4. Ancient Standing Stone Circle in eastern meadow plateau
     const scG = new THREE.Group();
     alignGroupToSphere(scG, TYTHON_SPHERE_CENTER, TYTHON_STONE_CIRCLE_POS, 0);
-    const altar = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 5.0, 1.2, 12), stoneMat);
+    const altar = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 5.0, 1.2, 16), [stoneDarkMat, mandalaFloor, stoneDarkMat]);
     altar.position.y = 0.6;
     const altarGlow = new THREE.Mesh(
       new THREE.RingGeometry(2.2, 2.7, 24).rotateX(-Math.PI * 0.5),
@@ -4188,9 +4671,12 @@ export class TythonWorld {
       const a = (i / 12) * Math.PI * 2;
       const r = 18.5;
       const h = 6.5 + (i % 3) * 2.2;
-      const menhir = new THREE.Mesh(new THREE.BoxGeometry(2.1, h, 1.3), stoneMat);
+      const menhir = new THREE.Mesh(new THREE.BoxGeometry(2.1, h, 1.3), i % 2 === 0 ? stoneMat : stoneDarkMat);
       menhir.position.set(Math.cos(a) * r, h * 0.45, Math.sin(a) * r);
       menhir.rotation.set((i % 2 === 0 ? 1 : -1) * 0.08, -a, 0);
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(2.35, 0.55, 1.55), stoneDarkMat);
+      cap.position.y = h * 0.5;
+      menhir.add(cap);
       scG.add(menhir);
     }
     this.group.add(scG);
@@ -4203,6 +4689,249 @@ export class TythonWorld {
     this.baseSpeederBike = new SpeederBike(this.game, TYTHON_BASE_POS.x + 38, TYTHON_BASE_POS.z + 18, Math.PI * 1.12, '74-Z Speeder Bike');
     this.baseSpeederBike.group.visible = false;
     this.game.hovers.push(this.baseSpeederBike);
+
+    // 6. Kaleth Falls Meditation Shrine beside the northern spherical river (carved reflecting basin + stone torii + Kyber beacons)
+    const timberMat = createTythonWeatheredTimberMaterial(0x7c634b);
+    const kyberCyanMat = createTythonKyberCrystalMaterial(0x60d8ff, 0x269cc8, 1.0);
+    const kyberAmberMat = createTythonKyberCrystalMaterial(0xffd068, 0xc88218, 1.0);
+
+    const fallsG = new THREE.Group();
+    alignGroupToSphere(fallsG, TYTHON_SPHERE_CENTER, TYTHON_WATERFALL_SHRINE_POS, 0.25);
+    const fallsDais = new THREE.Mesh(new THREE.CylinderGeometry(14, 16.5, 1.4, 20), [stoneDarkMat, mandalaFloor, stoneDarkMat]);
+    fallsDais.position.y = 0.5;
+    const basinWall = new THREE.Mesh(new THREE.CylinderGeometry(5.1, 5.5, 0.65, 20, 1, true), stoneMat);
+    basinWall.position.y = 1.42;
+    const basinPool = new THREE.Mesh(
+      new THREE.CircleGeometry(4.95, 20).rotateX(-Math.PI * 0.5),
+      new THREE.MeshBasicMaterial({ color: 0x3ec8e8, transparent: true, opacity: 0.55 }),
+    );
+    basinPool.position.y = 1.52;
+    const basinRim = new THREE.Mesh(new THREE.CylinderGeometry(5.2, 5.2, 0.14, 20, 1, true), bronzeMat);
+    basinRim.position.y = 1.72;
+    const lintel = new THREE.Mesh(new THREE.BoxGeometry(16.2, 1.35, 2.2), stoneDarkMat);
+    lintel.position.set(0, 9.8, -5.5);
+    const lintelTrim = new THREE.Mesh(new THREE.BoxGeometry(16.8, 0.35, 2.4), bronzeMat);
+    lintelTrim.position.set(0, 10.6, -5.5);
+    fallsG.add(fallsDais, basinWall, basinPool, basinRim, lintel, lintelTrim);
+    for (const sx of [-6.5, 6.5]) {
+      const pilPlinth = new THREE.Mesh(new THREE.BoxGeometry(2.5, 1.2, 2.5), stoneDarkMat);
+      pilPlinth.position.set(sx, 1.35, -5.5);
+      const pil = new THREE.Mesh(new THREE.BoxGeometry(1.8, 9.2, 1.8), stoneMat);
+      pil.position.set(sx, 5.4, -5.5);
+      const cap = buildKyberClusterMesh(0.68, 1.65, kyberCyanMat);
+      cap.position.set(sx, 11.4, -5.5);
+      fallsG.add(pilPlinth, pil, cap);
+    }
+    this.group.add(fallsG);
+
+    // 7. Ancient Je'daii Aqueduct crossing the highland river gorge (carved parapets + braced stone piers)
+    const aqG = new THREE.Group();
+    alignGroupToSphere(aqG, TYTHON_SPHERE_CENTER, TYTHON_SUNKEN_AQUEDUCT_POS, 0);
+    const aqDeck = new THREE.Mesh(new THREE.BoxGeometry(10.4, 1.2, 34), stoneMat);
+    aqDeck.position.y = 1.7;
+    aqG.add(aqDeck);
+    for (const rx of [-4.8, 4.8]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.95, 34), stoneDarkMat);
+      rail.position.set(rx, 2.65, 0);
+      aqG.add(rail);
+    }
+    for (const az of [-12, -4, 4, 12]) {
+      const pierL = new THREE.Mesh(new THREE.BoxGeometry(2.2, 6.5, 2.8), stoneDarkMat);
+      pierL.position.set(-4.0, -1.6, az);
+      const pierR = new THREE.Mesh(new THREE.BoxGeometry(2.2, 6.5, 2.8), stoneDarkMat);
+      pierR.position.set(4.0, -1.6, az);
+      const capBeam = new THREE.Mesh(new THREE.BoxGeometry(11.2, 0.65, 3.1), bronzeMat);
+      capBeam.position.set(0, 1.0, az);
+      aqG.add(pierL, pierR, capBeam);
+    }
+    this.group.add(aqG);
+
+    // 8. Downed Republic LAAT/i Gunship in wooded ravine
+    const laatG = new THREE.Group();
+    alignGroupToSphere(laatG, TYTHON_SPHERE_CENTER, TYTHON_LAAT_CRASH_POS, 0);
+    const mountLaat = (m: THREE.Object3D) => {
+      const b = new THREE.Box3().setFromObject(m);
+      const sz = b.getSize(new THREE.Vector3());
+      m.scale.setScalar(18 / Math.max(1, sz.z, sz.x));
+      m.position.set(0, 2.2, 0);
+      m.rotation.set(0.14, 0.85, -0.22);
+      laatG.add(m);
+    };
+    const laatMdl = cloneFotgModel('laat');
+    if (laatMdl) mountLaat(laatMdl);
+    else if (!this.game.isUltraLowGraphics) {
+      void loadFotgModel('laat', _isMobile, assetUrl('assets/fotg/')).then((loaded) => {
+        if (loaded) mountLaat(loaded.clone(true));
+      });
+    }
+    for (const [cx, cz] of [[-5, 6], [6, 5], [-4, -7]]) {
+      const crate = new THREE.Mesh(new THREE.BoxGeometry(1.6, 1.2, 1.2), darkMetal);
+      crate.position.set(cx, 0.6, cz);
+      laatG.add(crate);
+    }
+    this.group.add(laatG);
+
+    // 9. Kyber Crystal Arch Canyon on eastern ridge (sculpted masonry voussoir arches + multi-shard crystal clusters)
+    const crysG = new THREE.Group();
+    alignGroupToSphere(crysG, TYTHON_SPHERE_CENTER, TYTHON_CRYSTAL_ARCH_POS, 0.4);
+    const crysDais = new THREE.Mesh(new THREE.CylinderGeometry(11.5, 13.8, 1.1, 18), [stoneDarkMat, mandalaFloor, stoneDarkMat]);
+    crysDais.position.y = 0.45;
+    crysG.add(crysDais);
+    for (const az of [-6, 6]) {
+      const arch = buildSculptedStoneArch(stoneMat, stoneDarkMat, bronzeMat, 9.5, 1.25);
+      arch.position.set(0, 0.5, az);
+      crysG.add(arch);
+    }
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const spire = buildKyberClusterMesh(0.75 + (i % 2) * 0.25, 2.1, kyberCyanMat);
+      spire.position.set(Math.cos(a) * 6.5, 2.0, Math.sin(a) * 6.5);
+      spire.rotation.y = a;
+      crysG.add(spire);
+    }
+    this.group.add(crysG);
+
+    // 10. Highland Je'daii Watchtower Citadel (stepped buttresses + crenellated parapet + Kyber beacon)
+    const wtG = new THREE.Group();
+    alignGroupToSphere(wtG, TYTHON_SPHERE_CENTER, TYTHON_WATCHTOWER_CITADEL_POS, 0);
+    const wtBase = new THREE.Mesh(new THREE.CylinderGeometry(15.5, 18.0, 1.4, 16), [stoneDarkMat, mandalaFloor, stoneDarkMat]);
+    wtBase.position.y = 0.6;
+    const wtKeep = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 5.8, 22, 8), stoneMat);
+    wtKeep.position.set(0, 11.5, -5.5);
+    const wtParapet = new THREE.Mesh(new THREE.CylinderGeometry(5.1, 4.5, 1.4, 8), stoneDarkMat);
+    wtParapet.position.set(0, 22.1, -5.5);
+    const wtCollar = new THREE.Mesh(new THREE.CylinderGeometry(4.8, 4.8, 0.45, 8), bronzeMat);
+    wtCollar.position.set(0, 18.0, -5.5);
+    const wtBeacon = buildKyberClusterMesh(0.95, 1.7, kyberAmberMat);
+    wtBeacon.position.set(0, 24.4, -5.5);
+    wtG.add(wtBase, wtKeep, wtParapet, wtCollar, wtBeacon);
+    this.group.add(wtG);
+
+    // 11. Tythos Highland Pilgrim Village & Timber Pier (framed highland cottages + stone plinths + lantern posts)
+    const vilG = new THREE.Group();
+    alignGroupToSphere(vilG, TYTHON_SPHERE_CENTER, TYTHON_HIGHLAND_VILLAGE_POS, 0);
+    const vilPlaza = new THREE.Mesh(new THREE.CylinderGeometry(18.0, 20.5, 0.9, 18), stoneMat);
+    vilPlaza.position.y = 0.35;
+    vilG.add(vilPlaza);
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * Math.PI * 2 + 0.3;
+      const hx = Math.cos(a) * 11.5;
+      const hz = Math.sin(a) * 11.5;
+      const baseFoot = new THREE.Mesh(new THREE.BoxGeometry(4.7, 0.65, 4.7), stoneDarkMat);
+      baseFoot.position.set(hx, 0.85, hz);
+      const cabin = new THREE.Mesh(new THREE.BoxGeometry(4.4, 3.2, 4.4), timberMat);
+      cabin.position.set(hx, 2.4, hz);
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(4.65, 0.35, 4.65), bronzeMat);
+      beam.position.set(hx, 3.9, hz);
+      const roof = new THREE.Mesh(new THREE.ConeGeometry(3.8, 2.1, 4), stoneDarkMat);
+      roof.position.set(hx, 5.05, hz);
+      roof.rotation.y = Math.PI * 0.25;
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.14, 2.1, 6), timberMat);
+      post.position.set(hx * 0.72, 1.35, hz * 0.72);
+      const lamp = new THREE.Mesh(new THREE.OctahedronGeometry(0.32, 0), kyberAmberMat);
+      lamp.position.set(hx * 0.72, 2.52, hz * 0.72);
+      vilG.add(baseFoot, cabin, beam, roof, post, lamp);
+    }
+    const pier = new THREE.Mesh(new THREE.BoxGeometry(4.0, 0.6, 12.0), timberMat);
+    pier.position.set(0, 0.55, 19.0);
+    for (const pz of [14.5, 19.5, 24.2]) {
+      for (const px of [-1.7, 1.7]) {
+        const piling = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 2.8, 6), stoneDarkMat);
+        piling.position.set(px, -0.2, pz);
+        vilG.add(piling);
+      }
+    }
+    vilG.add(pier);
+    this.group.add(vilG);
+  }
+
+  private buildOrbitalCapitalFleet(isMobile: boolean): void {
+    const cwGrp = new THREE.Group();
+    cwGrp.name = 'tython-orbital-cw-fleet';
+    const gcwGrp = new THREE.Group();
+    gcwGrp.name = 'tython-orbital-gcw-fleet';
+    this.orbitalCwGroup = cwGrp;
+    this.orbitalGcwGroup = gcwGrp;
+
+    const specs: {
+      era: 'cw' | 'gcw';
+      key: FotgModelKey;
+      faction: 'alliance' | 'empire';
+      name: string;
+      targetMeters: number;
+      latDeg: number;
+      lonDeg: number;
+      alt: number;
+      speed: number;
+      yawOffset: number;
+      engineCol: number;
+    }[] = [
+      { era: 'cw', key: 'venator_republic', faction: 'alliance', name: 'Republic Venator Cruiser', targetMeters: 420, latDeg: 78, lonDeg: -22, alt: 980, speed: 0.012, yawOffset: Math.PI * 0.5, engineCol: 0x6ce8ff },
+      { era: 'cw', key: 'venator_republic', faction: 'alliance', name: 'Republic Venator Flagship', targetMeters: 420, latDeg: 64, lonDeg: 58, alt: 1120, speed: 0.010, yawOffset: -Math.PI * 0.5, engineCol: 0x6ce8ff },
+      { era: 'cw', key: 'arquitens', faction: 'alliance', name: 'Republic Arquitens Light Cruiser', targetMeters: 205, latDeg: 74, lonDeg: -82, alt: 920, speed: 0.016, yawOffset: Math.PI * 0.5, engineCol: 0x6ce8ff },
+      { era: 'cw', key: 'arquitens', faction: 'alliance', name: 'Republic Arquitens Escort', targetMeters: 205, latDeg: 48, lonDeg: 132, alt: 1050, speed: -0.014, yawOffset: -Math.PI * 0.5, engineCol: 0x6ce8ff },
+      { era: 'cw', key: 'cr90', faction: 'alliance', name: 'Republic CR90 Corvette', targetMeters: 150, latDeg: 82, lonDeg: 18, alt: 880, speed: 0.018, yawOffset: Math.PI * 0.5, engineCol: 0x52deff },
+
+      { era: 'gcw', key: 'isd', faction: 'empire', name: 'Imperial Star Destroyer Dominator', targetMeters: 440, latDeg: 76, lonDeg: -15, alt: 1040, speed: 0.011, yawOffset: Math.PI * 0.5, engineCol: 0x66e4ff },
+      { era: 'gcw', key: 'isd', faction: 'empire', name: 'Imperial Star Destroyer Chimaera', targetMeters: 440, latDeg: 58, lonDeg: 105, alt: 1220, speed: 0.009, yawOffset: -Math.PI * 0.5, engineCol: 0x66e4ff },
+      { era: 'gcw', key: 'arquitens', faction: 'empire', name: 'Imperial Arquitens Cruiser', targetMeters: 210, latDeg: 71, lonDeg: 32, alt: 940, speed: 0.015, yawOffset: Math.PI * 0.5, engineCol: 0x66e4ff },
+      { era: 'gcw', key: 'gozanti', faction: 'empire', name: 'Imperial Gozanti Cruiser', targetMeters: 74, latDeg: 81, lonDeg: -65, alt: 890, speed: 0.019, yawOffset: Math.PI * 0.5, engineCol: 0xffa64a },
+      { era: 'gcw', key: 'homeone', faction: 'alliance', name: 'MC80 Home One Flagship', targetMeters: 390, latDeg: 62, lonDeg: -135, alt: 1280, speed: -0.010, yawOffset: -Math.PI * 0.5, engineCol: 0x52dcff },
+      { era: 'gcw', key: 'nebulonb', faction: 'alliance', name: 'Rebel Nebulon-B Frigate', targetMeters: 210, latDeg: 69, lonDeg: -148, alt: 1180, speed: -0.012, yawOffset: -Math.PI * 0.5, engineCol: 0x52dcff },
+      { era: 'gcw', key: 'cr90', faction: 'alliance', name: 'Rebel CR90 Blockade Runner', targetMeters: 150, latDeg: 54, lonDeg: -115, alt: 1080, speed: -0.015, yawOffset: -Math.PI * 0.5, engineCol: 0x52dcff },
+    ];
+
+    const attachShipModel = (holder: THREE.Group, s: (typeof specs)[number], mdl: THREE.Object3D) => {
+      const box = new THREE.Box3().setFromObject(mdl);
+      const sz = box.getSize(new THREE.Vector3());
+      const maxDim = Math.max(1, sz.x, sz.y, sz.z);
+      mdl.scale.setScalar(s.targetMeters / maxDim);
+      holder.add(mdl);
+      attachCapitalEngineGlows(mdl, s.key, { color: s.engineCol, lite: isMobile, flareScale: 3.0 });
+    };
+
+    const activeSpecs = this.game.isUltraLowGraphics
+      ? specs
+          .filter((_, idx) => idx === 0 || idx === 5)
+          .map((s) => (s.key === 'venator_republic' ? { ...s, key: 'venator' as FotgModelKey } : s))
+      : specs;
+
+    for (const s of activeSpecs) {
+      const shipG = new THREE.Group();
+      const orbitR = TYTHON_SPHERE_RADIUS + s.alt;
+      const latRad = (s.latDeg * Math.PI) / 180;
+      const lonRad = (s.lonDeg * Math.PI) / 180;
+      const cLat = Math.cos(latRad);
+      _v1.set(cLat * Math.sin(lonRad), Math.sin(latRad), cLat * Math.cos(lonRad)).normalize();
+      shipG.position.copy(_v1).multiplyScalar(orbitR).add(TYTHON_SPHERE_CENTER);
+      alignGroupToSphere(shipG, TYTHON_SPHERE_CENTER, shipG.position, s.yawOffset);
+
+      const cached = cloneFotgModel(s.key);
+      if (cached) {
+        attachShipModel(shipG, s, cached);
+      } else if (!this.game.isUltraLowGraphics) {
+        void loadFotgModel(s.key, isMobile, assetUrl('assets/fotg/')).then((loaded) => {
+          if (loaded) attachShipModel(shipG, s, loaded.clone(true));
+        });
+      }
+      (s.era === 'cw' ? cwGrp : gcwGrp).add(shipG);
+      this.orbitalCapitals.push({
+        group: shipG,
+        era: s.era,
+        faction: s.faction,
+        name: s.name,
+        orbitR,
+        latRad,
+        lonRad,
+        speed: s.speed,
+        yawOffset: s.yawOffset,
+      });
+    }
+
+    const gcw = this.isGcwEra();
+    cwGrp.visible = !gcw;
+    gcwGrp.visible = gcw;
+    this.group.add(cwGrp, gcwGrp);
   }
 
   private buildOrbitalMoonAndGlobe(isMobile: boolean): void {
@@ -4220,16 +4949,22 @@ export class TythonWorld {
     const ruinG = new THREE.Group();
     const localCrest = TYTHON_ASHLA_SANCTUARY_DIR.clone().multiplyScalar(ASHLA_SPHERE_BODY.surfaceRadiusAt(TYTHON_ASHLA_SANCTUARY_DIR));
     alignGroupToSphere(ruinG, new THREE.Vector3(0, 0, 0), localCrest, 0);
-    const ruinStone = new THREE.MeshStandardMaterial({ color: 0x9aa6b4, roughness: 0.82, metalness: 0.14, fog: false });
-    const ruinPad = new THREE.Mesh(new THREE.CylinderGeometry(20.5, 23.0, 0.9, 28), ruinStone);
+    const ruinStone = createTythonAncientMarbleMaterial(0xc0c8d4, 0.08, false);
+    const ruinDarkStone = createTythonAncientMarbleMaterial(0x7c8694, 0.05, false);
+    const ashlaMandala = getForceMandalaTopMaterial(0xc4ddf0, 0.66, 0.2, false);
+    const ashlaBronze = createPbrMaterial('agedBronze', { color: 0x9c8866, roughness: 0.4, metalness: 0.74, fog: false });
+    const ruinPad = new THREE.Mesh(new THREE.CylinderGeometry(20.5, 23.0, 0.9, 28), [ruinDarkStone, ashlaMandala, ruinDarkStone]);
     ruinPad.position.y = 0.25;
+    const obPlinth = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 5.1, 1.4, 8), ruinDarkStone);
+    obPlinth.position.set(0, 0.85, -10);
     const obelisk = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 3.2, 26, 4), ruinStone);
     obelisk.position.set(0, 13.5, -10);
-    const crystal = new THREE.Mesh(
-      new THREE.OctahedronGeometry(2.4, 0),
-      new THREE.MeshBasicMaterial({ color: 0x8ef2ff, fog: false }),
-    );
-    crystal.position.set(0, 29.5, -10);
+    const obCollar = new THREE.Mesh(new THREE.CylinderGeometry(1.85, 1.55, 0.8, 4), ashlaBronze);
+    obCollar.position.set(0, 26.2, -10);
+    const crystalMat = createTythonKyberCrystalMaterial(0xa4efff, 0x4cc8ff, 1.25, false);
+    const crystal = buildKyberClusterMesh(1.45, 1.75, crystalMat);
+    crystal.add(createSoftGlowSprite(0x9cf2ff, 7.2, 0.72));
+    crystal.position.set(0, 29.8, -10);
     this.ashlaObeliskCrystal = crystal;
     const ruinHalo = new THREE.Mesh(
       new THREE.RingGeometry(15.5, 16.4, 36).rotateX(-Math.PI * 0.5),
@@ -4243,16 +4978,23 @@ export class TythonWorld {
       }),
     );
     ruinHalo.position.y = 0.72;
-    ruinG.add(ruinPad, obelisk, crystal, ruinHalo);
+    ruinG.add(ruinPad, obPlinth, obelisk, obCollar, crystal, ruinHalo);
 
-    // Fractured lunar colonnade pillars around the landing dais
+    // Fractured lunar colonnade pillars with carved plinths & capitals around the landing dais
     for (let i = 0; i < 8; i++) {
       const a = (i / 8) * Math.PI * 2 + 0.2;
       const h = 4.5 + (i % 3) * 3.4;
+      const pilG = new THREE.Group();
+      pilG.position.set(Math.cos(a) * 18.2, 0, Math.sin(a) * 18.2);
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(1.08, 1.25, 0.65, 8), ruinDarkStone);
+      base.position.y = 0.32;
       const pil = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.92, h, 8), ruinStone);
-      pil.position.set(Math.cos(a) * 18.2, h * 0.5, Math.sin(a) * 18.2);
-      if (i % 3 === 2) pil.rotation.z = 0.16;
-      ruinG.add(pil);
+      pil.position.y = h * 0.5;
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 0.82, 0.45, 8), ashlaBronze);
+      cap.position.y = h + 0.1;
+      if (i % 3 === 2) pilG.rotation.z = 0.14;
+      pilG.add(base, pil, cap);
+      ruinG.add(pilG);
     }
     moonG.add(ruinG);
     this.ashlaMoonGroup = moonG;
@@ -4273,6 +5015,12 @@ export class TythonWorld {
       { id: 'relay_spire', name: 'Imperial Relay Spire', shortLabel: 'RELAY SPIRE', pos: TYTHON_RELAY_SPIRE_POS.clone(), radius: 85, kind: 'landmark' },
       { id: 'lighthouse', name: 'Tython Coastal Lighthouse', shortLabel: 'LIGHTHOUSE', pos: TYTHON_LIGHTHOUSE_POS.clone(), radius: 70, kind: 'landmark' },
       { id: 'stone_circle', name: 'Ancient Standing Stone Circle', shortLabel: 'STONE CIRCLE', pos: TYTHON_STONE_CIRCLE_POS.clone(), radius: 70, kind: 'landmark' },
+      { id: 'waterfall_shrine', name: 'Kaleth Falls Meditation Shrine', shortLabel: 'FALLS SHRINE', pos: TYTHON_WATERFALL_SHRINE_POS.clone(), radius: 66, kind: 'temple' },
+      { id: 'sunken_aqueduct', name: "Ancient Je'daii Aqueduct", shortLabel: 'AQUEDUCT', pos: TYTHON_SUNKEN_AQUEDUCT_POS.clone(), radius: 68, kind: 'landmark' },
+      { id: 'laat_crash', name: 'Downed Republic LAAT/i Gunship', shortLabel: 'LAAT WRECK', pos: TYTHON_LAAT_CRASH_POS.clone(), radius: 66, kind: 'landmark' },
+      { id: 'crystal_arch', name: 'Kyber Crystal Arch Canyon', shortLabel: 'CRYSTAL ARCH', pos: TYTHON_CRYSTAL_ARCH_POS.clone(), radius: 70, kind: 'landmark' },
+      { id: 'watchtower_citadel', name: "Highland Je'daii Watchtower", shortLabel: 'WATCHTOWER', pos: TYTHON_WATCHTOWER_CITADEL_POS.clone(), radius: 70, kind: 'temple' },
+      { id: 'highland_village', name: 'Tythos Highland Village', shortLabel: 'HIGHLAND VILLAGE', pos: TYTHON_HIGHLAND_VILLAGE_POS.clone(), radius: 82, kind: 'landmark' },
       { id: 'ashla_moon', name: 'Abandoned Moon Ashla', shortLabel: 'ASHLA MOON', pos: TYTHON_ASHLA_RUINS_POS.clone(), radius: 220, kind: 'moon' },
       ...TYTHON_TOWN_SPECS.map((t): TythonPoiMarker => ({
         id: t.id,
@@ -4378,32 +5126,70 @@ export class TythonWorld {
       }
     }
 
-    // 3 AI Rival Podracers (strictly hidden until startPodraceChallenge() activates the 3-lap race!)
-    const rivalSpecs: { name: string; primary: number; accent: number; speed: number; latOff: number }[] = [
-      { name: 'Sebulba Dug', primary: 0xe66824, accent: 0xffd058, speed: 84, latOff: -4.2 },
-      { name: 'Gasgano Xexto', primary: 0x2ea874, accent: 0x62f6ff, speed: 79, latOff: 4.2 },
-      { name: 'Dud Bolt', primary: 0xc83244, accent: 0xff9468, speed: 74, latOff: 0.0 },
+    // 3 AI Rival Podracers (using curated AAA Blender GLBs sebulba/teemto/bumpy with textured fallback until loaded)
+    const rivalSpecs: { name: string; glId: string; primary: number; accent: number; speed: number; latOff: number }[] = [
+      { name: 'Sebulba Dug', glId: 'sebulba', primary: 0xe66824, accent: 0xffd058, speed: 84, latOff: -4.2 },
+      { name: 'Teemto Pagalies', glId: 'teemto', primary: 0x2ea874, accent: 0x62f6ff, speed: 79, latOff: 4.2 },
+      { name: 'Ark Bumpy Roose', glId: 'bumpy', primary: 0xc83244, accent: 0xff9468, speed: 74, latOff: 0.0 },
     ];
+    const isMob = this.game.isMobileGraphics || this.game.input.isMobile;
+    const ultraLow = this.game.isUltraLowGraphics;
+    const attachRivalGlb = (
+      rg: THREE.Group,
+      fallback: THREE.Group,
+      parts: NonNullable<ReturnType<typeof clonePodracerParts>>,
+      glId: string,
+    ) => {
+      const engScale = glId === 'sebulba' ? 1.08 : 1.0;
+      parts.cockpit.position.set(0, -0.1, -2.2);
+      parts.engineL.position.set(-1.75, 0.06, 3.8);
+      parts.engineR.position.set(1.75, 0.06, 3.8);
+      if (parts.fanL) {
+        parts.fanL.position.set(0, 0, 1.38 * engScale);
+        parts.engineL.add(parts.fanL);
+      }
+      if (parts.fanR) {
+        parts.fanR.position.set(0, 0, 1.38 * engScale);
+        parts.engineR.add(parts.fanR);
+      }
+      rg.add(parts.cockpit, parts.engineL, parts.engineR);
+      fallback.visible = false;
+    };
     this.podraceRivals = [];
     for (let ri = 0; ri < rivalSpecs.length; ri++) {
       const rs = rivalSpecs[ri];
       const rg = new THREE.Group();
-      const hullMat = new THREE.MeshStandardMaterial({ color: rs.primary, roughness: 0.36, metalness: 0.58 });
-      const engMat = new THREE.MeshStandardMaterial({ color: 0x383e48, roughness: 0.42, metalness: 0.72 });
+      const fb = new THREE.Group();
+      const hullMat = createPbrMaterial('republicArmor', { color: rs.primary, roughness: 0.36, metalness: 0.58 });
+      const engMat = createPbrMaterial('imperialDarkSteel', { color: 0x383e48, roughness: 0.42, metalness: 0.72 });
       const glowMat = new THREE.MeshBasicMaterial({ color: rs.accent });
       const pod = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.9, 2.8), hullMat);
-      pod.position.set(0, 0.5, -2.8);
+      pod.position.set(0, 0.5, -2.2);
       const engL = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.54, 4.6, 10).rotateX(Math.PI * 0.5), engMat);
-      engL.position.set(-2.0, 0.65, 2.2);
+      engL.position.set(-1.75, 0.65, 3.8);
       const engR = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.54, 4.6, 10).rotateX(Math.PI * 0.5), engMat);
-      engR.position.set(2.0, 0.65, 2.2);
-      const binder = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.16, 0.16), glowMat);
-      binder.position.set(0, 0.65, 3.6);
-      const jetL = new THREE.Mesh(new THREE.ConeGeometry(0.45, 2.2, 8).rotateX(-Math.PI * 0.5), glowMat);
-      jetL.position.set(-2.0, 0.65, -0.9);
-      const jetR = new THREE.Mesh(new THREE.ConeGeometry(0.45, 2.2, 8).rotateX(-Math.PI * 0.5), glowMat);
-      jetR.position.set(2.0, 0.65, -0.9);
-      rg.add(pod, engL, engR, binder, jetL, jetR);
+      engR.position.set(1.75, 0.65, 3.8);
+      fb.add(pod, engL, engR);
+
+      // Persistent glowing energy binder & thruster jets shared with GLB mode
+      const binder = new THREE.Mesh(new THREE.BoxGeometry(3.1, 0.14, 0.14), glowMat);
+      binder.position.set(0, 0.25, 4.4);
+      const jetL = new THREE.Mesh(new THREE.ConeGeometry(0.42, 2.2, 8).rotateX(-Math.PI * 0.5), glowMat);
+      jetL.position.set(-1.75, 0.2, 1.3);
+      const jetR = new THREE.Mesh(new THREE.ConeGeometry(0.42, 2.2, 8).rotateX(-Math.PI * 0.5), glowMat);
+      jetR.position.set(1.75, 0.2, 1.3);
+      rg.add(fb, binder, jetL, jetR);
+
+      const cachedParts = clonePodracerParts(rs.glId, isMob);
+      if (cachedParts) {
+        attachRivalGlb(rg, fb, cachedParts, rs.glId);
+      } else if (!ultraLow) {
+        void loadPodracerModel(rs.glId, isMob).then(() => {
+          const loaded = clonePodracerParts(rs.glId, isMob);
+          if (loaded) attachRivalGlb(rg, fb, loaded, rs.glId);
+        });
+      }
+
       rg.visible = false;
       this.group.add(rg);
       this.podraceRivals.push({
@@ -4460,7 +5246,7 @@ export class TythonWorld {
 
   private buildAtAtBossArena(): void {
     // Sea boulders along Western Basalt Cliffs for tactical cover against AT-AT chin-blasters!
-    const rockMat = new THREE.MeshStandardMaterial({ color: 0x3b404a, roughness: 0.86, metalness: 0.1 });
+    const rockMat = createTythonWeatheredStoneMaterial(0x525760, 0.18, 0.25);
     const boulderOffsets: [number, number, number][] = [
       [18, 12, 3.6],
       [28, -10, 4.2],
@@ -4473,6 +5259,10 @@ export class TythonWorld {
       const bPos = offsetPosOnSphere(TYTHON_SPHERE_BODY, POI_ATAT_CLIFF.dir, ox, oz, rad * 0.45, false);
       const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(rad, 1), rockMat);
       rock.scale.set(1.2, 0.85, 1.0);
+      const ledge = new THREE.Mesh(new THREE.DodecahedronGeometry(rad * 0.64, 1), rockMat);
+      ledge.position.set(rad * 0.48, -rad * 0.22, rad * 0.26);
+      ledge.rotation.set(0.4, 0.8, 0.2);
+      rock.add(ledge);
       alignGroupToSphere(rock, TYTHON_SPHERE_CENTER, bPos, ox * 0.13);
       rock.castShadow = !this.game.input.isMobile;
       rock.receiveShadow = true;
@@ -4488,8 +5278,8 @@ export class TythonWorld {
       this.atatRig = gpuAtAt;
       this.atatPivot.add(gpuAtAt.root);
     } else {
-      // Crisp procedural AT-AT fallback
-      const hullMat = new THREE.MeshStandardMaterial({ color: 0x8e96a0, roughness: 0.52, metalness: 0.5 });
+      // Crisp textured procedural AT-AT fallback
+      const hullMat = createPbrMaterial('imperialSteel', { color: 0x8e96a0, roughness: 0.52, metalness: 0.5 });
       const body = new THREE.Mesh(new THREE.BoxGeometry(6.8, 6.2, 14.5), hullMat);
       body.position.set(0, 15.5, 0);
       const head = new THREE.Mesh(new THREE.BoxGeometry(3.8, 3.6, 5.2), hullMat);
@@ -5606,6 +6396,16 @@ export class TythonWorld {
             : 'capital';
       out.push({ pos: pm.pos, team, name: pm.shortLabel });
     }
+    const wantEra = this.isGcwEra() ? 'gcw' : 'cw';
+    for (let i = 0; i < this.orbitalCapitals.length; i++) {
+      const oc = this.orbitalCapitals[i];
+      if (oc.era !== wantEra) continue;
+      out.push({
+        pos: oc.group.position,
+        team: oc.faction === 'alliance' ? 'ally' : 'capital',
+        name: oc.name,
+      });
+    }
     return out;
   }
 
@@ -5848,6 +6648,31 @@ export class TythonWorld {
     }
     if (this.lighthouseBeamPivot) this.lighthouseBeamPivot.rotation.y += dt * 0.55;
     if (this.relayDishPivot) this.relayDishPivot.rotation.y += dt * 0.35;
+
+    // 2b. Tython Orbital Capital Fleets gently orbit Tython & exchange distant turbolaser broadsides
+    const activeEra = this.isGcwEra() ? 'gcw' : 'cw';
+    for (let i = 0; i < this.orbitalCapitals.length; i++) {
+      const oc = this.orbitalCapitals[i];
+      if (oc.era !== activeEra) continue;
+      oc.lonRad += oc.speed * dt;
+      const cLat = Math.cos(oc.latRad);
+      _v1.set(cLat * Math.sin(oc.lonRad), Math.sin(oc.latRad), cLat * Math.cos(oc.lonRad)).normalize();
+      oc.group.position.copy(_v1).multiplyScalar(oc.orbitR).add(TYTHON_SPHERE_CENTER);
+      alignGroupToSphere(oc.group, TYTHON_SPHERE_CENTER, oc.group.position, oc.yawOffset);
+    }
+    this.orbitalSalvoCD -= dt;
+    if (this.orbitalSalvoCD <= 0 && activeEra === 'gcw' && this.orbitalCapitals.length > 0) {
+      this.orbitalSalvoCD = 0.85 + Math.random() * 0.9;
+      const imps = this.orbitalCapitals.filter((c) => c.era === 'gcw' && c.faction === 'empire');
+      const rebs = this.orbitalCapitals.filter((c) => c.era === 'gcw' && c.faction === 'alliance');
+      if (imps.length > 0 && rebs.length > 0) {
+        const shooter = imps[Math.floor(Math.random() * imps.length)];
+        const tgt = rebs[Math.floor(Math.random() * rebs.length)];
+        _v1.copy(shooter.group.position);
+        _v2.copy(tgt.group.position).sub(_v1).normalize().multiplyScalar(540);
+        this.game.bolts.fire(_v1, _v2, 'enemy', { color: 0x52ff68, damage: 0, life: 2.2, length: 18, width: 0.7 });
+      }
+    }
 
     // 3. POI Discovery Toasts + Permanent Saber Workbench Unlocks & Whills Force-Echo Payoffs (ZERO spoilers!)
     for (const pm of this.poiMarkers) {

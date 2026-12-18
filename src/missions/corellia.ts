@@ -16,6 +16,7 @@ import {
 } from '../entities/fotgModels';
 import { createAtPtRig, type AtPtRigController } from '../entities/vehicleRig';
 import { getTerrainPhotoUniform } from '../world/terrainTextures';
+import { applyPbrSurface } from '../world/pbrMaterials';
 
 export interface CorelliaObjective {
   stage: number;
@@ -780,9 +781,21 @@ export class CorelliaMission {
     this.group.add(oceanMesh);
 
     // 4. Coronet City Illuminated Coastal Skyline, Seawalls, Spaceport Terminal & Grand Bay Bridge
-    const towerMat = new THREE.MeshStandardMaterial({ color: 0x525c6a, roughness: 0.36, metalness: 0.70 });
-    const towerWarm = new THREE.MeshStandardMaterial({ color: 0x6a6462, roughness: 0.42, metalness: 0.56 });
-    const darkSteel = new THREE.MeshStandardMaterial({ color: 0x222832, roughness: 0.46, metalness: 0.78 });
+    const towerMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0x525c6a, roughness: 0.36, metalness: 0.70 }),
+      'cityTowerSteel',
+      { repeatX: 2, repeatY: 6 },
+    );
+    const towerWarm = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0x6a6462, roughness: 0.42, metalness: 0.56 }),
+      'cityTowerWarm',
+      { repeatX: 2, repeatY: 6 },
+    );
+    const darkSteel = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0x222832, roughness: 0.46, metalness: 0.78 }),
+      'imperialDarkSteel',
+      { repeatX: 4, repeatY: 2 },
+    );
     const goldWinMat = new THREE.MeshBasicMaterial({ color: 0xffd27a });
     const cyanWinMat = new THREE.MeshBasicMaterial({ color: 0x82e6ff });
     this.beaconGlowMat = new THREE.MeshBasicMaterial({ color: 0xff4234 });
@@ -853,9 +866,20 @@ export class CorelliaMission {
     const towerTopY = 152;
     const cableHalfZ = 14.2;
 
-    const concreteMat = new THREE.MeshStandardMaterial({ color: 0x5c636c, roughness: 0.88, metalness: 0.14 });
-    const cableMat = new THREE.MeshStandardMaterial({ color: 0x262c36, roughness: 0.42, metalness: 0.78 });
-    const trussMat = new THREE.MeshStandardMaterial({ color: 0x353c48, roughness: 0.52, metalness: 0.68 });
+    const concreteMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0x5c636c, roughness: 0.88, metalness: 0.14 }),
+      'ferrocrete',
+      { repeatX: 3, repeatY: 3 },
+    );
+    const cableMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0x262c36, roughness: 0.42, metalness: 0.78 }),
+      'imperialDarkSteel',
+    );
+    const trussMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0x353c48, roughness: 0.52, metalness: 0.68 }),
+      'bridgeTruss',
+      { repeatX: 4, repeatY: 2 },
+    );
     const lampWarmMat = new THREE.MeshBasicMaterial({ color: 0xffd284 });
     const trafficWarmMat = new THREE.MeshBasicMaterial({ color: 0xffe096 });
     const trafficCyanMat = new THREE.MeshBasicMaterial({ color: 0x8ae8ff });
@@ -1298,8 +1322,14 @@ export class CorelliaMission {
     let beamMesh: THREE.Mesh | null = null;
 
     if (kind === 'turbolaser') {
-      const steel = new THREE.MeshStandardMaterial({ color: 0x4b535e, roughness: 0.40, metalness: 0.72 });
-      const dark = new THREE.MeshStandardMaterial({ color: 0x22262e, roughness: 0.48, metalness: 0.76 });
+      const steel = applyPbrSurface(
+        new THREE.MeshStandardMaterial({ color: 0x4b535e, roughness: 0.40, metalness: 0.72 }),
+        'imperialSteel',
+      );
+      const dark = applyPbrSurface(
+        new THREE.MeshStandardMaterial({ color: 0x22262e, roughness: 0.48, metalness: 0.76 }),
+        'imperialDarkSteel',
+      );
       const base = new THREE.Mesh(new THREE.CylinderGeometry(6.5, 8.8, 7.5, 10), dark);
       base.position.y = 3.7;
       const head = new THREE.Group();
@@ -1315,8 +1345,14 @@ export class CorelliaMission {
       g.add(base, head);
       spinPart = head;
     } else if (kind === 'jammer') {
-      const steel = new THREE.MeshStandardMaterial({ color: 0x3b4452, roughness: 0.38, metalness: 0.76 });
-      const dark = new THREE.MeshStandardMaterial({ color: 0x1a1f28, roughness: 0.46, metalness: 0.74 });
+      const steel = applyPbrSurface(
+        new THREE.MeshStandardMaterial({ color: 0x3b4452, roughness: 0.38, metalness: 0.76 }),
+        'imperialSteel',
+      );
+      const dark = applyPbrSurface(
+        new THREE.MeshStandardMaterial({ color: 0x1a1f28, roughness: 0.46, metalness: 0.74 }),
+        'imperialDarkSteel',
+      );
       const coreMat = new THREE.MeshBasicMaterial({ color: 0xff5a2c });
       const ped = new THREE.Mesh(new THREE.CylinderGeometry(11, 15, 22, 10), dark);
       ped.position.y = 11;
@@ -1344,7 +1380,10 @@ export class CorelliaMission {
       beamMesh = beam;
     } else if (kind === 'atpt') {
       const fb = new THREE.Group();
-      const steel = new THREE.MeshStandardMaterial({ color: 0x5c646e, roughness: 0.46, metalness: 0.65 });
+      const steel = applyPbrSurface(
+        new THREE.MeshStandardMaterial({ color: 0x5c646e, roughness: 0.46, metalness: 0.65 }),
+        'imperialSteel',
+      );
       const pod = new THREE.Mesh(new THREE.BoxGeometry(3.8, 3.2, 4.4), steel);
       pod.position.y = 4.6;
       const legL = new THREE.Mesh(new THREE.BoxGeometry(0.9, 4.4, 1.0), steel);

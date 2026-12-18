@@ -1,6 +1,12 @@
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { getTerrainPhotoUniform, getWbwBannerTexture } from '../world/terrainTextures';
+import {
+  getTerrainNormalUniform,
+  getTerrainPhotoUniform,
+  getTerrainRoughnessUniform,
+  getWbwBannerTexture,
+} from '../world/terrainTextures';
+import { applyPbrSurface } from '../world/pbrMaterials';
 import { protectCustomShaderMaterial } from '../entities/fotgModels';
 import { CELESTIAL_GLSL_NOISE, createGlowSprite, createMoon, crescentLightDir, type MoonHandle } from '../fx/celestialBodies';
 import {
@@ -14,6 +20,7 @@ import {
   ashlaSphereElev,
   surfaceBasis,
   type SphericalBody,
+  type TythonSphereRiver,
 } from './tythonSphere';
 
 /**
@@ -179,6 +186,10 @@ export function upgradeTythonTerrainMaterial(
   const uSand = isMobile ? uGranite : getTerrainPhotoUniform('tatooine_sand');
   const uStone = isMobile ? uGranite : getTerrainPhotoUniform('tatooine_sandstone');
   const uSnow = isMobile ? uGranite : getTerrainPhotoUniform('hoth_snow');
+  const uMeadowN = isMobile ? null : getTerrainNormalUniform('tython_meadow');
+  const uGraniteN = isMobile ? null : getTerrainNormalUniform('tython_granite');
+  const uMeadowR = isMobile ? null : getTerrainRoughnessUniform('tython_meadow');
+  const uGraniteR = isMobile ? null : getTerrainRoughnessUniform('tython_granite');
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTexMeadow = uMeadow;
     shader.uniforms.uTexGranite = uGranite;
@@ -187,6 +198,10 @@ export function upgradeTythonTerrainMaterial(
       shader.uniforms.uTexSand = uSand;
       shader.uniforms.uTexStone = uStone;
       shader.uniforms.uTexSnow = uSnow;
+      shader.uniforms.uTexMeadowN = uMeadowN!;
+      shader.uniforms.uTexGraniteN = uGraniteN!;
+      shader.uniforms.uTexMeadowR = uMeadowR!;
+      shader.uniforms.uTexGraniteR = uGraniteR!;
     }
     shader.uniforms.uCam = shared ? shared.uCam : { value: new THREE.Vector3() };
     shader.uniforms.uTime = shared ? shared.uTime : { value: 0 };
@@ -221,7 +236,11 @@ export function upgradeTythonTerrainMaterial(
       ? ''
       : `uniform sampler2D uTexSand;
         uniform sampler2D uTexStone;
-        uniform sampler2D uTexSnow;`;
+        uniform sampler2D uTexSnow;
+        uniform sampler2D uTexMeadowN;
+        uniform sampler2D uTexGraniteN;
+        uniform sampler2D uTexMeadowR;
+        uniform sampler2D uTexGraniteR;`;
     const triFn = isMobile
       ? `vec3 tyTri(sampler2D t, vec3 p, vec3 bw, float s) {
           return texture2D(t, p.zy * s).rgb * bw.x + texture2D(t, p.xz * s).rgb * bw.y + texture2D(t, p.xy * s).rgb * bw.z;
@@ -252,6 +271,8 @@ export function upgradeTythonTerrainMaterial(
             vec3 grad = sign(det) * (dFdx(tyMicroH) * r1 + dFdy(tyMicroH) * r2);
             normal = normalize(abs(det) * normal - bumpStr * grad);
           }
+          vec3 tyViewPerturb = (viewMatrix * vec4(tyPhotoNormW, 0.0)).xyz;
+          normal = normalize(normal + tyViewPerturb * (0.42 * tyBumpNear));
         }`;
     const sampleCompositeBlock = isMobile
       ? `float nearMix = 1.0 - smoothstep(42.0, 220.0, vTyDist);
@@ -385,6 +406,8 @@ export function upgradeTythonTerrainMaterial(
         float tyMicroH = 0.5;
         float tyBumpWeight = 0.35;
         float tyBumpNear = 0.0;
+        float tyPhotoRough = 0.85;
+        vec3 tyPhotoNormW = vec3(0.0);
         {
           vec3 P = vTyWPos;
           vec3 Nw = normalize(vTyWNrm);
@@ -457,6 +480,22 @@ export function upgradeTythonTerrainMaterial(
           tyMicroH = mix(hGround, lumGranite * (0.7 + 0.3 * strata), wCliff);
           tyMicroH = mix(tyMicroH, 0.5, tySnowW * 0.75);
           tyBumpWeight = clamp(0.38 + tyRockW * 0.45 + tyPlazaW * 0.22 + wForest * 0.18 - tySwash * 0.35, 0.08, 1.0);
+          ${
+            isMobile
+              ? ''
+              : `if (tyBumpNear > 0.01) {
+            vec2 mnXZ = texture2D(uTexMeadowN, P.xz * 0.135).xy * 2.0 - 1.0;
+            vec2 gnZY = texture2D(uTexGraniteN, P.zy * 0.095).xy * 2.0 - 1.0;
+            vec2 gnXZ = texture2D(uTexGraniteN, P.xz * 0.095).xy * 2.0 - 1.0;
+            vec2 gnXY = texture2D(uTexGraniteN, P.xy * 0.095).xy * 2.0 - 1.0;
+            vec3 mNormW = vec3(mnXZ.x, 0.0, mnXZ.y) * bw.y;
+            vec3 gNormW = vec3(0.0, gnZY.y, gnZY.x) * bw.x + vec3(gnXZ.x, 0.0, gnXZ.y) * bw.y + vec3(gnXY.x, gnXY.y, 0.0) * bw.z;
+            tyPhotoNormW = mix(mNormW, gNormW, tyRockW) * (1.0 - tySnowW * 0.7);
+            float rm = texture2D(uTexMeadowR, P.xz * 0.135).g;
+            float rg = texture2D(uTexGraniteR, P.xz * 0.095).g * bw.y + texture2D(uTexGraniteR, P.zy * 0.095).g * bw.x + texture2D(uTexGraniteR, P.xy * 0.095).g * bw.z;
+            tyPhotoRough = clamp(mix(rm, rg, tyRockW), 0.32, 0.96);
+          }`
+          }
 
           float tyOrbLift = mix(1.0, 1.48, smoothstep(450.0, 1900.0, vTyDist));
           diffuseColor.rgb = col * mix(0.54, 1.0, vTyAO) * tyOrbLift;
@@ -466,8 +505,8 @@ export function upgradeTythonTerrainMaterial(
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
-        roughnessFactor = mix(roughnessFactor, 0.92, 1.0 - tyRockW);
-        roughnessFactor = mix(roughnessFactor, 0.78, tyRockW * 0.75);
+        roughnessFactor = mix(roughnessFactor, mix(0.92, tyPhotoRough, tyBumpNear * 0.75), 1.0 - tyRockW);
+        roughnessFactor = mix(roughnessFactor, mix(0.78, tyPhotoRough * 0.92, tyBumpNear * 0.8), tyRockW * 0.75);
         roughnessFactor = mix(roughnessFactor, 0.82, tyPlazaW * 0.65);
         roughnessFactor = mix(roughnessFactor, 0.68, tyPebble * 0.55);
         roughnessFactor = mix(roughnessFactor, 0.24, tyWet);
@@ -487,7 +526,7 @@ export function upgradeTythonTerrainMaterial(
         #include <opaque_fragment>`,
       );
   };
-  mat.customProgramCacheKey = () => (isMobile ? 'tython-terrain-sphere-triplanar-mob-v3' : 'tython-terrain-sphere-triplanar-v8');
+  mat.customProgramCacheKey = () => (isMobile ? 'tython-terrain-sphere-triplanar-mob-v3' : 'tython-terrain-sphere-triplanar-pbr-v9');
   mat.needsUpdate = true;
   protectCustomShaderMaterial(mat);
 }
@@ -1857,7 +1896,7 @@ function applyCanopySway(mat: THREE.MeshStandardMaterial, shared: TythonSharedUn
         #endif
         vec3 tyTreeWorld = (modelMatrix * vec4(tyO, 1.0)).xyz;
         float tyTreeDist = length(tyTreeWorld - uCam);
-        float tyTreeFade = (1.0 - smoothstep(580.0, 840.0, tyTreeDist)) * (1.0 - smoothstep(0.55, 0.65, uSpaceBlend));
+        float tyTreeFade = (1.0 - smoothstep(1050.0, 1550.0, tyTreeDist)) * (1.0 - smoothstep(0.55, 0.65, uSpaceBlend));
         transformed *= tyTreeFade;
         ${
           strength > 0
@@ -2234,12 +2273,16 @@ export function createTythonWeatheredStoneMaterial(
             + texture2D(uTexGranite, vArchW.xz * ${scale.toFixed(3)}).rgb * bw.y
             + texture2D(uTexGranite, vArchW.xy * ${scale.toFixed(3)}).rgb * bw.z;
           float patina = tyNoise2(vArchW.xz * 0.45 + vArchW.y * 0.28);
-          float mortar = smoothstep(0.03, 0.08, abs(fract(vArchW.y * 0.85) - 0.5));
-          vec3 stCol = diffuseColor.rgb * g1 * (0.95 + 0.38 * patina) * mix(0.76, 1.0, mortar);
+          float courseRow = floor(vArchW.y * 0.85);
+          float hMortar = smoothstep(0.03, 0.08, abs(fract(vArchW.y * 0.85) - 0.5));
+          float vCoord = fract((vArchW.x + vArchW.z) * 0.42 + courseRow * 0.5);
+          float vMortar = smoothstep(0.025, 0.065, abs(vCoord - 0.5));
+          float mortar = min(hMortar, mix(0.68, 1.0, vMortar));
+          vec3 stCol = diffuseColor.rgb * g1 * (0.95 + 0.38 * patina) * mix(0.74, 1.0, mortar);
           float moss = smoothstep(0.55, 0.90, Nw.y) * smoothstep(0.38, 0.78, patina) * ${mossStrength.toFixed(2)};
           stCol = mix(stCol, vec3(0.28, 0.34, 0.21) * (0.78 + 0.44 * g1.g), moss);
           diffuseColor.rgb = stCol;
-          archMicro = dot(g1, vec3(0.299, 0.587, 0.114)) * mix(0.65, 1.0, mortar);
+          archMicro = dot(g1, vec3(0.299, 0.587, 0.114)) * mix(0.62, 1.0, mortar);
         }`,
       )
       .replace(
@@ -2253,12 +2296,192 @@ export function createTythonWeatheredStoneMaterial(
           float det = dot(sigS, r1);
           if (abs(det) > 1e-8) {
             vec3 grad = sign(det) * (dFdx(archMicro) * r1 + dFdy(archMicro) * r2);
-            normal = normalize(abs(det) * normal - 0.36 * grad);
+            normal = normalize(abs(det) * normal - 0.38 * grad);
           }
         }`,
       );
   };
-  mat.customProgramCacheKey = () => `tython-arch-stone-${scale.toFixed(2)}-${mossStrength.toFixed(2)}`;
+  mat.customProgramCacheKey = () => `tython-arch-stone-v2-${scale.toFixed(2)}-${mossStrength.toFixed(2)}`;
+  protectCustomShaderMaterial(mat);
+  return mat;
+}
+
+/** Tri-planar carved Tythonian Jedi marble / pale limestone ashlar with mineral veining and optional lichen patina. */
+export function createTythonAncientMarbleMaterial(
+  tintHex = 0xd6d1c6,
+  mossStrength = 0.28,
+  fog = true,
+): THREE.MeshStandardMaterial {
+  const uStone = getTerrainPhotoUniform('tatooine_sandstone');
+  const uGranite = getTerrainPhotoUniform('tython_granite');
+  const mat = new THREE.MeshStandardMaterial({
+    color: tintHex,
+    roughness: 0.68,
+    metalness: 0.08,
+    fog,
+  });
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTexStone = uStone;
+    shader.uniforms.uTexGranite = uGranite;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>\nvarying vec3 vMarW;\nvarying vec3 vMarN;`)
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vMarW = (modelMatrix * vec4(transformed, 1.0)).xyz;
+        vMarN = normalize(mat3(modelMatrix) * objectNormal);`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform sampler2D uTexStone;
+        uniform sampler2D uTexGranite;
+        varying vec3 vMarW;
+        varying vec3 vMarN;
+        ${NOISE2_GLSL}`,
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        float marMicro = 0.5;
+        {
+          vec3 Nw = normalize(vMarN);
+          vec3 bw = pow(abs(Nw), vec3(4.0));
+          bw /= (bw.x + bw.y + bw.z + 1e-4);
+          vec3 s1 = texture2D(uTexStone, vMarW.zy * 0.22).rgb * bw.x
+            + texture2D(uTexStone, vMarW.xz * 0.22).rgb * bw.y
+            + texture2D(uTexStone, vMarW.xy * 0.22).rgb * bw.z;
+          vec3 g1 = texture2D(uTexGranite, vMarW.zy * 0.34).rgb * bw.x
+            + texture2D(uTexGranite, vMarW.xz * 0.34).rgb * bw.y
+            + texture2D(uTexGranite, vMarW.xy * 0.34).rgb * bw.z;
+          vec3 grain = mix(s1 * vec3(0.96, 0.96, 0.98), g1 * vec3(1.02, 1.02, 1.0), 0.36);
+          float vein = smoothstep(0.42, 0.62, tyNoise2(vMarW.xz * 0.65 + vec2(vMarW.y * 0.9, -vMarW.y * 0.4)));
+          float courseY = vMarW.y * 0.72;
+          float row = floor(courseY);
+          float hSeam = smoothstep(0.025, 0.068, abs(fract(courseY) - 0.5));
+          float vSeam = smoothstep(0.022, 0.058, abs(fract((vMarW.x - vMarW.z) * 0.38 + row * 0.5) - 0.5));
+          float joint = min(hSeam, mix(0.75, 1.0, vSeam));
+          vec3 col = diffuseColor.rgb * grain * (0.94 + 0.16 * vein) * mix(0.68, 1.0, joint);
+          float patina = tyNoise2(vMarW.xz * 0.42 + vMarW.y * 0.22);
+          float moss = smoothstep(0.58, 0.92, Nw.y) * smoothstep(0.44, 0.80, patina) * ${mossStrength.toFixed(2)};
+          col = mix(col, vec3(0.32, 0.38, 0.25) * (0.82 + 0.32 * g1.g), moss);
+          diffuseColor.rgb = col;
+          marMicro = dot(grain, vec3(0.299, 0.587, 0.114)) * mix(0.52, 1.0, joint);
+        }`,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+        {
+          vec3 sigS = dFdx(-vViewPosition);
+          vec3 sigT = dFdy(-vViewPosition);
+          vec3 r1 = cross(sigT, normal);
+          vec3 r2 = cross(normal, sigS);
+          float det = dot(sigS, r1);
+          if (abs(det) > 1e-8) {
+            vec3 grad = sign(det) * (dFdx(marMicro) * r1 + dFdy(marMicro) * r2);
+            normal = normalize(abs(det) * normal - 0.42 * grad);
+          }
+        }`,
+      );
+  };
+  mat.customProgramCacheKey = () => `tython-ancient-marble-v1-${mossStrength.toFixed(2)}-${fog ? '1' : '0'}`;
+  protectCustomShaderMaterial(mat);
+  return mat;
+}
+
+/** Tri-planar carved volcanic Sith basalt/obsidian with fractured crystal seams and specular relief. */
+export function createTythonCarvedObsidianMaterial(
+  tintHex = 0x262230,
+  veinHex = 0x621626,
+): THREE.MeshStandardMaterial {
+  const uBasalt = getTerrainPhotoUniform('sullust_basalt');
+  const vc = new THREE.Color(veinHex);
+  const mat = new THREE.MeshStandardMaterial({
+    color: tintHex,
+    roughness: 0.38,
+    metalness: 0.5,
+  });
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTexBasalt = uBasalt;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>\nvarying vec3 vObsW;\nvarying vec3 vObsN;`)
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vObsW = (modelMatrix * vec4(transformed, 1.0)).xyz;
+        vObsN = normalize(mat3(modelMatrix) * objectNormal);`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform sampler2D uTexBasalt;
+        varying vec3 vObsW;
+        varying vec3 vObsN;
+        ${NOISE2_GLSL}`,
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        float obsMicro = 0.5;
+        {
+          vec3 Nw = normalize(vObsN);
+          vec3 bw = pow(abs(Nw), vec3(4.0));
+          bw /= (bw.x + bw.y + bw.z + 1e-4);
+          vec3 b1 = texture2D(uTexBasalt, vObsW.zy * 0.24).rgb * bw.x
+            + texture2D(uTexBasalt, vObsW.xz * 0.24).rgb * bw.y
+            + texture2D(uTexBasalt, vObsW.xy * 0.24).rgb * bw.z;
+          float fracN = tyNoise2(vObsW.xz * 0.78 + vObsW.y * 0.55);
+          float diagA = smoothstep(0.025, 0.06, abs(fract((vObsW.y + vObsW.x * 0.35) * 0.55) - 0.5));
+          float diagB = smoothstep(0.025, 0.06, abs(fract((vObsW.y - vObsW.z * 0.35) * 0.55) - 0.5));
+          float seam = min(diagA, diagB);
+          vec3 col = diffuseColor.rgb * (0.75 + 0.95 * b1) * mix(0.42, 1.12, seam);
+          float vein = smoothstep(0.84, 0.96, fracN) * (1.0 - seam * 0.65);
+          col = mix(col, vec3(${vc.r.toFixed(3)}, ${vc.g.toFixed(3)}, ${vc.b.toFixed(3)}), vein * 0.55);
+          diffuseColor.rgb = col;
+          obsMicro = dot(b1, vec3(0.299, 0.587, 0.114)) * mix(0.45, 1.0, seam);
+        }`,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+        {
+          vec3 sigS = dFdx(-vViewPosition);
+          vec3 sigT = dFdy(-vViewPosition);
+          vec3 r1 = cross(sigT, normal);
+          vec3 r2 = cross(normal, sigS);
+          float det = dot(sigS, r1);
+          if (abs(det) > 1e-8) {
+            vec3 grad = sign(det) * (dFdx(obsMicro) * r1 + dFdy(obsMicro) * r2);
+            normal = normalize(abs(det) * normal - 0.48 * grad);
+          }
+        }`,
+      );
+  };
+  mat.customProgramCacheKey = () => `tython-carved-obsidian-v1-${veinHex.toString(16)}`;
+  protectCustomShaderMaterial(mat);
+  return mat;
+}
+
+/** Faceted PBR Kyber crystal material with crisp cleavage normals & internal refraction-like highlights. */
+export function createTythonKyberCrystalMaterial(
+  colorHex: number,
+  emissiveHex: number,
+  emissiveIntensity = 0.72,
+  fog = true,
+): THREE.MeshStandardMaterial {
+  const mat = new THREE.MeshStandardMaterial({
+    color: colorHex,
+    emissive: emissiveHex,
+    emissiveIntensity,
+    roughness: 0.18,
+    metalness: 0.28,
+    flatShading: true,
+    fog,
+  });
+  applyPbrSurface(mat, 'kyberCrystal', { repeatX: 2, repeatY: 2, normalScale: 0.9 });
   protectCustomShaderMaterial(mat);
   return mat;
 }
@@ -2274,6 +2497,7 @@ export function createTythonWeatheredMetalMaterial(
     roughness,
     metalness,
   });
+  applyPbrSurface(mat, 'imperialSteel', { repeatX: 2, repeatY: 2, normalScale: 0.65 });
   protectCustomShaderMaterial(mat);
   return mat;
 }
@@ -2285,6 +2509,7 @@ export function createTythonWeatheredTimberMaterial(tintHex = 0x9e8c78): THREE.M
     roughness: 0.86,
     metalness: 0.04,
   });
+  applyPbrSurface(mat, 'weatheredTimber', { repeatX: 2, repeatY: 2, normalScale: 0.75 });
   protectCustomShaderMaterial(mat);
   return mat;
 }
@@ -2296,6 +2521,7 @@ export function createTythonWeatheredCanvasMaterial(tintHex = 0x767864): THREE.M
     roughness: 0.90,
     metalness: 0.02,
   });
+  applyPbrSurface(mat, 'canvasWeave', { repeatX: 2, repeatY: 2, normalScale: 0.55 });
   protectCustomShaderMaterial(mat);
   return mat;
 }
@@ -3673,9 +3899,9 @@ export function createSphericalTythonFoliage(
     new THREE.Color(0.84, 0.68, 0.62),
   ];
 
-  const grassMax = isMobile ? 260 : 1850;
-  const fernMax = isMobile ? 75 : 480;
-  const flowerMax = isMobile ? 75 : 480;
+  const grassMax = isMobile ? 320 : 2800;
+  const fernMax = isMobile ? 95 : 720;
+  const flowerMax = isMobile ? 95 : 720;
 
   const grassMesh = makeLayer(buildGrassTuftGeometry(rnd), makeGrassCardTexture(rnd, isMobile), grassMax, 0.34, grassCols, 'tython-sph-grass-v1');
   const fernMesh = makeLayer(buildFernGeometry(rnd), makeFernFrondTexture(rnd, isMobile), fernMax, 0.18, fernCols, 'tython-sph-fern-v1');
@@ -3694,9 +3920,9 @@ export function createSphericalTythonFoliage(
     }
     return arr;
   };
-  const grassOff = mkOffsets(grassMax, isMobile ? 46 : 64, 0.82, 1.42);
-  const fernOff = mkOffsets(fernMax, isMobile ? 54 : 74, 0.84, 1.55);
-  const flowerOff = mkOffsets(flowerMax, isMobile ? 42 : 56, 0.82, 1.32);
+  const grassOff = mkOffsets(grassMax, isMobile ? 48 : 88, 0.82, 1.48);
+  const fernOff = mkOffsets(fernMax, isMobile ? 56 : 98, 0.84, 1.58);
+  const flowerOff = mkOffsets(flowerMax, isMobile ? 44 : 76, 0.82, 1.36);
 
   const _east = new THREE.Vector3();
   const _north = new THREE.Vector3();
@@ -3825,6 +4051,150 @@ export function buildTythonSphericalSeaStacks(
     out.push(im);
   }
   return out;
+}
+
+/**
+ * Animated spherical mountain rivers & cascading rapids/waterfalls hugging Tython's carved channels.
+ */
+export function buildTythonSphericalRivers(
+  rivers: readonly TythonSphereRiver[],
+  body: SphericalBody,
+  shared: TythonSharedUniforms,
+  isMobile: boolean,
+): THREE.Group {
+  const grp = new THREE.Group();
+  grp.name = 'TythonSphericalRivers';
+
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const foams: number[] = [];
+  const indices: number[] = [];
+  let vertBase = 0;
+
+  const substeps = isMobile ? 7 : 12;
+  const tang = new THREE.Vector3();
+  const side = new THREE.Vector3();
+  const ptC = new THREE.Vector3();
+
+  for (const rv of rivers) {
+    if (rv.points.length < 2) continue;
+    const samples: { dir: THREE.Vector3; r: number }[] = [];
+    for (let s = 0; s < rv.points.length - 1; s++) {
+      const a = rv.points[s];
+      const b = rv.points[s + 1];
+      const n = s === rv.points.length - 2 ? substeps : substeps - 1;
+      for (let k = 0; k <= n; k++) {
+        const t = k / substeps;
+        const d = new THREE.Vector3().lerpVectors(a, b, t).normalize();
+        const surfR = body.surfaceRadiusAt(d);
+        const rWater = Math.max(body.radius + 0.35, surfR + 2.35);
+        samples.push({ dir: d, r: rWater });
+      }
+    }
+
+    let accumLen = 0;
+    const halfW = rv.widthM * 0.62;
+    for (let i = 0; i < samples.length; i++) {
+      const prev = samples[Math.max(0, i - 1)];
+      const cur = samples[i];
+      const next = samples[Math.min(samples.length - 1, i + 1)];
+      if (i > 0) {
+        accumLen += cur.dir.angleTo(prev.dir) * cur.r;
+      }
+      tang.subVectors(next.dir, prev.dir);
+      if (tang.lengthSq() < 1e-6) tang.set(0, 0, 1);
+      else tang.normalize();
+      side.crossVectors(cur.dir, tang);
+      if (side.lengthSq() < 1e-6) side.set(1, 0, 0);
+      else side.normalize();
+
+      const dropSlope = Math.abs(next.r - prev.r) / Math.max(1, next.dir.angleTo(prev.dir) * cur.r);
+      const waterfallFoam = Math.min(1, Math.max(0, (dropSlope - 0.14) * 4.5));
+
+      ptC.copy(cur.dir).multiplyScalar(cur.r).add(body.center);
+      const v = accumLen * 0.04;
+      for (const sgn of [-1, 1]) {
+        positions.push(ptC.x + side.x * halfW * sgn, ptC.y + side.y * halfW * sgn, ptC.z + side.z * halfW * sgn);
+        uvs.push(sgn < 0 ? 0 : 1, v);
+        foams.push(waterfallFoam);
+      }
+      if (i > 0) {
+        const i0 = vertBase + (i - 1) * 2;
+        indices.push(i0, i0 + 1, i0 + 2, i0 + 1, i0 + 3, i0 + 2);
+      }
+    }
+    vertBase += samples.length * 2;
+  }
+
+  if (positions.length > 0) {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setAttribute('aFoam', new THREE.Float32BufferAttribute(foams, 1));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+
+    const mat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      uniforms: {
+        uTime: shared.uTime,
+        uSpaceBlend: shared.uSpaceBlend,
+        uSunDir: shared.uSunDir,
+      },
+      vertexShader: `
+        attribute float aFoam;
+        varying vec2 vUv;
+        varying float vFoam;
+        varying vec3 vWorldPos;
+        varying vec3 vWorldNorm;
+        void main() {
+          vUv = uv;
+          vFoam = aFoam;
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldPos = wp.xyz;
+          vWorldNorm = normalize(mat3(modelMatrix) * normal);
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform float uSpaceBlend;
+        uniform vec3 uSunDir;
+        varying vec2 vUv;
+        varying float vFoam;
+        varying vec3 vWorldPos;
+        varying vec3 vWorldNorm;
+        void main() {
+          float spaceVis = 1.0 - smoothstep(0.45, 0.72, uSpaceBlend);
+          if (spaceVis <= 0.01) discard;
+          float bankMask = smoothstep(0.0, 0.16, vUv.x) * (1.0 - smoothstep(0.84, 1.0, vUv.x));
+          float bankEdgeFoam = (1.0 - smoothstep(0.10, 0.24, abs(vUv.x - 0.5) * 2.0)) * 0.18;
+          float speed = mix(0.85, 2.6, vFoam);
+          float flowA = sin(vUv.y * 14.0 - uTime * 3.4 * speed + sin(vUv.x * 8.0) * 1.4);
+          float flowB = cos(vUv.y * 23.0 - uTime * 5.2 * speed - vUv.x * 11.0);
+          float ripple = 0.5 + 0.28 * flowA + 0.22 * flowB;
+          vec3 N = normalize(vWorldNorm);
+          vec3 V = normalize(cameraPosition - vWorldPos);
+          vec3 H = normalize(V + normalize(uSunDir));
+          float spec = pow(max(dot(N, H), 0.0), 48.0) * 0.75;
+          vec3 deepCol = vec3(0.06, 0.34, 0.46);
+          vec3 shallowCol = vec3(0.16, 0.58, 0.64);
+          vec3 baseCol = mix(deepCol, shallowCol, ripple * 0.65);
+          float streakFoam = smoothstep(0.58, 0.92, ripple) * vFoam + (1.0 - bankMask) * 0.45 + bankEdgeFoam * step(0.4, ripple);
+          vec3 finalCol = mix(baseCol, vec3(0.90, 0.96, 1.0), clamp(streakFoam * 0.85, 0.0, 0.92)) + vec3(spec);
+          float alpha = bankMask * mix(0.82, 0.95, clamp(vFoam + spec, 0.0, 1.0)) * spaceVis;
+          gl_FragColor = vec4(finalCol, alpha);
+        }
+      `,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.renderOrder = 2;
+    mesh.frustumCulled = false;
+    grp.add(mesh);
+  }
+  return grp;
 }
 
 // Keep ASHLA_SPHERE_BODY referenced cleanly if needed by callers

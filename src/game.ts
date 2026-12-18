@@ -47,12 +47,19 @@ import { closeDialogue, handleDialogueNav, isDialogueOpen, MERIDIAN_HOLOCRON_DIA
 import { ResearchLog } from './research/events';
 import {
   applyFotgTextureAnisotropy,
+  evictFotgModelsExcept,
   FiresprayLivery,
+  type FotgModelKey,
+  getEssentialKeysForMap,
   preloadFotgForMap,
+  setFotgUltraLowMode,
   syncCockpitShaderLighting,
   syncSceneMaterialTier,
 } from './entities/fotgModels';
 import { applyTerrainTextureAnisotropy } from './world/terrainTextures';
+import { setPbrQualityTier } from './world/pbrMaterials';
+import { clearEnvKitCache, preloadEnvKitsForMap } from './world/envPhotogrammetry';
+import { clearPodracerCache, preloadPodracerAssets, preloadTrackAssets } from './entities/podracerModels';
 
 declare const __EO42_PC_BUILD__: boolean | undefined;
 
@@ -80,7 +87,7 @@ export function formatGpuAdapterLabel(rawRenderer: string): { label: string; isI
 
 export type SpawnKind = 'car' | 'ship' | 'awing' | 'tie_interceptor' | 'ywing' | 'tie_bomber' | 'arc170' | 'vulture' | 'tridroid' | 'speeder' | 'podracer';
 export type TeleportZone = 'garrison' | 'circuit' | 'skyport' | 'temple' | 'space';
-export type GraphicsMode = 'mobile' | 'performance' | 'auto' | 'pc' | 'quality';
+export type GraphicsMode = 'ultra_low' | 'mobile' | 'performance' | 'auto' | 'pc' | 'quality';
 export type ShipCamMode = 'standard' | 'close' | 'cockpit';
 
 export interface UiNavInput {
@@ -216,6 +223,7 @@ export class Game {
   private renderFrameIdx = 0;
   private appliedShadowRes = 0;
   private appliedAniso = 0;
+  private ultraLowDrsRatio = 0.72;
   private mobileDrsRatio = 1.0;
   private mobileDrsLowSec = 0;
   private mobileDrsHighSec = 0;
@@ -361,18 +369,22 @@ export class Game {
     return fog ? { color: fog.color.getHex(), density: fog.density } : { color: 0xbcd3e6, density: 0.00045 };
   }
 
-  constructor(canvas: HTMLCanvasElement, prebuiltTerrain?: Terrain, sharedAudio?: Audio) {
+  constructor(canvas: HTMLCanvasElement, prebuiltTerrain?: Terrain, sharedAudio?: Audio, preferLowMem = false) {
     this.audio = sharedAudio ?? new Audio();
     this.input = new Input(canvas);
-    // Hardware MSAA on the direct canvas backbuffer resolves inside on-chip tile SRAM on ARM Mali Valhall (Galaxy A16) for crisp edges at near-zero bandwidth cost
+    const lowMemCtx = preferLowMem || this.input.isMobile;
     this.renderer = new THREE.WebGLRenderer({
       canvas,
-      antialias: true,
-      powerPreference: 'high-performance',
+      antialias: !lowMemCtx,
+      powerPreference: lowMemCtx ? 'default' : 'high-performance',
       stencil: false,
     });
+    canvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      this.hud?.toast('GPU memory low - Ultra-Lite mode recommended', '#ff9966');
+    });
     this.detectWebGLGpuAdapter();
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this.input.isMobile ? 1.0 : 1.25));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, lowMemCtx ? 0.75 : 1.25));
     this.renderer.setSize(innerWidth, innerHeight);
     this.renderer.shadowMap.enabled = !this.input.isMobile;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -452,6 +464,9 @@ export class Game {
     this.ships.push(new Ship(this, SPAWNS.ywing.x, SPAWNS.ywing.z, SPAWNS.ywing.yaw, 'ywing'));
     this.ships.push(new Ship(this, SPAWNS.tieBomber.x, SPAWNS.tieBomber.z, SPAWNS.tieBomber.yaw, 'tie_bomber'));
     this.ships.push(new Ship(this, SPAWNS.ship.x - 16, SPAWNS.ship.z + 22, -Math.PI * 0.25, 'arc170'));
+    // Playable Clone Wars Jedi Starfighters parked on the Adelphi Flight Deck apron
+    this.ships.push(new Ship(this, -452, 322, Math.PI * 0.75, 'delta7b'));
+    this.ships.push(new Ship(this, -455, 284, Math.PI * 0.75, 'eta2_yoda'));
     // Clone Wars era playable starfighters (parked off-island/hidden until Starship Assault Clone Wars era!)
     const cwVWing = new Ship(this, SPAWNS.awing.x + 14, SPAWNS.awing.z + 10, SPAWNS.awing.yaw, 'vwing');
     const cwVulture = new Ship(this, SPAWNS.tieInterceptor.x + 14, SPAWNS.tieInterceptor.z + 10, SPAWNS.tieInterceptor.yaw, 'vulture');
@@ -495,6 +510,7 @@ export class Game {
     canvas: HTMLCanvasElement,
     onProgress?: (pct: number, label: string) => void,
     sharedAudio?: Audio,
+    preferLowMem = false,
   ): Promise<Game> {
     const yieldFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
     onProgress?.(32, 'Preparing terrain...');
@@ -504,10 +520,12 @@ export class Game {
     });
     onProgress?.(70, 'Initializing world systems...');
     await yieldFrame();
-    const game = new Game(canvas, terrain, sharedAudio);
-    onProgress?.(92, 'Compiling shaders...');
-    await yieldFrame();
-    game.renderer.compile(game.scene, game.camera);
+    const game = new Game(canvas, terrain, sharedAudio, preferLowMem);
+    if (!preferLowMem) {
+      onProgress?.(92, 'Compiling shaders...');
+      await yieldFrame();
+      game.renderer.compile(game.scene, game.camera);
+    }
     onProgress?.(100, 'Ready');
     await yieldFrame();
     return game;
@@ -544,8 +562,12 @@ export class Game {
     }
   }
 
+  get isUltraLowGraphics(): boolean {
+    return this.graphicsMode === 'ultra_low' || this.perfTier < 0;
+  }
+
   get isMobileGraphics(): boolean {
-    return this.graphicsMode === 'mobile' || this.perfTier === 0;
+    return this.graphicsMode === 'ultra_low' || this.graphicsMode === 'mobile' || this.perfTier <= 0;
   }
 
   get isPcHighGraphics(): boolean {
@@ -557,11 +579,12 @@ export class Game {
   }
 
   private defaultGraphicsMode(): GraphicsMode {
-    if (this.input.isMobile) return 'mobile';
+    if (this.input.isMobile) return 'ultra_low';
     return 'pc';
   }
 
   private tierForMode(mode: GraphicsMode): number {
+    if (mode === 'ultra_low') return -1;
     if (mode === 'mobile') return 0;
     if (mode === 'performance') return 1;
     if (mode === 'pc') return 3;
@@ -571,28 +594,44 @@ export class Game {
 
   private initGraphicsMode() {
     let saved: string | null = null;
-    try { saved = localStorage.getItem('eo42_gfx_mode_v2'); } catch {}
-    if (saved === 'mobile' || saved === 'performance' || saved === 'pc' || saved === 'quality' || saved === 'auto') {
+    try { saved = localStorage.getItem('eo42_gfx_mode_v3'); } catch {}
+    if (
+      saved === 'ultra_low' ||
+      saved === 'mobile' ||
+      saved === 'performance' ||
+      saved === 'pc' ||
+      saved === 'quality' ||
+      saved === 'auto'
+    ) {
       this.graphicsMode = saved;
     } else {
       this.graphicsMode = this.defaultGraphicsMode();
     }
+    setFotgUltraLowMode(this.graphicsMode === 'ultra_low');
     this.perfTier = this.tierForMode(this.graphicsMode);
+    setPbrQualityTier(this.isMobileGraphics || this.input.isMobile, this.isUltraLowGraphics);
     this.applyPerfTier();
   }
 
   setGraphicsMode(mode: GraphicsMode) {
     const prevMobile = this.isMobileGraphics;
+    const prevUltra = this.isUltraLowGraphics;
     this.graphicsMode = mode;
-    try { localStorage.setItem('eo42_gfx_mode_v2', mode); } catch {}
+    setFotgUltraLowMode(mode === 'ultra_low');
+    if (mode === 'ultra_low') {
+      clearEnvKitCache();
+      clearPodracerCache();
+    }
+    try { localStorage.setItem('eo42_gfx_mode_v3', mode); } catch {}
     this.lowFpsSec = 0;
     this.highFpsSec = 0;
     this.pcDrsScale = 1.0;
     this.pcDrsLowSec = 0;
     this.pcDrsHighSec = 0;
     this.perfTier = this.tierForMode(mode);
+    setPbrQualityTier(this.isMobileGraphics || this.input.isMobile, this.isUltraLowGraphics);
     this.applyPerfTier();
-    if (prevMobile !== this.isMobileGraphics) {
+    if (prevMobile !== this.isMobileGraphics || prevUltra !== this.isUltraLowGraphics) {
       (this.assault as unknown as { onGraphicsTierChanged?: (rebuildModels: boolean) => void })?.onGraphicsTierChanged?.(true);
     } else {
       (this.assault as unknown as { onGraphicsTierChanged?: (rebuildModels: boolean) => void })?.onGraphicsTierChanged?.(false);
@@ -600,7 +639,7 @@ export class Game {
   }
 
   cycleGraphicsMode(): GraphicsMode {
-    const order: GraphicsMode[] = ['mobile', 'performance', 'auto', 'pc', 'quality'];
+    const order: GraphicsMode[] = ['ultra_low', 'mobile', 'performance', 'auto', 'pc', 'quality'];
     const next = order[(order.indexOf(this.graphicsMode) + 1) % order.length];
     this.setGraphicsMode(next);
     return next;
@@ -720,8 +759,19 @@ export class Game {
       shadowRes = 1024;
       shadowType = THREE.PCFShadowMap;
       targetAniso = 4;
+    } else if (this.perfTier < 0) {
+      // Ultra-Lite (Handy / Low-RAM) Mode: low VRAM pixel ratio, no composer/bloom/PMREM/shadows, 1x anisotropy
+      targetPR = Math.min(dpr, this.ultraLowDrsRatio);
+      allowBloom = false;
+      photoreal = false;
+      pcMsaa = false;
+      envEnabled = false;
+      shadows = false;
+      shadowRes = 512;
+      shadowType = THREE.PCFShadowMap;
+      targetAniso = 1;
     } else {
-      // Mobile Mode (Samsung Galaxy A16): Crisp HD resolution (0.92..1.32 DRS) + on-chip 4x MSAA + specular Blinn-Phong + trilinear mipmaps
+      // Mobile Mode: Crisp HD resolution (0.92..1.32 DRS) + specular Blinn-Phong + trilinear mipmaps
       targetPR = Math.min(dpr, this.mobileDrsRatio);
       allowBloom = false;
       photoreal = false;
@@ -734,10 +784,10 @@ export class Game {
     }
 
     this.cinematic.setQuality(targetPR, allowBloom, photoreal, envEnabled, pcMsaa);
-    this.renderer.toneMappingExposure = photoreal || pcMsaa ? 1.04 : this.perfTier === 0 ? 1.06 : 0.96;
+    this.renderer.toneMappingExposure = photoreal || pcMsaa ? 1.04 : this.perfTier <= 0 ? 1.06 : 0.96;
 
     // Swap scene & FotG materials between Mobile Phong, Standard PBR, and Battlefront Quality Aztec Capital-Ship Detail PBR
-    syncSceneMaterialTier(this.scene, this.perfTier === 0 ? 'mobile' : photoreal || pcMsaa ? 'quality' : 'standard');
+    syncSceneMaterialTier(this.scene, this.perfTier <= 0 ? 'mobile' : photoreal || pcMsaa ? 'quality' : 'standard');
 
     // Enable subtle selective HDR bloom even in Open World & Order 66 when in PC High or Ultra Quality mode
     const inDedicatedBloomMode = !!(this.assault?.active || this.campaign?.active || this.nonnah?.active || this.sullust?.active || this.corellia?.active || this.kile2?.active || this.jediStarfighter?.active || this.republicCommando?.active || this.podrace?.active || this.coruscantCity?.active);
@@ -772,7 +822,14 @@ export class Game {
       (this.assault?.active && (this.assault.mapId === 'coruscant' || this.assault.mapId === 'death_star' || this.assault.mapId === 'scarif' || this.assault.mapId === 'cloud_city' || this.assault.mapId === 'naboo' || this.assault.mapId === 'lucrehulk_dock' || this.assault.mapId === 'endor_executor')) ||
       (!this.assault?.active && !this.nonnah?.active && !this.corellia?.active && !this.kile2?.active && !this.podrace?.active && !this.order66?.active && this.space?.group?.visible)
     );
-    const wantFar = this.perfTier === 0 && !deepSpace ? 7500 : 38000;
+    const wantFar =
+      this.perfTier < 0
+        ? deepSpace
+          ? 28000
+          : 4200
+        : this.perfTier === 0 && !deepSpace
+          ? 7500
+          : 38000;
     if (this.camera.far !== wantFar) {
       this.camera.far = wantFar;
       this.camera.updateProjectionMatrix();
@@ -809,8 +866,30 @@ export class Game {
     const instFps = Math.min(240, 1 / rawDt);
     this.fps = this.fps * 0.92 + instFps * 0.08;
 
-    // Smooth Dynamic Resolution Scaling (DRS) in Mobile mode (0.72..1.15 CSS DPR so mid/low phones stay locked near 60 FPS)
-    if (this.perfTier === 0) {
+    // Smooth Dynamic Resolution Scaling (DRS) in Ultra-Lite & Mobile modes
+    if (this.perfTier < 0) {
+      const maxUltraPr = Math.min(window.devicePixelRatio || 0.80, 0.80);
+      if (this.fps < 42 && this.ultraLowDrsRatio > 0.55) {
+        this.mobileDrsLowSec += rawDt;
+        this.mobileDrsHighSec = 0;
+        if (this.mobileDrsLowSec >= 2.0) {
+          this.mobileDrsLowSec = 0;
+          this.ultraLowDrsRatio = Math.max(0.55, +(this.ultraLowDrsRatio - 0.05).toFixed(2));
+          this.cinematic.setDynamicPixelRatio(this.ultraLowDrsRatio);
+        }
+      } else if (this.fps > 56 && this.ultraLowDrsRatio < maxUltraPr) {
+        this.mobileDrsHighSec += rawDt;
+        this.mobileDrsLowSec = 0;
+        if (this.mobileDrsHighSec >= 4.5) {
+          this.mobileDrsHighSec = 0;
+          this.ultraLowDrsRatio = Math.min(maxUltraPr, +(this.ultraLowDrsRatio + 0.04).toFixed(2));
+          this.cinematic.setDynamicPixelRatio(this.ultraLowDrsRatio);
+        }
+      } else {
+        this.mobileDrsLowSec = Math.max(0, this.mobileDrsLowSec - rawDt * 0.5);
+        this.mobileDrsHighSec = Math.max(0, this.mobileDrsHighSec - rawDt * 0.5);
+      }
+    } else if (this.perfTier === 0) {
       const maxMobPr = Math.min(window.devicePixelRatio || 1.15, 1.15);
       if (this.fps < 45 && this.mobileDrsRatio > 0.72) {
         this.mobileDrsLowSec += rawDt;
@@ -939,8 +1018,21 @@ export class Game {
   async prepareAndVerifyMission(
     setupFn: () => void,
     onStep?: (pct: number, label: string) => void,
+    preloadHint?: { mapId?: string; extraFotgKeys?: readonly FotgModelKey[] },
   ): Promise<void> {
     const yieldFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
+    if (this.isUltraLowGraphics) {
+      evictFotgModelsExcept(getEssentialKeysForMap(preloadHint?.mapId ?? '', preloadHint?.extraFotgKeys));
+      clearEnvKitCache();
+      if (preloadHint?.mapId !== 'tatooine_podrace') {
+        clearPodracerCache();
+      }
+    }
+    if ((this.isMobileGraphics || this.isUltraLowGraphics) && preloadHint?.mapId) {
+      onStep?.(70, 'Preloading map assets (Low-RAM)...');
+      await yieldFrame();
+      await preloadFotgForMap(preloadHint.mapId, true, preloadHint.extraFotgKeys);
+    }
     onStep?.(72, 'Constructing mission geometry & squadrons...');
     await yieldFrame();
     this.resetSharedPointLights();
@@ -968,7 +1060,10 @@ export class Game {
         }
       }
     }
-    const preloadTasks: Promise<unknown>[] = activeShips.map((s) => s.preloadCockpit());
+    const skipCockpitPreload = this.isUltraLowGraphics && this.shipCamMode !== 'cockpit';
+    const preloadTasks: Promise<unknown>[] = skipCockpitPreload
+      ? []
+      : activeShips.map((s) => s.preloadCockpit());
     if (this.coruscantCity?.active) {
       preloadTasks.push(this.coruscantCity.ensureAssetsReady());
     }
@@ -980,26 +1075,57 @@ export class Game {
     }
     if (this.assault?.active) {
       preloadTasks.push(
-        preloadFotgForMap(this.assault.mapId, this.isMobileGraphics).then(() => this.assault.ensurePendingModelsAttached()),
+        Promise.all([
+          preloadFotgForMap(this.assault.mapId, this.isMobileGraphics, preloadHint?.extraFotgKeys),
+          preloadEnvKitsForMap(this.assault.mapId, this.isMobileGraphics, this.isUltraLowGraphics),
+        ]).then(() => this.assault.ensurePendingModelsAttached()),
       );
     }
     if (this.corellia?.active) {
-      preloadTasks.push(preloadFotgForMap('corellia', this.isMobileGraphics));
+      preloadTasks.push(preloadFotgForMap('corellia', this.isMobileGraphics, preloadHint?.extraFotgKeys));
     }
     if (this.kile2?.active) {
-      preloadTasks.push(preloadFotgForMap('kile2', this.isMobileGraphics));
+      preloadTasks.push(
+        Promise.all([
+          preloadFotgForMap('kile2', this.isMobileGraphics, preloadHint?.extraFotgKeys),
+          preloadEnvKitsForMap('kile2', this.isMobileGraphics, this.isUltraLowGraphics),
+        ]).then(() => this.kile2?.ensurePendingEnvAttached()),
+      );
     }
     if (this.nonnah?.active) {
-      preloadTasks.push(preloadFotgForMap('nonnah', this.isMobileGraphics));
+      preloadTasks.push(
+        Promise.all([
+          preloadFotgForMap('nonnah', this.isMobileGraphics, preloadHint?.extraFotgKeys),
+          preloadEnvKitsForMap('nonnah', this.isMobileGraphics, this.isUltraLowGraphics),
+        ]).then(() => this.nonnah?.ensurePendingEnvAttached()),
+      );
     }
     if (this.sullust?.active) {
-      preloadTasks.push(preloadFotgForMap('sullust', this.isMobileGraphics));
+      preloadTasks.push(
+        Promise.all([
+          preloadFotgForMap('sullust', this.isMobileGraphics, preloadHint?.extraFotgKeys),
+          preloadEnvKitsForMap('sullust', this.isMobileGraphics, this.isUltraLowGraphics),
+        ]).then(() => this.sullust?.ensurePendingEnvAttached()),
+      );
     }
     if (this.jediStarfighter?.active) {
-      preloadTasks.push(preloadFotgForMap('geonosis', this.isMobileGraphics));
+      preloadTasks.push(preloadFotgForMap('geonosis', this.isMobileGraphics, preloadHint?.extraFotgKeys));
     }
     if (this.podrace?.active) {
-      preloadTasks.push(preloadFotgForMap('tatooine_podrace', this.isMobileGraphics));
+      preloadTasks.push(
+        Promise.all([
+          preloadFotgForMap('tatooine_podrace', this.isMobileGraphics, preloadHint?.extraFotgKeys),
+          preloadPodracerAssets(this.isMobileGraphics),
+          preloadTrackAssets(this.isMobileGraphics),
+          preloadEnvKitsForMap('podrace', this.isMobileGraphics, this.isUltraLowGraphics),
+        ]).then(() => this.podrace?.ensurePendingAssetsAttached()),
+      );
+    }
+    if (!this.isMobileGraphics && !this.assault?.active && !this.podrace?.active && !this.campaign?.active) {
+      preloadTasks.push(
+        preloadPodracerAssets(this.isMobileGraphics),
+        preloadEnvKitsForMap('tython', this.isMobileGraphics, this.isUltraLowGraphics),
+      );
     }
     if (
       this.order66?.active ||
@@ -1098,10 +1224,15 @@ export class Game {
       if (!grp || (!ownerActive && !grp.visible)) continue;
       savedWorldVis.push({ grp, vis: grp.visible });
       grp.visible = true;
-      warmTex(grp);
+      if (!this.isUltraLowGraphics) {
+        warmTex(grp);
+      }
     }
 
     this.scene.updateMatrixWorld(true);
+    if (this.isUltraLowGraphics) {
+      await yieldFrame();
+    }
     this.renderer.compile(this.scene, this.camera);
     // One unmasked warm-up frame behind the opaque loader: uploads geometry buffers & textures for the
     // whole map + capital fleet (and cockpit interiors) before hyperspace masking can hide them.
@@ -1118,7 +1249,8 @@ export class Game {
     onStep?.(95, 'Verifying live simulation & frame render...');
     await yieldFrame();
     const warmDt = 1 / 60;
-    for (let i = 0; i < 2; i++) {
+    const warmFrames = this.isUltraLowGraphics ? 1 : 2;
+    for (let i = 0; i < warmFrames; i++) {
       this.update(warmDt);
       this.visuals(warmDt);
       // Keep warm-up frames unmasked even if the hyperspace tunnel already started during update()
@@ -1888,13 +2020,14 @@ export class Game {
         return (!this.podrace?.active && this.activeHover!.speed < 8) ? `Press <b>${btnEnter}</b> to dismount` : '';
       }
       case 'ship': {
-        if (this.assault?.active || this.nonnah?.active || this.sullust?.active || this.corellia?.active || this.kile2?.active || this.jediStarfighter?.active) return '';
+        const nabooHangar = !!(this.assault?.active && this.assault.mapId === 'naboo');
+        if (!nabooHangar && (this.assault?.active || this.nonnah?.active || this.sullust?.active || this.corellia?.active || this.kile2?.active || this.jediStarfighter?.active)) return '';
         if (this.ship.state === 'landed') return `<b>${btnLift}</b> lift off | <b>${btnEnter}</b> get out`;
-        const hg = this.space?.getHangarAt(this.ship.pos);
-        if (this.ship.state === 'flying' && hg && this.ship.speed < 95) {
-          return `Press <b>${btnEnter}</b> to land in ${hg.shipName} Hangar`;
+        const hg = nabooHangar ? this.assault.getHangarAt(this.ship.pos) : this.space?.getHangarAt(this.ship.pos);
+        if (this.ship.state === 'flying' && hg && this.ship.speed < 96) {
+          return `Press <b>${btnEnter}</b> to land in ${hg.shipName}`;
         }
-        if (this.ship.state === 'flying' && this.ship.speed < 90 && this.ship.altitude < 45) return `Press <b>${btnEnter}</b> to land`;
+        if (!nabooHangar && this.ship.state === 'flying' && this.ship.speed < 90 && this.ship.altitude < 45) return `Press <b>${btnEnter}</b> to land`;
         return '';
       }
       case 'skate': return this.skate.bail > 0 ? 'Bail!' : '';
@@ -2060,7 +2193,8 @@ export class Game {
         break;
       }
       case 'ship': {
-        if (this.assault?.active || this.nonnah?.active || this.sullust?.active || this.corellia?.active || this.kile2?.active || this.jediStarfighter?.active) break;
+        const nabooHangar = !!(this.assault?.active && this.assault.mapId === 'naboo');
+        if (!nabooHangar && (this.assault?.active || this.nonnah?.active || this.sullust?.active || this.corellia?.active || this.kile2?.active || this.jediStarfighter?.active)) break;
         if (!f || !this.activeShip) break;
         const s = this.activeShip;
         if (s.state === 'landed') {
@@ -2078,10 +2212,11 @@ export class Game {
             }
           } else {
             const lx = fw.z, lz = -fw.x;
-            p.place(s.pos.x + lx * 6, s.pos.z + lz * 6, Math.atan2(fw.x, fw.z), s.pos.y + 6);
+            p.place(s.pos.x + lx * 6, s.pos.z + lz * 6, Math.atan2(fw.x, fw.z), s.pos.y + 4);
+            if (nabooHangar) p.respawnPoint.copy(p.pos);
           }
           this.setMode('foot');
-        } else if (!this.campaign?.active || this.campaign.isTythonFreeFlight()) {
+        } else if (nabooHangar || !this.campaign?.active || this.campaign.isTythonFreeFlight()) {
           s.tryLand();
         }
         break;
@@ -2969,7 +3104,8 @@ export class Game {
       cur.shipVariant === 'eta2_ahsoka' ||
       cur.shipVariant === 'eta2_mace' ||
       cur.shipVariant === 'eta2_mustafar' ||
-      cur.shipVariant === 'eta2_utapau'
+      cur.shipVariant === 'eta2_utapau' ||
+      cur.shipVariant === 'eta2_yoda'
     ) {
       const order = [
         'ship_eta2_anakin',
@@ -2978,6 +3114,7 @@ export class Game {
         'ship_eta2_mace',
         'ship_eta2_mustafar',
         'ship_eta2_utapau',
+        'ship_eta2_yoda',
       ];
       const idx = order.indexOf(cur.id);
       nextId = order[(idx + 1) % order.length];

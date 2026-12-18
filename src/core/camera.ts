@@ -42,6 +42,8 @@ export class CameraRig {
   private chaseInit = false;
   private shakeMag = 0;
   private shakeTime = 0;
+  private shakeRoll = 0;
+  private fovPunch = 0;
   private skateRoll = 0;
   lastMouseTime = 0;
   sensitivity = 0.0022;
@@ -165,6 +167,7 @@ export class CameraRig {
       _v3.copy(this.lookTarget).addScaledVector(_sRight, shoulder);
     }
     this.camera.lookAt(_v3);
+    if (Math.abs(this.shakeRoll) > 1e-4) this.camera.rotateZ(this.shakeRoll);
     this.chaseInit = false;
   }
 
@@ -172,14 +175,33 @@ export class CameraRig {
     this.shakeMag = Math.min(1.0, Math.max(this.shakeMag, amount));
   }
 
+  /** Transient FOV impulse (negative = brief heavy strike punch-in, positive = dash push-out). */
+  punchFov(deg: number) {
+    this.fovPunch = clamp(this.fovPunch + deg, -4.0, 5.0);
+  }
+
+  getFovPunch(): number {
+    return this.fovPunch;
+  }
+
   private applyShake(dt: number) {
-    if (this.shakeMag <= 0.001) { this.shakeMag = 0; return; }
-    this.shakeTime += dt * 42;
-    const s = this.shakeMag * this.shakeMag * 0.28;
-    this.camera.position.x += Math.sin(this.shakeTime * 1.3) * s;
-    this.camera.position.y += Math.cos(this.shakeTime * 1.9) * s;
-    this.camera.position.z += Math.sin(this.shakeTime * 2.3) * s * 0.6;
-    this.shakeMag = Math.max(0, this.shakeMag - dt * 2.6);
+    if (dt > 0 && Math.abs(this.fovPunch) > 0.005) {
+      this.fovPunch = damp(this.fovPunch, 0, 10.5, dt);
+    } else if (dt > 0) {
+      this.fovPunch = 0;
+    }
+    if (this.shakeMag <= 0.001) {
+      this.shakeMag = 0;
+      this.shakeRoll = 0;
+      return;
+    }
+    this.shakeTime += dt * 34;
+    const s = this.shakeMag * this.shakeMag * 0.25;
+    this.camera.position.x += Math.sin(this.shakeTime * 1.25) * s;
+    this.camera.position.y += Math.cos(this.shakeTime * 1.75) * s;
+    this.camera.position.z += Math.sin(this.shakeTime * 2.15) * s * 0.55;
+    this.shakeRoll = this.shakeMag * this.shakeMag * 0.022 * Math.sin(this.shakeTime * 0.95);
+    this.shakeMag = Math.max(0, this.shakeMag - dt * 2.3);
   }
 
   mouseLook(input: Input, time: number, allow = true, dt = 1 / 60, allowPadRightStick = true) {
@@ -206,11 +228,11 @@ export class CameraRig {
       this.yaw = dampAngle(this.yaw, wantYaw, 8, dt);
       this.pitch = damp(this.pitch, 0.22, 6, dt);
     }
-    this.curDist = damp(this.curDist, dist, 6, dt);
+    this.curDist = damp(this.curDist, dist, 5.2, dt);
     const cp = Math.cos(this.pitch), sp = Math.sin(this.pitch);
     const fx = Math.sin(this.yaw) * cp, fz = Math.cos(this.yaw) * cp;
     const rx = -Math.cos(this.yaw), rz = Math.sin(this.yaw);
-    this.lookTarget.lerp(target, 1 - Math.exp(-22 * dt));
+    this.lookTarget.lerp(target, 1 - Math.exp(-18.5 * dt));
     if (this.lookTarget.distanceToSquared(target) > 100) this.lookTarget.copy(target);
     const cam = this.camera.position;
     cam.set(
@@ -226,6 +248,7 @@ export class CameraRig {
     const ly = lockTarget ? THREE.MathUtils.lerp(this.lookTarget.y, lockTarget.y + 1.0, 0.25) : this.lookTarget.y;
     const lz = lockTarget ? THREE.MathUtils.lerp(this.lookTarget.z, lockTarget.z, 0.32) : this.lookTarget.z + rz * shoulder;
     this.camera.lookAt(lx, ly, lz);
+    if (Math.abs(this.shakeRoll) > 1e-4) this.camera.rotateZ(this.shakeRoll);
     this.chaseInit = false;
   }
 

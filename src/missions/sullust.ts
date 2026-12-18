@@ -9,6 +9,7 @@ import type { SpaceRadarContact, SpaceTarget } from '../world/space';
 import { clamp, damp, distPointSeg3, fbm, lerp, mulberry32, smoothstep } from '../core/math';
 import { PAD } from '../core/input';
 import {
+  animateHangarAstromechs,
   attachCapitalEngineGlows,
   buildFotgFighterMesh,
   CANON_SHIP_HIT_RADIUS,
@@ -19,7 +20,13 @@ import {
   preloadFotgForMap,
   type FotgModelKey,
 } from '../entities/fotgModels';
-import { getTerrainPhotoUniform } from '../world/terrainTextures';
+import {
+  getTerrainNormalUniform,
+  getTerrainPhotoUniform,
+  getTerrainRoughnessUniform,
+} from '../world/terrainTextures';
+import { applyPbrSurface } from '../world/pbrMaterials';
+import { cloneEnvKit, preloadEnvKitsForMap } from '../world/envPhotogrammetry';
 
 export interface SullustObjective {
   inHangar: boolean;
@@ -351,9 +358,11 @@ function enhanceSullustBasaltMaterial(
   mat: THREE.MeshStandardMaterial,
   timeUniform: { value: number },
 ): THREE.MeshStandardMaterial {
-  mat.customProgramCacheKey = () => 'sullust-bf2017-volcanic-basalt-v4';
+  mat.customProgramCacheKey = () => 'sullust-bf2017-volcanic-basalt-v5-pbr';
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uPhotoBasalt = getTerrainPhotoUniform('sullust_basalt');
+    shader.uniforms.uPhotoBasaltN = getTerrainNormalUniform('sullust_basalt');
+    shader.uniforms.uPhotoBasaltR = getTerrainRoughnessUniform('sullust_basalt');
     shader.uniforms.uPhotoRock = getTerrainPhotoUniform('tatooine_sandstone');
     shader.uniforms.uTime = timeUniform;
     shader.vertexShader = shader.vertexShader
@@ -375,6 +384,8 @@ function enhanceSullustBasaltMaterial(
         '#include <common>',
         `#include <common>
         uniform sampler2D uPhotoBasalt;
+        uniform sampler2D uPhotoBasaltN;
+        uniform sampler2D uPhotoBasaltR;
         uniform sampler2D uPhotoRock;
         uniform float uTime;
         varying vec3 vSlWorldPos;
@@ -428,7 +439,8 @@ function enhanceSullustBasaltMaterial(
           // Glossy glassy volcanic obsidian ridges contrasting against matte soot & sulfur ash
           float basaltVar = slFbm2(vSlWorldPos.xz * 0.12 + vec2(vSlWorldPos.y * 0.06));
           float obsidianShelf = smoothstep(0.62, 0.90, basaltVar);
-          roughnessFactor = clamp(0.84 - basaltVar * 0.24 - obsidianShelf * 0.20, 0.36, 0.90);
+          float rMap = texture2D(uPhotoBasaltR, vSlWorldPos.xz * 0.042).g;
+          roughnessFactor = clamp(mix(0.84 - basaltVar * 0.24 - obsidianShelf * 0.20, rMap, 0.55), 0.34, 0.92);
         }`,
       )
       .replace(
@@ -452,6 +464,8 @@ function enhanceSullustBasaltMaterial(
           float dHy = clamp(dFdy(rockH), -0.18, 0.18);
           vec3 vGrad = sign(fDet) * (dHx * R1 + dHy * R2);
           normal = normalize(abs(fDet) * normal - vGrad);
+          vec2 bnXY = slTriPlanar(uPhotoBasaltN, wp, wn, 0.042).xy * 2.0 - 1.0;
+          normal = normalize(normal + (viewMatrix * vec4(vec3(bnXY.x, 0.0, bnXY.y), 0.0)).xyz * 0.36);
         }`,
       )
       .replace(
@@ -733,6 +747,45 @@ export class SullustMission {
     this.game.hyperspace?.trigger(1.02, 0.72);
   }
 
+  ensurePendingEnvAttached(): void {
+    if (!this.built || this.worldGroup.userData.envPhotoAttached) return;
+    const mob = this.game.input.isMobile || this.game.isMobileGraphics;
+    const check = cloneEnvKit('desert_rocks', 'sullust_basalt', mob);
+    if (!check) return;
+    this.worldGroup.userData.envPhotoAttached = true;
+
+    const grp = new THREE.Group();
+    grp.name = 'sullust-env-photogrammetry';
+    const rnd = mulberry32(77319);
+    let firstUsed = false;
+    for (let i = 0; i < 20; i++) {
+      const side = i % 2 === 0 ? 1 : -1;
+      const x = side * (360 + rnd() * 580);
+      const z = -1200 + (i / 19) * 2600 + (rnd() - 0.5) * 140;
+      const y = sullustHeightAt(x, z);
+      if (y < LAVA_Y + 3.0) continue;
+      const prop = firstUsed ? cloneEnvKit('desert_rocks', 'sullust_basalt', mob) : check;
+      firstUsed = true;
+      if (!prop) continue;
+      const sc = 0.85 + rnd() * 1.1;
+      prop.scale.setScalar(sc);
+      prop.position.set(x, y - 1.4 * sc, z);
+      prop.rotation.y = rnd() * Math.PI * 2;
+      grp.add(prop);
+
+      if (i % 5 === 0) {
+        const ruin = cloneEnvKit('geonosis_temple', 'sullust_basalt', mob);
+        if (ruin) {
+          ruin.scale.setScalar(0.8 + rnd() * 0.4);
+          ruin.position.set(x + side * 75, sullustHeightAt(x + side * 75, z) - 2.0, z + 40);
+          ruin.rotation.y = rnd() * Math.PI * 2;
+          grp.add(ruin);
+        }
+      }
+    }
+    this.worldGroup.add(grp);
+  }
+
   enter(skipHangar = false, initialVariant: ShipVariant = 'ywing'): void {
     if (this.game.order66?.active) this.game.order66.exit();
     if (this.game.assault?.active) this.game.assault.exit();
@@ -742,6 +795,9 @@ export class SullustMission {
     if (this.game.podrace?.active) this.game.podrace.exit();
 
     void preloadFotgForMap('sullust', this.game.isMobileGraphics);
+    void preloadEnvKitsForMap('sullust', this.game.isMobileGraphics).then(() => {
+      if (this.active) this.ensurePendingEnvAttached();
+    });
 
     if (!this.hangarBuilt) {
       this.buildRebelHangar();
@@ -751,6 +807,7 @@ export class SullustMission {
       this.buildSullustWorld();
       this.built = true;
     }
+    this.ensurePendingEnvAttached();
 
     if (!this.savedSceneBeforeRender) {
       this.savedSceneBeforeRender = this.game.scene.onBeforeRender;
@@ -1567,8 +1624,16 @@ export class SullustMission {
 
     // 4. Static Imperial Steel Lava-Chasm Bridges, Metallic Refinery Towers, Warning Beacons & Steam Vents
     const staticImperial = new THREE.Group();
-    const impSteelMat = new THREE.MeshStandardMaterial({ color: 0x454e5a, roughness: 0.36, metalness: 0.78 });
-    const impDarkMat = new THREE.MeshStandardMaterial({ color: 0x1c2129, roughness: 0.42, metalness: 0.72 });
+    const impSteelMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0x454e5a, roughness: 0.36, metalness: 0.78 }),
+      'imperialSteel',
+      { repeatX: 4, repeatY: 2 },
+    );
+    const impDarkMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0x1c2129, roughness: 0.42, metalness: 0.72 }),
+      'imperialDarkSteel',
+      { repeatX: 2, repeatY: 2 },
+    );
     const impGlowMat = new THREE.MeshBasicMaterial({ color: 0xff6a24 });
     const winGlowMat = new THREE.MeshBasicMaterial({ color: 0x9ee6ff });
     this.warningBeaconMat = new THREE.MeshBasicMaterial({ color: 0xff3624 });
@@ -1812,9 +1877,19 @@ export class SullustMission {
 
   private buildAllMissionEnemies(): void {
     const wg = this.worldGroup;
-    const steelMat = new THREE.MeshStandardMaterial({ color: 0x454d59, roughness: 0.44, metalness: 0.65 });
-    const darkMat = new THREE.MeshStandardMaterial({ color: 0x20252e, roughness: 0.55, metalness: 0.55 });
-    const dishMat = new THREE.MeshStandardMaterial({ color: 0x8d97a5, roughness: 0.36, metalness: 0.72 });
+    const steelMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0x454d59, roughness: 0.44, metalness: 0.65 }),
+      'imperialSteel',
+      { repeatX: 2, repeatY: 2 },
+    );
+    const darkMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0x20252e, roughness: 0.55, metalness: 0.55 }),
+      'imperialDarkSteel',
+    );
+    const dishMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0x8d97a5, roughness: 0.36, metalness: 0.72 }),
+      'imperialSteel',
+    );
     const coreGlowMat = new THREE.MeshBasicMaterial({ color: 0xff6e20 });
     const beamMat = new THREE.MeshBasicMaterial({
       color: 0xff6420,
@@ -2289,7 +2364,10 @@ export class SullustMission {
         legR: mdl.getObjectByName('LegR') ?? null,
       };
     }
-    const mat = new THREE.MeshStandardMaterial({ color: 0x606875, roughness: 0.5, metalness: 0.5 });
+    const mat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0x606875, roughness: 0.5, metalness: 0.5 }),
+      'imperialSteel',
+    );
     const cab = new THREE.Mesh(new THREE.BoxGeometry(3.8, 3.8, 4.4), mat);
     cab.position.y = 7.4;
     g.add(cab);
@@ -2564,6 +2642,7 @@ export class SullustMission {
       this.hangarShieldMat.uniforms.uTime.value = this.elapsed;
       this.hangarShieldMat.uniforms.uPulse.value = damp(this.hangarShieldMat.uniforms.uPulse.value, 0, 4, dt);
     }
+    animateHangarAstromechs(this.hangarGroup, dt);
 
     this.computeDesiredHangarCamera(_v1, _v2);
     this.hangarCamPos.lerp(_v1, 1 - Math.exp(-6.5 * dt));
@@ -2619,6 +2698,7 @@ export class SullustMission {
       const shieldCross = 1 - Math.min(1, Math.abs(ship.pos.z - HANGAR_SHIELD_Z) / 8);
       this.hangarShieldMat.uniforms.uPulse.value = shieldCross;
     }
+    animateHangarAstromechs(this.hangarGroup, dt);
 
     // Cinematic orbital launch chase camera following the starfighter out into deep space toward volcanic Sullust!
     const cam = this.game.camera;

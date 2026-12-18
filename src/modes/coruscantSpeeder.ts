@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Game } from '../game';
 import { PAD } from '../core/input';
-import { clamp, damp, dampAngle, distPointSeg3, lerp, mulberry32 } from '../core/math';
+import { clamp, damp, distPointSeg3, lerp, mulberry32 } from '../core/math';
 import {
   cloneFotgModel,
   loadCoruscantBuildingTemplates,
@@ -11,6 +11,7 @@ import {
   protectCustomShaderObject,
 } from '../entities/fotgModels';
 import { buildRogueLiteFighterMesh } from '../entities/shipMeshes';
+import { applyPbrSurface } from '../world/pbrMaterials';
 
 export type CoruscantModeKind = 'chase' | 'freeroam';
 export type AirspeederId = 'xj6' | 'koro2' | 'csf_patrol' | 'laat_guard';
@@ -435,7 +436,7 @@ function createCoruscantTowerMaterial(): THREE.MeshStandardMaterial {
     metalness: 0.26,
   });
   protectCustomShaderMaterial(mat);
-  mat.customProgramCacheKey = () => 'coruscant-midnight-facade-v4';
+  mat.customProgramCacheKey = () => 'coruscant-megacity-aaa-v5';
   mat.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -485,13 +486,14 @@ function createCoruscantTowerMaterial(): THREE.MeshStandardMaterial {
         // Subtle warm rust/gunmetal steel shift on industrial blocks
         float rustHint = smoothstep(1.06, 1.24, diffuseColor.r / max(0.001, diffuseColor.b));
         baseHull = mix(baseHull, baseHull * vec3(1.26, 0.94, 0.78) + vec3(0.018, 0.008, 0.004), rustHint);
-        // Subtle cold midnight moonlit edge on tallest spires (no orange sunset wash)
-        float nightCrown = smoothstep(190.0, 480.0, vCorWorldPos.y);
-        baseHull += nightCrown * vec3(0.014, 0.022, 0.044) * max(0.0, cN.y * 0.5 + 0.5);
+        // Subtle cold midnight moonlit edge + warm sunset-amber rim on tallest spires
+        float nightCrownRim = max(0.0, dot(cN, normalize(vec3(-0.78, 0.16, -0.60))));
+        float nightCrown = smoothstep(160.0, 480.0, vCorWorldPos.y);
+        baseHull += nightCrown * (vec3(0.014, 0.022, 0.044) * max(0.0, cN.y * 0.5 + 0.5) + vec3(0.055, 0.026, 0.012) * nightCrownRim);
         // 5-Color lower-level district bounce illumination below y = +45 m
         float deepBounce = 1.0 - smoothstep(-215.0, 45.0, vCorWorldPos.y);
         vec3 distCol = corDistrictColor(vCorWorldPos.xz);
-        baseHull += deepBounce * distCol * 0.15;
+        baseHull += deepBounce * distCol * 0.17;
         diffuseColor.rgb = baseHull;`,
       )
       .replace(
@@ -507,8 +509,13 @@ function createCoruscantTowerMaterial(): THREE.MeshStandardMaterial {
           vec2 bSeed = floor(vCorWorldPos.xz / 42.0);
           float styleHash = corHash2(bSeed);
 
+          // View-dependent interior room parallax for recessed glass depth
+          vec3 corViewDirW = normalize(cameraPosition - vCorWorldPos);
+          float uPar = uCoord + (abs(wN.x) > abs(wN.z) ? corViewDirW.z : corViewDirW.x) * 0.34;
+          float vPar = vCoord + corViewDirW.y * 0.34;
+
           // Monumental 200-story scale: 1.38 m bay width x 2.08 m story height
-          vec2 cell = vec2(uCoord / 1.38, vCoord / 2.08);
+          vec2 cell = vec2(uPar / 1.38, vPar / 2.08);
           vec2 cellId = floor(cell);
           vec2 cellUv = fract(cell);
 
@@ -556,14 +563,22 @@ function createCoruscantTowerMaterial(): THREE.MeshStandardMaterial {
           vec3 fineGlow = roomCol * (pane * lit * roomGrad * (0.56 + 0.74 * hRoom)) + stripCol * (strip * (0.78 + 0.45 * lowerZone));
           vec3 farGlow = mix(warmTungsten, distColEm * 1.25, lowerZone * 0.65) * (0.14 + 0.08 * sin(vCoord * 0.18));
 
-          // Soft colored lower-district atmospheric up-bounce along canyon walls
-          vec3 wallBounce = distColEm * lowerZone * (0.085 + 0.045 * (1.0 - smoothstep(-230.0, -110.0, vCoord)));
+          // Soft colored lower-district atmospheric up-bounce + vertical edge neon strips on hero towers
+          vec3 wallBounce = distColEm * lowerZone * (0.095 + 0.055 * (1.0 - smoothstep(-230.0, -110.0, vCoord)));
+          float cornerBeacon = step(0.955, abs(sin(uCoord * 0.072))) * smoothstep(25.0, 140.0, vCoord);
+          vec3 cornerGlow = mix(vec3(0.32, 0.88, 1.35), vec3(1.45, 0.72, 0.24), styleHash) * cornerBeacon * 0.42;
 
-          totalEmissiveRadiance += (mix(farGlow, fineGlow, fineFade) + wallBounce) * wallMask;
+          totalEmissiveRadiance += (mix(farGlow, fineGlow, fineFade) + wallBounce + cornerGlow) * wallMask;
         } else {
-          // Subtle rooftop landing pad / skylight marker lights on dark tower roofs
-          float rGrid = step(0.92, fract(vCorWorldPos.x / 9.0)) * step(0.92, fract(vCorWorldPos.z / 9.0));
-          totalEmissiveRadiance += mix(vec3(1.05, 0.72, 0.32), distColEm * 1.3, lowerZone * 0.7) * rGrid * 0.52;
+          // Glowing Coruscant rooftop landing pad rings, H-deck markings & aviation beacons on dark roofs
+          vec2 padUv = fract(vCorWorldPos.xz / 18.0) - 0.5;
+          float padR = length(padUv);
+          float padRing = (1.0 - smoothstep(0.015, 0.042, abs(padR - 0.34)));
+          float padCross = step(abs(padUv.x), 0.14) * step(abs(abs(padUv.y) - 0.08), 0.025)
+                         + step(abs(padUv.x), 0.025) * step(abs(padUv.y), 0.16);
+          float padGlow = clamp(padRing + clamp(padCross, 0.0, 1.0) * 0.75, 0.0, 1.0);
+          vec3 padTint = mix(vec3(0.32, 0.85, 1.25), vec3(1.35, 0.88, 0.30), step(0.5, fract(vCorWorldPos.x * 0.02)));
+          totalEmissiveRadiance += mix(padTint, distColEm * 1.35, lowerZone * 0.65) * padGlow * 0.68;
         }`,
       )
       .replace(
@@ -667,34 +682,39 @@ function createCoruscantSkyDome(): THREE.Mesh {
         vec3 d = normalize(vDir);
         float y = d.y;
 
-        // Deep Episode II pitch-midnight sky gradient
-        vec3 floorNadir = vec3(0.036, 0.020, 0.014);
-        vec3 horizonFog = vec3(0.036, 0.030, 0.052);
-        vec3 midSky     = vec3(0.012, 0.022, 0.052);
-        vec3 zenith     = vec3(0.003, 0.006, 0.018);
+        // Cinematic Coruscant sunset-amber horizon transitioning into twilight indigo & starlit midnight zenith
+        vec3 floorNadir = vec3(0.068, 0.030, 0.016);
+        vec3 horizonFog = vec3(0.240, 0.115, 0.078);
+        vec3 midSky     = vec3(0.036, 0.052, 0.118);
+        vec3 zenith     = vec3(0.006, 0.011, 0.032);
 
-        vec3 col = mix(horizonFog, midSky, smoothstep(-0.01, 0.30, y));
-        col = mix(col, zenith, smoothstep(0.24, 0.82, y));
-        col = mix(floorNadir, col, smoothstep(-0.24, 0.02, y));
+        vec3 col = mix(horizonFog, midSky, smoothstep(-0.01, 0.32, y));
+        col = mix(col, zenith, smoothstep(0.26, 0.84, y));
+        col = mix(floorNadir, col, smoothstep(-0.24, 0.03, y));
 
-        // Subtle warm distant megacity rim light-pollution glow (no bright sun-disc)
+        // Low western Coruscant dusk sun scatter + warm distant megacity rim glow
+        vec3 sunDir = normalize(vec3(-0.78, 0.065, -0.62));
+        float mu = max(dot(d, sunDir), 0.0);
+        col += vec3(0.95, 0.44, 0.18) * pow(mu, 4.5) * 0.24;
+        col += vec3(1.00, 0.78, 0.46) * pow(mu, 48.0) * 0.42;
+
         float az = atan(d.z, d.x);
-        float horizonBand = exp(-abs(y - 0.022) * 14.0);
+        float horizonBand = exp(-abs(y - 0.025) * 12.0);
         float cityPulse = 0.65 + 0.35 * sin(az * 3.0 + 1.1) * cos(az * 2.0 - 0.7);
-        col += mix(vec3(0.045, 0.042, 0.088), vec3(0.115, 0.062, 0.030), cityPulse) * horizonBand * 0.65;
+        col += mix(vec3(0.10, 0.08, 0.18), vec3(0.26, 0.12, 0.05), cityPulse) * horizonBand * 0.78;
 
-        // Faint dark nocturnal cloud bands softly underlit by city light-dome
-        if (y > 0.004 && y < 0.48) {
-          vec2 cUv = (d.xz / (y + 0.14)) * vec2(0.42, 0.76) + vec2(uTime * 0.0035, -uTime * 0.0022);
+        // Luminous backlit sunset-amber & violet Coruscant cloud banks
+        if (y > 0.004 && y < 0.52) {
+          vec2 cUv = (d.xz / (y + 0.14)) * vec2(0.42, 0.76) + vec2(uTime * 0.0042, -uTime * 0.0025);
           float warp = fbmCloud(cUv * 0.72);
           float c1 = fbmCloud(cUv * 1.65 + vec2(warp * 1.10, -warp * 0.85));
           float c2 = fbmCloud(cUv * 3.7 - vec2(warp * 0.65, warp * 0.85));
-          float cloudShape = smoothstep(0.44, 0.80, c1 * 0.64 + c2 * 0.36);
-          float altMask = smoothstep(0.008, 0.065, y) * (1.0 - smoothstep(0.22, 0.46, y));
-          vec3 cloudShadow = vec3(0.006, 0.010, 0.024);
-          vec3 cloudUnderlit = vec3(0.042, 0.034, 0.058) + vec3(0.034, 0.020, 0.010) * smoothstep(0.52, 0.84, c2);
-          vec3 cCol = mix(cloudShadow, cloudUnderlit, smoothstep(0.36, 0.78, c1));
-          col = mix(col, cCol, cloudShape * altMask * 0.62);
+          float cloudShape = smoothstep(0.40, 0.78, c1 * 0.64 + c2 * 0.36);
+          float altMask = smoothstep(0.008, 0.065, y) * (1.0 - smoothstep(0.24, 0.50, y));
+          vec3 cloudShadow = vec3(0.022, 0.026, 0.056);
+          vec3 cloudUnderlit = vec3(0.16, 0.085, 0.065) + vec3(0.32, 0.16, 0.06) * pow(mu, 2.5) * smoothstep(0.46, 0.86, c2);
+          vec3 cCol = mix(cloudShadow, cloudUnderlit, smoothstep(0.34, 0.76, c1));
+          col = mix(col, cCol, cloudShape * altMask * 0.72);
         }
 
         // Crisp multi-magnitude nocturnal stars across upper midnight sky
@@ -1140,14 +1160,22 @@ export function buildAirspeederMesh(kind: AirspeederId): {
   const root = new THREE.Group();
   const thrusters: THREE.Mesh[] = [];
 
-  const darkMetal = new THREE.MeshStandardMaterial({ color: 0x2a3240, metalness: 0.48, roughness: 0.36 });
-  const chromeMat = new THREE.MeshStandardMaterial({
-    color: 0xe4eef8,
-    metalness: 0.62,
-    roughness: 0.18,
-    emissive: new THREE.Color(0x182434),
-    emissiveIntensity: 0.35,
-  });
+  const darkMetal = applyPbrSurface(
+    new THREE.MeshStandardMaterial({ color: 0x2a3240, metalness: 0.48, roughness: 0.36 }),
+    'imperialDarkSteel',
+    { repeatX: 2, repeatY: 2 },
+  );
+  const chromeMat = applyPbrSurface(
+    new THREE.MeshStandardMaterial({
+      color: 0xe4eef8,
+      metalness: 0.62,
+      roughness: 0.18,
+      emissive: new THREE.Color(0x182434),
+      emissiveIntensity: 0.35,
+    }),
+    'imperialSteel',
+    { repeatX: 2, repeatY: 2 },
+  );
   const glassMat = new THREE.MeshStandardMaterial({
     color: 0x98e2ff,
     metalness: 0.18,
@@ -1233,14 +1261,22 @@ export function buildAirspeederMesh(kind: AirspeederId): {
       return { root, thrusters };
     }
 
-    const yellowMat = new THREE.MeshStandardMaterial({
-      color: 0xffc21e,
-      metalness: 0.28,
-      roughness: 0.24,
-      emissive: new THREE.Color(0x3a2400),
-      emissiveIntensity: 0.28,
-    });
-    const maroonMat = new THREE.MeshStandardMaterial({ color: 0x761e24, metalness: 0.22, roughness: 0.55 });
+    const yellowMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({
+        color: 0xffc21e,
+        metalness: 0.28,
+        roughness: 0.24,
+        emissive: new THREE.Color(0x3a2400),
+        emissiveIntensity: 0.28,
+      }),
+      'republicArmor',
+      { repeatX: 2, repeatY: 2 },
+    );
+    const maroonMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0x761e24, metalness: 0.22, roughness: 0.55 }),
+      'republicArmor',
+      { repeatX: 2, repeatY: 2 },
+    );
 
     // Sculpted sports-car rear deck & curved side fenders
     const rearCenter = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.58, 3.0), yellowMat);
@@ -1271,8 +1307,8 @@ export function buildAirspeederMesh(kind: AirspeederId): {
     holoDash.position.set(0, 0.48, -0.24);
     root.add(holoDash);
 
-    const robeMat = new THREE.MeshStandardMaterial({ color: 0x3e2a1e, roughness: 0.75 });
-    const tunicMat = new THREE.MeshStandardMaterial({ color: 0xcab08c, roughness: 0.68 });
+    const robeMat = applyPbrSurface(new THREE.MeshStandardMaterial({ color: 0x3e2a1e, roughness: 0.75 }), 'jediCloth', { repeatX: 2, repeatY: 2 });
+    const tunicMat = applyPbrSurface(new THREE.MeshStandardMaterial({ color: 0xcab08c, roughness: 0.68 }), 'jediCloth', { repeatX: 2, repeatY: 2 });
     const headMat = new THREE.MeshStandardMaterial({ color: 0xe2b290, roughness: 0.52 });
     for (const [px, mat] of [[-0.44, robeMat], [0.44, tunicMat]] as const) {
       const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.21, 0.34, 4, 8), mat);
@@ -1349,20 +1385,28 @@ export function buildAirspeederMesh(kind: AirspeederId): {
       }
       return { root, thrusters };
     }
-    const greenMat = new THREE.MeshStandardMaterial({
-      color: 0x5ea66a,
-      metalness: 0.34,
-      roughness: 0.26,
-      emissive: new THREE.Color(0x102a16),
-      emissiveIntensity: 0.30,
-    });
-    const bronzeMat = new THREE.MeshStandardMaterial({
-      color: 0xd0924c,
-      metalness: 0.42,
-      roughness: 0.28,
-      emissive: new THREE.Color(0x281606),
-      emissiveIntensity: 0.22,
-    });
+    const greenMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({
+        color: 0x5ea66a,
+        metalness: 0.34,
+        roughness: 0.26,
+        emissive: new THREE.Color(0x102a16),
+        emissiveIntensity: 0.30,
+      }),
+      'republicArmor',
+      { repeatX: 2, repeatY: 2 },
+    );
+    const bronzeMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({
+        color: 0xd0924c,
+        metalness: 0.42,
+        roughness: 0.28,
+        emissive: new THREE.Color(0x281606),
+        emissiveIntensity: 0.22,
+      }),
+      'agedBronze',
+      { repeatX: 2, repeatY: 2 },
+    );
 
     const hull = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.90, 3.9, 14).rotateX(Math.PI / 2), greenMat);
     hull.scale.set(1.28, 0.66, 1);
@@ -1453,11 +1497,15 @@ export function buildAirspeederMesh(kind: AirspeederId): {
       });
       root.add(csfGlb);
 
-      const crimsonTrim = new THREE.MeshStandardMaterial({
-        color: 0xc8242e,
-        metalness: 0.38,
-        roughness: 0.28,
-      });
+      const crimsonTrim = applyPbrSurface(
+        new THREE.MeshStandardMaterial({
+          color: 0xc8242e,
+          metalness: 0.38,
+          roughness: 0.28,
+        }),
+        'republicArmor',
+        { repeatX: 2, repeatY: 2 },
+      );
       const lightBarBase = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.10, 0.34), crimsonTrim);
       lightBarBase.position.set(0, 0.82, -0.78);
       const strobeL = new THREE.Mesh(
@@ -1481,14 +1529,22 @@ export function buildAirspeederMesh(kind: AirspeederId): {
       return { root, thrusters, strobeL, strobeR };
     }
 
-    const crimsonMat = new THREE.MeshStandardMaterial({
-      color: 0xd42a34,
-      metalness: 0.34,
-      roughness: 0.26,
-      emissive: new THREE.Color(0x2c0608),
-      emissiveIntensity: 0.28,
-    });
-    const slateMat = new THREE.MeshStandardMaterial({ color: 0x3c4a5e, metalness: 0.42, roughness: 0.30 });
+    const crimsonMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({
+        color: 0xd42a34,
+        metalness: 0.34,
+        roughness: 0.26,
+        emissive: new THREE.Color(0x2c0608),
+        emissiveIntensity: 0.28,
+      }),
+      'republicArmor',
+      { repeatX: 2, repeatY: 2 },
+    );
+    const slateMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0x3c4a5e, metalness: 0.42, roughness: 0.30 }),
+      'imperialSteel',
+      { repeatX: 2, repeatY: 2 },
+    );
 
     const body = new THREE.Mesh(new THREE.BoxGeometry(2.22, 0.74, 4.75), slateMat);
     body.position.set(0, 0.08, 0.1);
@@ -1628,9 +1684,16 @@ export class CoruscantSpeederMode {
   private fireCD = 0;
   private strafeVel = 0;
   private camMode: 'chase' | 'close' | 'cockpit' = 'chase';
-  private camYaw = 0;
-  private camPitch = 0;
+  private q = new THREE.Quaternion();
+  private camQuat = new THREE.Quaternion();
+  private stick = new THREE.Vector2();
+  private rollSmoothed = 0;
+  private zooming = false;
   private camDistBoost = 0;
+  private readonly corUpAxis = new THREE.Vector3(0, 1, 0);
+  private readonly corLeftAxis = new THREE.Vector3(1, 0, 0);
+  private readonly corFwdAxis = new THREE.Vector3(0, 0, 1);
+  private readonly corQStep = new THREE.Quaternion();
 
   // Episode II Zam Wesell Koro-2 High-to-Deep Pursuit state (works anywhere in the infinite city!)
   private zamGroup = new THREE.Group();
@@ -1752,6 +1815,12 @@ export class CoruscantSpeederMode {
       this.pos.set(0, 275, 620);
       this.yaw = Math.PI;
       this.pitch = -0.04;
+      this.roll = 0;
+      this.q.setFromEuler(_e1.set(-this.pitch, this.yaw, 0, 'YXZ'));
+      this.camQuat.copy(this.q);
+      this.stick.set(0, 0);
+      this.rollSmoothed = 0;
+      this.zooming = false;
       this.speed = this.spec.cruiseSpeed * 0.90;
       this.throttle = 0.76;
     }
@@ -1841,6 +1910,12 @@ export class CoruscantSpeederMode {
     this.pos.copy(startPt);
     this.yaw = Math.atan2(tang.x, tang.z);
     this.pitch = Math.asin(clamp(tang.y, -0.8, 0.8));
+    this.roll = 0;
+    this.q.setFromEuler(_e1.set(-this.pitch, this.yaw, 0, 'YXZ'));
+    this.camQuat.copy(this.q);
+    this.stick.set(0, 0);
+    this.rollSmoothed = 0;
+    this.zooming = false;
     this.speed = this.spec.cruiseSpeed * 0.96;
     this.throttle = 0.82;
   }
@@ -1899,13 +1974,17 @@ export class CoruscantSpeederMode {
     brRailA.dispose();
     brRailB.dispose();
 
-    const bridgeMat = new THREE.MeshStandardMaterial({
-      color: 0x263144,
-      metalness: 0.34,
-      roughness: 0.38,
-      emissive: new THREE.Color(0x1a3c64),
-      emissiveIntensity: 0.82,
-    });
+    const bridgeMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({
+        color: 0x263144,
+        metalness: 0.34,
+        roughness: 0.38,
+        emissive: new THREE.Color(0x1a3c64),
+        emissiveIntensity: 0.82,
+      }),
+      'bridgeTruss',
+      { repeatX: 4, repeatY: 4 },
+    );
     protectCustomShaderMaterial(bridgeMat);
     applyHeightFloorFog(bridgeMat, 'coruscant-bridge-floorfog-v2');
     this.bridgeInst = new THREE.InstancedMesh(bridgeGeo, bridgeMat, MAX_BRIDGE);
@@ -1918,13 +1997,17 @@ export class CoruscantSpeederMode {
     applyHeightFloorFog(neonMat, 'coruscant-neon-floorfog-v2');
     this.neonInst = new THREE.InstancedMesh(boxUnit, neonMat, MAX_NEON);
 
-    const worksMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      metalness: 0.62,
-      roughness: 0.44,
-      emissive: new THREE.Color(0x180c06),
-      emissiveIntensity: 0.45,
-    });
+    const worksMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        metalness: 0.62,
+        roughness: 0.44,
+        emissive: new THREE.Color(0x180c06),
+        emissiveIntensity: 0.45,
+      }),
+      'imperialDarkSteel',
+      { repeatX: 3, repeatY: 3 },
+    );
     protectCustomShaderMaterial(worksMat);
     applyHeightFloorFog(worksMat, 'coruscant-works-floorfog-v1');
     this.pipeInst = new THREE.InstancedMesh(pipeGeo, worksMat, MAX_PIPE);
@@ -2030,13 +2113,17 @@ export class CoruscantSpeederMode {
   }
 
   private initPowerCouplingPool(poolSize: number) {
-    const pylonMat = new THREE.MeshStandardMaterial({
-      color: 0x2e3444,
-      metalness: 0.62,
-      roughness: 0.36,
-      emissive: new THREE.Color(0x182c48),
-      emissiveIntensity: 0.72,
-    });
+    const pylonMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({
+        color: 0x2e3444,
+        metalness: 0.62,
+        roughness: 0.36,
+        emissive: new THREE.Color(0x182c48),
+        emissiveIntensity: 0.72,
+      }),
+      'imperialDarkSteel',
+      { repeatX: 2, repeatY: 2 },
+    );
     applyHeightFloorFog(pylonMat, 'coruscant-pylon-floorfog-v1');
 
     const electrodeMat = new THREE.MeshBasicMaterial({ color: 0x9ef8ff });
@@ -2143,7 +2230,11 @@ export class CoruscantSpeederMode {
   }
 
   private initDronePool(poolSize: number) {
-    const droneMat = new THREE.MeshStandardMaterial({ color: 0x423446, metalness: 0.55, roughness: 0.28 });
+    const droneMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0x423446, metalness: 0.55, roughness: 0.28 }),
+      'imperialDarkSteel',
+      { repeatX: 2, repeatY: 2 },
+    );
     const eyeMat = new THREE.MeshBasicMaterial({ color: 0xff3848 });
     const sphereGeo = new THREE.SphereGeometry(2.4, 12, 10);
     const eyeGeo = new THREE.SphereGeometry(0.95, 8, 8);
@@ -2184,13 +2275,17 @@ export class CoruscantSpeederMode {
       side: THREE.DoubleSide,
     });
     const collarGeo = new THREE.CylinderGeometry(2.6, 3.2, 3.2, 10);
-    const collarMat = new THREE.MeshStandardMaterial({
-      color: 0x302624,
-      metalness: 0.72,
-      roughness: 0.45,
-      emissive: new THREE.Color(0x6e2404),
-      emissiveIntensity: 0.85,
-    });
+    const collarMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({
+        color: 0x302624,
+        metalness: 0.72,
+        roughness: 0.45,
+        emissive: new THREE.Color(0x6e2404),
+        emissiveIntensity: 0.85,
+      }),
+      'imperialDarkSteel',
+      { repeatX: 2, repeatY: 2 },
+    );
 
     for (let i = 0; i < poolSize; i++) {
       const grp = new THREE.Group();
@@ -2217,11 +2312,15 @@ export class CoruscantSpeederMode {
     const innerCylGeo = new THREE.CylinderGeometry(0.84, 0.84, 0.94, 16, 1, true);
     const baseRingGeo = new THREE.CylinderGeometry(1.16, 1.24, 0.055, 20);
     const emitterTorusGeo = new THREE.TorusGeometry(1.04, 0.032, 6, 24).rotateX(Math.PI * 0.5);
-    const projMetalMat = new THREE.MeshStandardMaterial({
-      color: 0x1a2232,
-      metalness: 0.68,
-      roughness: 0.34,
-    });
+    const projMetalMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({
+        color: 0x1a2232,
+        metalness: 0.68,
+        roughness: 0.34,
+      }),
+      'imperialDarkSteel',
+      { repeatX: 2, repeatY: 2 },
+    );
 
     const holoVert = `
       varying vec2 vUv;
@@ -2323,21 +2422,29 @@ export class CoruscantSpeederMode {
     const halfW = W * 0.5;
     const halfH = H * 0.5;
 
-    const hullMat = new THREE.MeshStandardMaterial({
-      color: 0x182030,
-      metalness: 0.58,
-      roughness: 0.34,
-      emissive: new THREE.Color(0x0c1828),
-      emissiveIntensity: 0.55,
-      side: THREE.DoubleSide,
-    });
-    const ribMat = new THREE.MeshStandardMaterial({
-      color: 0x263246,
-      metalness: 0.65,
-      roughness: 0.30,
-      emissive: new THREE.Color(0x102238),
-      emissiveIntensity: 0.48,
-    });
+    const hullMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({
+        color: 0x182030,
+        metalness: 0.58,
+        roughness: 0.34,
+        emissive: new THREE.Color(0x0c1828),
+        emissiveIntensity: 0.55,
+        side: THREE.DoubleSide,
+      }),
+      'imperialDarkSteel',
+      { repeatX: 6, repeatY: 4 },
+    );
+    const ribMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({
+        color: 0x263246,
+        metalness: 0.65,
+        roughness: 0.30,
+        emissive: new THREE.Color(0x102238),
+        emissiveIntensity: 0.48,
+      }),
+      'imperialSteel',
+      { repeatX: 3, repeatY: 2 },
+    );
     const ceilLightMat = new THREE.MeshBasicMaterial({ color: 0xd0f8ff });
     const floorLaneMat = new THREE.MeshBasicMaterial({ color: 0x2cb8ff });
     const wallAmberMat = new THREE.MeshBasicMaterial({ color: 0xff9c34 });
@@ -2478,15 +2585,19 @@ export class CoruscantSpeederMode {
     mainFus.dispose();
     cab.dispose();
 
-    const hullMat = new THREE.MeshStandardMaterial({
-      color: 0x6c8098,
-      metalness: 0.36,
-      roughness: 0.34,
-    });
+    const hullMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({
+        color: 0x6c8098,
+        metalness: 0.36,
+        roughness: 0.34,
+      }),
+      'imperialSteel',
+      { repeatX: 2, repeatY: 2 },
+    );
     protectCustomShaderMaterial(hullMat);
     applyHeightFloorFog(hullMat, 'coruscant-traffic-hull-floorfog-v2');
 
-    // Bright twin golden-white headlights (+Z) & glowing crimson-red horizontal anamorphic taillight bars (-Z)
+    // Bright twin golden-white headlights (+Z) & glowing crimson-amber skylane light-ribbon tail trails (-Z)
     const hlL = new THREE.BoxGeometry(0.46, 0.24, 0.34);
     hlL.translate(-0.62, 0.04, 2.66);
     const hlR = new THREE.BoxGeometry(0.46, 0.24, 0.34);
@@ -2497,6 +2608,12 @@ export class CoruscantSpeederMode {
     tlL.translate(-0.84, 0.08, -2.68);
     const tlR = new THREE.BoxGeometry(0.52, 0.34, 0.32);
     tlR.translate(0.84, 0.08, -2.68);
+    const tlRibbonL = new THREE.BoxGeometry(0.18, 0.14, 10.5);
+    tlRibbonL.translate(-0.84, 0.08, -7.8);
+    const tlRibbonR = new THREE.BoxGeometry(0.18, 0.14, 10.5);
+    tlRibbonR.translate(0.84, 0.08, -7.8);
+    const hlRibbon = new THREE.BoxGeometry(0.22, 0.12, 6.2);
+    hlRibbon.translate(0, 0.04, 5.8);
 
     const setVCol = (g: THREE.BufferGeometry, r: number, gr: number, b: number) => {
       const n = g.attributes.position.count;
@@ -2513,13 +2630,19 @@ export class CoruscantSpeederMode {
     setVCol(tlBar, 2.25, 0.22, 0.14);
     setVCol(tlL, 2.55, 0.30, 0.16);
     setVCol(tlR, 2.55, 0.30, 0.16);
+    setVCol(tlRibbonL, 1.45, 0.16, 0.08);
+    setVCol(tlRibbonR, 1.45, 0.16, 0.08);
+    setVCol(hlRibbon, 1.15, 0.96, 0.62);
 
-    const glowGeo = mergeGeometries([hlL, hlR, tlBar, tlL, tlR], false)!;
+    const glowGeo = mergeGeometries([hlL, hlR, tlBar, tlL, tlR, tlRibbonL, tlRibbonR, hlRibbon], false)!;
     hlL.dispose();
     hlR.dispose();
     tlBar.dispose();
     tlL.dispose();
     tlR.dispose();
+    tlRibbonL.dispose();
+    tlRibbonR.dispose();
+    hlRibbon.dispose();
 
     const glowMat = new THREE.MeshBasicMaterial({ vertexColors: true });
     applyHeightFloorFog(glowMat, 'coruscant-traffic-glow-floorfog-v2');
@@ -2598,13 +2721,17 @@ export class CoruscantSpeederMode {
     const cruiserHullGeo = mergeGeometries(hullParts, false)!;
     for (const g of hullParts) g.dispose();
 
-    const cruiserHullMat = new THREE.MeshStandardMaterial({
-      color: 0x1c2536,
-      metalness: 0.58,
-      roughness: 0.36,
-      emissive: new THREE.Color(0x0a101c),
-      emissiveIntensity: 0.45,
-    });
+    const cruiserHullMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({
+        color: 0x1c2536,
+        metalness: 0.58,
+        roughness: 0.36,
+        emissive: new THREE.Color(0x0a101c),
+        emissiveIntensity: 0.45,
+      }),
+      'imperialSteel',
+      { repeatX: 4, repeatY: 4 },
+    );
     protectCustomShaderMaterial(cruiserHullMat);
     applyHeightFloorFog(cruiserHullMat, 'coruscant-cruiser-hull-v1');
 
@@ -3761,28 +3888,42 @@ export class CoruscantSpeederMode {
       inp.rumble(60, 0.16, 0.14);
     }
 
-    // 1. Steering (A/D, LeftStick X, RightStick X, Mouse X, or direct touch drag)
-    const kbYaw = (inp.down('KeyA') ? 1 : 0) - (inp.down('KeyD') ? 1 : 0);
-    const padLx = inp.pad.connected || inp.virtualStick.active ? -inp.pad.lx : 0;
-    const padRx = inp.pad.connected || inp.virtualStick.rightActive ? -inp.pad.rx : 0;
-    const mouseYaw = !inp.virtualStick.rightActive ? clamp(-inp.mouseDX * 0.016, -1.25, 1.25) : 0;
-    const yawIn = clamp(kbYaw * 0.92 + padLx * 0.82 + padRx * 0.96 + mouseYaw, -1.25, 1.25);
-
-    // 2. Full 3D Vertical Pitch (inverted flight yoke by default matching starfighters: pull down = climb, push up = dive)
+    // Starfighter-matched Quaternion Flight Controls (matching Ship in src/vehicles/ship.ts):
+    // 1. Virtual flight stick driven by Mouse + Right Stick + Arrow Keys (with smooth spring recentering)
     const invY = this.game.invertFlightY ? 1 : -1;
-    const arrowPitch = ((inp.down('ArrowDown') ? 1 : 0) - (inp.down('ArrowUp') ? 1 : 0)) * invY;
+    const kbArrowX = (inp.down('ArrowRight') ? 1 : 0) - (inp.down('ArrowLeft') ? 1 : 0);
+    const kbArrowY = ((inp.down('ArrowDown') ? 1 : 0) - (inp.down('ArrowUp') ? 1 : 0)) * invY;
     const rfPitch = (inp.down('KeyR') ? 1 : 0) - (inp.down('KeyF') ? 1 : 0);
-    const kbPitch = clamp(arrowPitch + rfPitch, -1, 1);
+    const padRx = inp.pad.connected || inp.virtualStick.rightActive ? inp.pad.rx : 0;
     const padRy = inp.pad.connected || inp.virtualStick.rightActive ? inp.pad.ry * invY : 0;
-    const mousePitch = !inp.virtualStick.rightActive ? clamp(inp.mouseDY * 0.014 * invY, -1.2, 1.2) : 0;
-    const pitchIn = clamp(kbPitch * 0.9 + padRy * 0.95 + mousePitch, -1.2, 1.2);
 
-    // 3. Throttle, Air-Brake, & Overdrive Boost
+    if (inp.locked && (inp.mouseDX !== 0 || inp.mouseDY !== 0)) {
+      this.stick.x = clamp(this.stick.x + inp.mouseDX * 0.0028, -1, 1);
+      this.stick.y = clamp(this.stick.y + inp.mouseDY * invY * 0.0028, -1, 1);
+    } else {
+      this.stick.multiplyScalar(Math.exp(-5.4 * h));
+      if (this.stick.lengthSq() < 1e-5) this.stick.set(0, 0);
+    }
+    const steerIn = clamp(this.stick.x + kbArrowX * 0.85 + padRx * 0.95, -1, 1);
+    const pitchIn = clamp(this.stick.y + kbArrowY * 0.85 + rfPitch * 0.85 + padRy * 0.95, -1, 1);
+
+    // 2. Axial-deadzone + cross-axis-gated Left Stick / WASD: W/S = Throttle/Brake, A/D = Manual Roll
+    const padLx = inp.pad.connected || inp.virtualStick.active ? inp.pad.lx : 0;
+    const padLy = inp.pad.connected || inp.virtualStick.active ? inp.pad.ly : 0;
+    const padGateRoll = Math.abs(padLx) > 0.20 && Math.abs(padLx) > Math.abs(padLy) * 0.62 ? padLx : 0;
+    const padGateThr = Math.abs(padLy) > 0.20 && Math.abs(padLy) > Math.abs(padLx) * 0.62 ? -padLy : 0;
+
+    const kbRoll = (inp.down('KeyD') ? 1 : 0) - (inp.down('KeyA') ? 1 : 0);
+    const rawRoll = clamp(kbRoll + padGateRoll, -1, 1);
+    this.rollSmoothed = damp(this.rollSmoothed, rawRoll, 11.5, h);
+
     const accel = inp.down('KeyW') || inp.pad.rt > 0.2 || inp.padDown(PAD.RT) ? 1 : 0;
     const brake = inp.down('KeyS') || inp.pad.lt > 0.2 || inp.padDown(PAD.LT) ? 1 : 0;
-    const stickThr = inp.pad.connected || inp.virtualStick.active ? -inp.pad.ly : 0;
-    const thrDelta = clamp(accel - brake + stickThr, -1, 1);
-    this.throttle = clamp(this.throttle + thrDelta * (thrDelta < 0 ? 1.6 : 1.05) * h, 0, 1);
+    const thrDelta = clamp(accel - brake + padGateThr, -1, 1);
+    this.throttle = clamp(this.throttle + thrDelta * (thrDelta < 0 ? 1.55 : 1.05) * h, 0, 1);
+
+    // Zoom optics on Right-Click (matching starfighter zoom)
+    this.zooming = inp.mouseDown(2);
 
     const wantBoost =
       inp.down('ShiftLeft') ||
@@ -3802,8 +3943,58 @@ export class CoruscantSpeederMode {
       this.boost = Math.min(this.spec.boostCap, this.boost + 11.5 * h);
     }
 
+    // Quaternion Attitude Integration (Full 6-DOF starfighter pitch/yaw/barrel-roll!)
+    const brakeTurnBonus = brake > 0.15 && !this.boosting ? 1.32 : 1.0;
+    const dYaw = -steerIn * this.spec.turnRate * brakeTurnBonus * h;
+    const dPitch = -pitchIn * this.spec.pitchRate * h;
+    const hasManualRoll = Math.abs(rawRoll) > 0.05;
+    // Extract current roll angle to drive smooth coordinated turn bank & neutral horizon trim
+    _e1.setFromQuaternion(this.q, 'YXZ');
+    const curRoll = _e1.z;
+    const coordBankRate = hasManualRoll
+      ? this.rollSmoothed * 3.15
+      : Math.abs(steerIn) > 0.04
+        ? clamp(-steerIn * 0.52 - curRoll, -1.2, 1.2) * 2.2
+        : -curRoll * 1.15;
+
+    if (Math.abs(dYaw) > 1e-6) {
+      this.q.multiply(this.corQStep.setFromAxisAngle(this.corUpAxis, dYaw));
+    }
+    if (Math.abs(dPitch) > 1e-6) {
+      this.q.multiply(this.corQStep.setFromAxisAngle(this.corLeftAxis, dPitch));
+    }
+    if (Math.abs(coordBankRate * h) > 1e-6) {
+      this.q.multiply(this.corQStep.setFromAxisAngle(this.corFwdAxis, coordBankRate * h));
+    }
+    this.q.normalize();
+
+    const fwd = _v1.set(0, 0, 1).applyQuaternion(this.q).normalize();
+    const right = _v2.set(-1, 0, 0).applyQuaternion(this.q).normalize();
+
+    // Soft auto-aim assist when firing with touch virtual sticks
+    const wantFire = inp.mouseDown(0) || inp.padDown(PAD.RB) || inp.padDown(PAD.X);
+    const touchAim = !!(this.game.hud?.touchControls?.shouldShow() || (inp.isTouch && !inp.pad.connected));
+    if (touchAim && !this.boosting && (wantFire || inp.virtualStick.rightActive)) {
+      const leadTgt = this.findSpeederAimTarget(fwd, 0.935);
+      if (leadTgt) {
+        _v3.copy(leadTgt).sub(this.pos).normalize();
+        const pull = Math.min(1, (wantFire ? 2.4 : 1.0) * h);
+        this.corQStep.setFromUnitVectors(fwd, _v3);
+        const _qTarget = this.q.clone().premultiply(this.corQStep);
+        this.q.slerp(_qTarget, pull * 0.35).normalize();
+        fwd.set(0, 0, 1).applyQuaternion(this.q).normalize();
+        right.set(-1, 0, 0).applyQuaternion(this.q).normalize();
+      }
+    }
+
+    // Sync Euler telemetry for HUD compass, chase tracking & collision recovery
+    this.yaw = Math.atan2(fwd.x, fwd.z);
+    this.pitch = Math.asin(clamp(fwd.y, -1, 1));
+    _e1.setFromQuaternion(this.q, 'YXZ');
+    this.roll = _e1.z;
+
     // Gravity dive acceleration bonus on steep skyscraper freefalls!
-    const diveBonus = this.pitch < -0.22 ? Math.min(38, -Math.sin(this.pitch) * 42) : 0;
+    const diveBonus = fwd.y < -0.22 ? Math.min(38, -fwd.y * 42) : 0;
     const targetSpd =
       (this.boosting
         ? this.spec.boostSpeed
@@ -3811,53 +4002,25 @@ export class CoruscantSpeederMode {
       diveBonus;
     this.speed = damp(this.speed, targetSpd, this.boosting ? 3.4 : brake > 0.1 ? 4.4 : 2.4, h);
 
-    const brakeTurnBonus = brake > 0.15 && !this.boosting ? 1.34 : 1.0;
-    this.yaw += yawIn * this.spec.turnRate * brakeTurnBonus * h;
-    this.pitch = clamp(this.pitch + pitchIn * this.spec.pitchRate * h, -1.38, 1.24);
-    if (Math.abs(pitchIn) < 0.04 && Math.abs(this.pitch) < 0.34) {
-      this.pitch = damp(this.pitch, 0, 1.3, h);
-    }
-    this.roll = damp(this.roll, clamp(-yawIn * 0.80, -0.88, 0.88), 8.8, h);
-
-    const wantFire = inp.mouseDown(0) || inp.padDown(PAD.RB) || inp.padDown(PAD.X);
-    const touchAim = !!(this.game.hud?.touchControls?.shouldShow() || (inp.isTouch && !inp.pad.connected));
-    if (touchAim && !this.boosting && (wantFire || inp.virtualStick.rightActive)) {
-      const cosPre = Math.cos(this.pitch);
-      const preFwd = _v1.set(Math.sin(this.yaw) * cosPre, Math.sin(this.pitch), Math.cos(this.yaw) * cosPre);
-      const leadTgt = this.findSpeederAimTarget(preFwd, 0.935);
-      if (leadTgt) {
-        _v3.copy(leadTgt).sub(this.pos);
-        const horiz = Math.hypot(_v3.x, _v3.z);
-        if (horiz > 3) {
-          const tgtYaw = Math.atan2(_v3.x, _v3.z);
-          let dYaw = tgtYaw - this.yaw;
-          while (dYaw > Math.PI) dYaw -= Math.PI * 2;
-          while (dYaw < -Math.PI) dYaw += Math.PI * 2;
-          const tgtPitch = clamp(Math.atan2(_v3.y, horiz), -1.1, 1.1);
-          const pull = (wantFire ? 1.9 : 0.85) * h;
-          this.yaw += clamp(dYaw, -0.35, 0.35) * Math.min(1, pull);
-          this.pitch = clamp(this.pitch + clamp(tgtPitch - this.pitch, -0.30, 0.30) * Math.min(1, pull), -1.38, 1.24);
-        }
-      }
-    }
-
     const strafeIn = (inp.down('KeyE') ? 1 : 0) - (inp.down('KeyQ') ? 1 : 0);
     this.strafeVel = damp(this.strafeVel, strafeIn * 28, 10, h);
 
-    // Advance 3D position with ZERO horizontal X/Z borders (truly infinite city!)
-    const cosP = Math.cos(this.pitch);
-    const fwd = _v1.set(Math.sin(this.yaw) * cosP, Math.sin(this.pitch), Math.cos(this.yaw) * cosP);
-    const right = _v2.set(-Math.cos(this.yaw), 0, Math.sin(this.yaw));
     this.vel.copy(fwd).multiplyScalar(this.speed).addScaledVector(right, this.strafeVel);
     this.pos.addScaledVector(this.vel, h);
 
     // Soft upper atmospheric ceiling & deep floor-fog repulsor buoyancy cushion
     if (this.pos.y > CEILING_Y) {
       this.pos.y = CEILING_Y;
-      this.pitch = Math.min(this.pitch, -0.04);
+      if (fwd.y > -0.04) {
+        _v3.copy(fwd).setY(-0.06).normalize();
+        this.q.premultiply(this.corQStep.setFromUnitVectors(fwd, _v3)).normalize();
+      }
     } else if (this.pos.y < FOG_FLOOR_MIN_Y) {
       this.pos.y = FOG_FLOOR_MIN_Y;
-      this.pitch = Math.max(this.pitch, 0.08);
+      if (fwd.y < 0.08) {
+        _v3.copy(fwd).setY(0.10).normalize();
+        this.q.premultiply(this.corQStep.setFromUnitVectors(fwd, _v3)).normalize();
+      }
     }
 
     // O(1) Local 3x3 Block & Skybridge Collisions + Gates & Power Couplings
@@ -3963,6 +4126,16 @@ export class CoruscantSpeederMode {
     const R = 3.1;
     let scraped = false;
 
+    const deflectVertical = (minFwdY: number, maxFwdY: number) => {
+      this.pitch = clamp(this.pitch, minFwdY, maxFwdY);
+      const fwd = _v1.set(0, 0, 1).applyQuaternion(this.q);
+      const dy = fwd.y < minFwdY ? minFwdY - fwd.y : fwd.y > maxFwdY ? maxFwdY - fwd.y : 0;
+      if (Math.abs(dy) < 1e-4) return;
+      _v2.set(fwd.x, fwd.y + dy, fwd.z).normalize();
+      const dq = new THREE.Quaternion().setFromUnitVectors(fwd, _v2);
+      this.q.premultiply(dq).normalize();
+    };
+
     const pushOutBox = (minX: number, maxX: number, maxY: number, minZ: number, maxZ: number, minY = FOG_BASE_Y) => {
       if (this.pos.y > maxY + R || this.pos.y < minY - R) return;
       if (this.pos.x < minX - R || this.pos.x > maxX + R || this.pos.z < minZ - R || this.pos.z > maxZ + R) return;
@@ -3976,7 +4149,7 @@ export class CoruscantSpeederMode {
       const m = Math.min(dxMin, dxMax, dzMin, dzMax, dyTop);
       if (m === dyTop) {
         this.pos.y = maxY + R;
-        this.pitch = Math.max(this.pitch, 0.04);
+        deflectVertical(0.06, 1.0);
       } else if (m === dxMin) {
         this.pos.x = minX - R;
       } else if (m === dxMax) {
@@ -4018,11 +4191,11 @@ export class CoruscantSpeederMode {
               }
               if (dy > maxDy) {
                 this.pos.y = tun.cy + maxDy;
-                this.pitch = Math.min(this.pitch, -0.03);
+                deflectVertical(-1.0, -0.05);
                 scraped = true;
               } else if (dy < -maxDy) {
                 this.pos.y = tun.cy - maxDy;
-                this.pitch = Math.max(this.pitch, 0.03);
+                deflectVertical(0.05, 1.0);
                 scraped = true;
               }
             }
@@ -4406,8 +4579,7 @@ export class CoruscantSpeederMode {
   }
 
   syncPlayerTransform() {
-    _e1.set(-this.pitch, this.yaw, this.roll, 'YXZ');
-    this.playerGroup.quaternion.setFromEuler(_e1);
+    this.playerGroup.quaternion.copy(this.q);
     this.playerGroup.position.copy(this.pos);
     // Keep scene-attached playerLight synced to player world transform (constant scene light count)
     _v1.set(0, 3.1, -3.4).applyQuaternion(this.playerGroup.quaternion).add(this.pos);
@@ -4415,26 +4587,23 @@ export class CoruscantSpeederMode {
   }
 
   snapCameraImmediate() {
-    this.camYaw = this.yaw;
-    this.camPitch = this.pitch;
+    this.camQuat.copy(this.q);
     this.camDistBoost = 0;
     this.updateCamera(1.0);
   }
 
   /**
-   * Speed-Invariant Vehicle-Anchored Chase Camera:
-   * Damps angular follow (camYaw / camPitch) rather than world-space translation,
-   * eliminating boost lag and keeping the sculpted 3D airspeeder heroically framed in the lower-third.
+   * Starfighter-matched Quaternion Chase & Cockpit Camera:
+   * Slerps cleanly across vertical dives & full 360 barrel rolls with zero Euler gimbal jumps.
    */
   private updateCamera(dt: number) {
     const cam = this.game.camera;
-    const cosP = Math.cos(this.pitch);
-    const fwd = _v1.set(Math.sin(this.yaw) * cosP, Math.sin(this.pitch), Math.cos(this.yaw) * cosP);
+    const fwd = _v1.set(0, 0, 1).applyQuaternion(this.q).normalize();
 
     if (this.camMode === 'cockpit') {
       this.playerGroup.visible = this.speederId === 'xj6' || this.speederId === 'laat_guard';
-      const wantFov = clamp(75 + (this.boosting ? 9 : 0), 74, 88);
-      cam.fov = damp(cam.fov, wantFov, 7, dt);
+      const wantFov = this.zooming ? 46 : clamp(75 + (this.boosting ? 9 : 0), 74, 88);
+      cam.fov = damp(cam.fov, wantFov, 8, dt);
       cam.updateProjectionMatrix();
       const localEye =
         this.speederId === 'laat_guard'
@@ -4444,9 +4613,11 @@ export class CoruscantSpeederMode {
             : new THREE.Vector3(0, 0.96, -0.52);
       const seat = _v2
         .copy(this.pos)
-        .add(localEye.applyQuaternion(this.playerGroup.quaternion));
+        .add(localEye.applyQuaternion(this.q));
+      const camUp = _v3.set(0, 1, 0).applyQuaternion(this.q).normalize();
       cam.position.copy(seat);
-      cam.lookAt(_v3.copy(seat).addScaledVector(fwd, 60));
+      cam.up.copy(camUp);
+      cam.lookAt(seat.clone().addScaledVector(fwd, 60));
       return;
     }
 
@@ -4454,30 +4625,30 @@ export class CoruscantSpeederMode {
     const isClose = this.camMode === 'close';
     const isGunship = this.speederId === 'laat_guard';
     if (dt >= 0.9) {
-      this.camYaw = this.yaw;
-      this.camPitch = this.pitch;
+      this.camQuat.copy(this.q);
     } else {
-      this.camYaw = dampAngle(this.camYaw, this.yaw, isClose ? 11.5 : 8.8, dt);
-      this.camPitch = damp(this.camPitch, this.pitch, isClose ? 10.5 : 8.2, dt);
+      const slerpA = 1 - Math.exp(-(isClose ? 11.5 : 8.8) * dt);
+      this.camQuat.slerp(this.q, slerpA).normalize();
     }
     this.camDistBoost = damp(this.camDistBoost, this.boosting ? 0.65 : 0, 5.5, dt);
 
     const dist = (isGunship ? (isClose ? 9.8 : 13.4) : isClose ? 5.6 : 7.8) + this.camDistBoost;
     const height = isGunship ? (isClose ? 2.65 : 3.65) : isClose ? 1.55 : 2.15;
     const speedRatio = clamp(this.speed / Math.max(1, this.spec.boostSpeed), 0, 1.15);
-    const wantFov = clamp((isClose ? 70 : 72) + speedRatio * 7 + (this.boosting ? 6.5 : 0), 70, 88);
-    cam.fov = damp(cam.fov, wantFov, 6.5, dt);
+    const wantFov = this.zooming
+      ? 48
+      : clamp((isClose ? 70 : 72) + speedRatio * 7 + (this.boosting ? 6.5 : 0), 48, 88);
+    cam.fov = damp(cam.fov, wantFov, 7.5, dt);
     cam.updateProjectionMatrix();
 
-    const cosCP = Math.cos(this.camPitch);
-    const camFwd = _v2.set(Math.sin(this.camYaw) * cosCP, Math.sin(this.camPitch), Math.cos(this.camYaw) * cosCP);
+    const camFwd = _v2.set(0, 0, 1).applyQuaternion(this.camQuat).normalize();
+    const camUp = _v3.set(0, 1, 0).applyQuaternion(this.camQuat).normalize();
 
-    cam.position.copy(this.pos).addScaledVector(camFwd, -dist);
-    cam.position.y += height;
-
-    const lookTarget = _v3.copy(this.pos).addScaledVector(camFwd, 30);
-    lookTarget.y += isClose ? 0.82 : 1.08;
-    cam.lookAt(lookTarget);
+    cam.position.copy(this.pos).addScaledVector(camFwd, -dist).addScaledVector(camUp, height);
+    cam.up.copy(camUp);
+    cam.lookAt(
+      _v1.copy(this.pos).addScaledVector(camFwd, 30).addScaledVector(camUp, isClose ? 0.82 : 1.08),
+    );
   }
 
   // ============================================================================

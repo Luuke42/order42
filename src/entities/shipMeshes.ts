@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { addInkOutline, toonMat } from '../core/toon';
+import { applyPbrSurface } from '../world/pbrMaterials';
 
 export interface FoilPivot {
   group: THREE.Group;
@@ -2612,12 +2613,14 @@ export function buildRogueLiteFighterMesh(variant: string, _elite = false): Buil
     variant === 'firespray' ||
     variant === 'n1' ||
     variant === 'delta7' ||
+    variant === 'delta7b' ||
     variant === 'eta2_anakin' ||
     variant === 'eta2_obiwan' ||
     variant === 'eta2_ahsoka' ||
     variant === 'eta2_mace' ||
     variant === 'eta2_mustafar' ||
     variant === 'eta2_utapau' ||
+    variant === 'eta2_yoda' ||
     variant === 'uwing' ||
     variant === 'yt1300' ||
     variant === 'ravenclaw' ||
@@ -2719,11 +2722,12 @@ export function buildRogueLiteFighterMesh(variant: string, _elite = false): Buil
   } else if (variant === 'vulture' || variant === 'vulture_tpm' || variant === 'hyena') {
     const tpm = variant === 'vulture_tpm';
     const bodyMat = tpm ? rc.cisBrown : rc.chromeSilver;
-    const stripeMat = tpm ? rc.impDark : rc.cisBrown;
+    const stripeMat = rc.cisBrown;
+    const headMat = tpm ? rc.cisBrown : rc.impDark;
     const core = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.65, 3.4), bodyMat);
     const dorsalStripe = new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.22, 1.8), stripeMat);
     dorsalStripe.position.set(0, 0.24, -0.1);
-    const head = new THREE.Mesh(new THREE.ConeGeometry(0.5, 1.4, 5).rotateX(Math.PI / 2), rc.impDark);
+    const head = new THREE.Mesh(new THREE.ConeGeometry(0.5, 1.4, 5).rotateX(Math.PI / 2), headMat);
     head.position.set(0, 0.18, 1.4);
     model.add(core, dorsalStripe, head);
     for (const s of [-1, 1]) {
@@ -2797,17 +2801,19 @@ export function buildRogueLiteFighterMesh(variant: string, _elite = false): Buil
       model.add(pod);
       addEngine(s * 2.55, -0.1, -0.75, 0.78);
     }
-  } else if (variant === 'delta7' || variant === 'eta2_anakin' || variant === 'eta2_obiwan' || variant === 'eta2_ahsoka' || variant === 'eta2_mace' || variant === 'eta2_mustafar' || variant === 'eta2_utapau') {
+  } else if (variant === 'delta7' || variant === 'delta7b' || variant === 'eta2_anakin' || variant === 'eta2_obiwan' || variant === 'eta2_ahsoka' || variant === 'eta2_mace' || variant === 'eta2_mustafar' || variant === 'eta2_utapau' || variant === 'eta2_yoda') {
     const primaryMat =
-      variant === 'eta2_anakin'
+      variant === 'eta2_anakin' || variant === 'delta7b'
         ? rc.nabooYellow
         : variant === 'eta2_mace'
-          ? new THREE.MeshStandardMaterial({ color: 0x6a32cc, roughness: 0.36, metalness: 0.42 })
+          ? applyPbrSurface(new THREE.MeshStandardMaterial({ color: 0x6a32cc, roughness: 0.36, metalness: 0.42 }), 'republicArmor', { repeatX: 2, repeatY: 2 })
           : variant === 'eta2_mustafar'
-            ? new THREE.MeshStandardMaterial({ color: 0x1e6a3c, roughness: 0.36, metalness: 0.42 })
-            : variant === 'eta2_utapau'
-              ? new THREE.MeshStandardMaterial({ color: 0x1e56ae, roughness: 0.36, metalness: 0.42 })
-              : rc.rebelRed;
+            ? applyPbrSurface(new THREE.MeshStandardMaterial({ color: 0x1e6a3c, roughness: 0.36, metalness: 0.42 }), 'republicArmor', { repeatX: 2, repeatY: 2 })
+            : variant === 'eta2_yoda'
+              ? applyPbrSurface(new THREE.MeshStandardMaterial({ color: 0x3e6b46, roughness: 0.38, metalness: 0.36 }), 'republicArmor', { repeatX: 2, repeatY: 2 })
+              : variant === 'eta2_utapau'
+                ? applyPbrSurface(new THREE.MeshStandardMaterial({ color: 0x1e56ae, roughness: 0.36, metalness: 0.42 }), 'republicArmor', { repeatX: 2, repeatY: 2 })
+                : rc.rebelRed;
     const wedge = new THREE.Mesh(new THREE.ConeGeometry(1.55, 5.8, 4).rotateX(Math.PI / 2), primaryMat);
     wedge.scale.set(1.35, 0.28, 1.0);
     const spine = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.34, 4.4), rc.rebelIvory);
@@ -2815,7 +2821,7 @@ export function buildRogueLiteFighterMesh(variant: string, _elite = false): Buil
     const glass = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.42, 1.35), rc.canopy);
     glass.position.set(0, 0.38, -1.05);
     model.add(wedge, spine, glass);
-    if (variant !== 'delta7') {
+    if (variant !== 'delta7' && variant !== 'delta7b' && variant !== 'eta2_yoda') {
       for (const s of [-1, 1]) {
         for (const v of [-1, 1]) {
           const rad = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.05, 1.45), primaryMat);
@@ -3068,12 +3074,14 @@ export function buildRogueLiteFighterMesh(variant: string, _elite = false): Buil
     ywing: 2.08,
     n1: 1.83,
     delta7: 1.38,
+    delta7b: 1.38,
     eta2_anakin: 0.95,
     eta2_obiwan: 0.95,
     eta2_ahsoka: 0.95,
     eta2_mace: 0.95,
     eta2_mustafar: 0.95,
     eta2_utapau: 0.95,
+    eta2_yoda: 0.85,
     bwing: 2.60,
     lambda: 3.10,
     cis_shuttle: 3.10,

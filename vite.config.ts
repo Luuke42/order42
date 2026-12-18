@@ -160,16 +160,26 @@ function scanAvailableFotgSfx(): string[] {
 
 // Relative base so the built game works on GitHub Pages, Android WebViewAssetLoader, and Tauri v2.
 export default defineConfig(({ mode }) => {
-  const buildVer = process.env.VITE_APP_VERSION || process.env.npm_package_version || '0.23.39';
+  const buildVer = process.env.VITE_APP_VERSION || process.env.npm_package_version || '0.24.0';
   const buildTag = buildVer.startsWith('v') ? buildVer : `v${buildVer}`;
-  const isPcBuild = mode === 'pc' || process.env.VITE_PLATFORM === 'pc';
+  const rawPlatform = (process.env.VITE_PLATFORM || '').trim().toLowerCase();
+  const isPcBuild = mode === 'pc' || rawPlatform === 'pc';
+  const buildPlatform: 'pc' | 'android' | 'web' = isPcBuild
+    ? 'pc'
+    : rawPlatform === 'android'
+      ? 'android'
+      : 'web';
+  const platformSuffix = buildPlatform === 'pc' ? 'p' : buildPlatform === 'android' ? 'a' : 'w';
+  const displayVer = `v${buildVer.replace(/^v/i, '').replace(/[a-z]+$/i, '')}${platformSuffix}`;
   const availableFotgSfx = scanAvailableFotgSfx();
   const gitChangelog = readGitChangelog();
   return {
     base: './',
     define: {
       __APP_BUILD_VERSION__: JSON.stringify(buildVer),
+      __ASSET_BUILD_STAMP__: JSON.stringify(String(Date.now())),
       __EO42_PC_BUILD__: JSON.stringify(isPcBuild),
+      __EO42_BUILD_PLATFORM__: JSON.stringify(buildPlatform),
       __AVAILABLE_FOTG_SFX__: JSON.stringify(availableFotgSfx),
       __GIT_CHANGELOG__: JSON.stringify(gitChangelog),
     },
@@ -177,10 +187,10 @@ export default defineConfig(({ mode }) => {
       {
         name: 'stamp-bundle-version',
         transformIndexHtml(html) {
-          return html.replace(
-            /src="(\.\/assets\/game\.js)"/g,
-            `src="$1?v=${encodeURIComponent(buildVer)}"`,
-          );
+          return html
+            .replace(/src="(\.\/assets\/game\.js)"/g, `src="$1?v=${encodeURIComponent(buildVer)}"`)
+            .replace(/(id="versionBadge"[^>]*>)v[^<]+(<)/, `$1${displayVer}$2`)
+            .replace(/(id="changelogBuildVer"[^>]*>)Build v[^<]+(<)/, `$1Build ${displayVer}$2`);
         },
         generateBundle() {
           this.emitFile({
@@ -190,6 +200,8 @@ export default defineConfig(({ mode }) => {
               {
                 name: 'Escape Order 42',
                 version: buildVer,
+                displayVersion: displayVer,
+                platform: buildPlatform,
                 tag: buildTag,
                 apk: 'Escape-Order-42.apk',
                 bundle: 'web-bundle.zip',

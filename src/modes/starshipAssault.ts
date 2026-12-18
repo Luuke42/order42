@@ -6,6 +6,7 @@ import type { InputLike } from '../core/input';
 import type { Bolt } from '../fx/bolts';
 import type { Ship, ShipVariant } from '../vehicles/ship';
 import type { SpaceRadarContact, SpaceTarget } from '../world/space';
+import { applyPbrSurface } from '../world/pbrMaterials';
 import { clamp, damp, distPointSeg3, fbm, gauss, lerp, mulberry32, smoothstep } from '../core/math';
 import {
   buildAWingMesh,
@@ -21,6 +22,7 @@ import {
   applyAtActCargoShaderToFotgWalker,
   applyDelta7Color,
   attachCapitalEngineGlows,
+  attachVultureWalkerStance,
   buildFotgFighterMesh,
   buildVenatorDorsalHangar,
   cloneFotgAnimatedModel,
@@ -30,10 +32,13 @@ import {
   type Delta7Color,
   type FiresprayLivery,
   type FotgModelKey,
+  type VultureStanceRig,
   CANON_SHIP_HIT_RADIUS,
   cloneFotgModel,
+  getEssentialKeysForMap,
   hasFotgModel,
   getCoruscantSkyboxTexture,
+  isFotgUltraLowMode,
   protectCustomShaderMaterial,
   tintObjectToTpmBrown,
 } from '../entities/fotgModels';
@@ -58,7 +63,12 @@ import {
 import { HullDebrisField } from '../fx/spaceFx';
 import { FighterStreak } from '../fx/fighterStreak';
 import { createMoon, crescentLightDir } from '../fx/celestialBodies';
-import { getTerrainPhotoUniform } from '../world/terrainTextures';
+import {
+  getTerrainNormalUniform,
+  getTerrainPhotoUniform,
+  getTerrainRoughnessUniform,
+} from '../world/terrainTextures';
+import { cloneEnvKit, preloadEnvKitsForMap } from '../world/envPhotogrammetry';
 
 // ============================================================================
 // Public Types & Metadata
@@ -83,12 +93,14 @@ export function isUniqueHeroShip(v: ShipVariant): boolean {
     v === 'xwing_t70' ||
     v === 'firespray' ||
     v === 'delta7' ||
+    v === 'delta7b' ||
     v === 'eta2_anakin' ||
     v === 'eta2_obiwan' ||
     v === 'eta2_ahsoka' ||
     v === 'eta2_mace' ||
     v === 'eta2_mustafar' ||
-    v === 'eta2_utapau'
+    v === 'eta2_utapau' ||
+    v === 'eta2_yoda'
   );
 }
 
@@ -414,7 +426,7 @@ export const ASSAULT_MAPS: AssaultMapMeta[] = [
 /** Single source of truth for strictly canon starfighters per Assault map & faction (Player, P2, Respawn & NPCs). */
 export const CANON_MAP_SHIPS: Record<AssaultMapId, Record<AssaultFaction, readonly ShipVariant[]>> = {
   geonosis: {
-    alliance: ['laat', 'delta7'],
+    alliance: ['laat', 'delta7', 'delta7b', 'eta2_yoda'],
     empire: ['nantex', 'vulture', 'cis_shuttle'],
   },
   naboo: {
@@ -422,15 +434,15 @@ export const CANON_MAP_SHIPS: Record<AssaultMapId, Record<AssaultFaction, readon
     empire: ['vulture_tpm'],
   },
   coruscant: {
-    alliance: ['arc170', 'vwing', 'eta2_anakin', 'eta2_obiwan', 'eta2_ahsoka', 'eta2_mace', 'eta2_mustafar', 'eta2_utapau', 'v19', 'z95'],
+    alliance: ['arc170', 'vwing', 'delta7b', 'eta2_anakin', 'eta2_obiwan', 'eta2_ahsoka', 'eta2_mace', 'eta2_mustafar', 'eta2_utapau', 'eta2_yoda', 'v19', 'z95'],
     empire: ['vulture', 'tridroid', 'hyena', 'cis_shuttle'],
   },
   kamino: {
-    alliance: ['arc170', 'v19', 'delta7', 'laat', 'eta2_anakin', 'eta2_obiwan', 'eta2_ahsoka', 'eta2_utapau'],
+    alliance: ['arc170', 'v19', 'delta7', 'delta7b', 'laat', 'eta2_anakin', 'eta2_obiwan', 'eta2_ahsoka', 'eta2_utapau', 'eta2_yoda'],
     empire: ['vulture', 'tridroid', 'hyena', 'firespray', 'cis_shuttle'],
   },
   lucrehulk_dock: {
-    alliance: ['arc170', 'v19', 'vwing', 'delta7', 'eta2_anakin', 'eta2_obiwan', 'eta2_ahsoka', 'eta2_mustafar', 'eta2_utapau', 'z95'],
+    alliance: ['arc170', 'v19', 'vwing', 'delta7', 'delta7b', 'eta2_anakin', 'eta2_obiwan', 'eta2_ahsoka', 'eta2_mustafar', 'eta2_utapau', 'eta2_yoda', 'z95'],
     empire: ['vulture', 'tridroid', 'hyena', 'cis_shuttle'],
   },
   death_star: {
@@ -697,6 +709,14 @@ export const ASSAULT_SHIPS: AssaultShipOption[] = [
     stats: 'Force Reflexes | Force Lightning | Unique Hero',
   },
   {
+    variant: asShipVariant('delta7b'),
+    faction: 'alliance',
+    era: 'clone_wars',
+    name: "Anakin's Delta-7B",
+    role: 'Jedi Hero Fighter',
+    stats: 'Force Reflexes | Force Lightning | R2-D2 Socket',
+  },
+  {
     variant: asShipVariant('eta2_anakin'),
     faction: 'alliance',
     era: 'clone_wars',
@@ -743,6 +763,14 @@ export const ASSAULT_SHIPS: AssaultShipOption[] = [
     name: "Obi-Wan's Blue Eta-2",
     role: 'Utapau Hero Interceptor',
     stats: 'Radiator Boost | R4-G9 Repair | Unique Hero',
+  },
+  {
+    variant: asShipVariant('eta2_yoda'),
+    faction: 'alliance',
+    era: 'clone_wars',
+    name: "Yoda's Custom Eta-2",
+    role: 'Jedi Grand Master',
+    stats: 'Grand Master Reflex | R2-D2 Repair | Unique Hero',
   },
   {
     variant: asShipVariant('cloud_car'),
@@ -874,13 +902,29 @@ function pbrMat(
   metalness = 0.25,
   extra?: THREE.MeshStandardMaterialParameters,
 ): THREE.MeshStandardMaterial {
-  return new THREE.MeshStandardMaterial({
+  const mat = new THREE.MeshStandardMaterial({
     color,
     roughness,
     metalness,
     envMapIntensity: 1.3,
     ...extra,
   });
+  if (
+    !extra?.map &&
+    !extra?.normalMap &&
+    !extra?.transparent &&
+    !(extra?.emissiveIntensity && extra.emissiveIntensity > 1.0)
+  ) {
+    const lum = (((color >> 16) & 0xff) * 0.3 + ((color >> 8) & 0xff) * 0.59 + (color & 0xff) * 0.11) / 255;
+    const preset =
+      roughness >= 0.78 && metalness < 0.25
+        ? 'ferrocrete'
+        : metalness >= 0.45 && lum < 0.45
+          ? 'imperialDarkSteel'
+          : 'imperialSteel';
+    applyPbrSurface(mat, preset, { repeatX: 2, repeatY: 2, normalScale: 0.4 });
+  }
+  return mat;
 }
 
 // ============================================================================
@@ -2164,7 +2208,8 @@ function createBattlefrontStarfield(opts: {
   cosOccluderLimb?: number;
   initialOpacity?: number;
 }): { points: THREE.Points; opacityUniform: { value: number } } {
-  const { count, minRadius, maxRadius, rnd, occluderAxis, cosOccluderLimb = 1.0, initialOpacity = 1.0 } = opts;
+  const { minRadius, maxRadius, rnd, occluderAxis, cosOccluderLimb = 1.0, initialOpacity = 1.0 } = opts;
+  const count = isFotgUltraLowMode() ? Math.min(opts.count, 650) : opts.count;
   const pos = new Float32Array(count * 3);
   const col = new Float32Array(count * 3);
   const sizes = new Float32Array(count);
@@ -2368,6 +2413,9 @@ function enhanceDeathStarHullMaterial(
   keySuffix: string,
   allowMicroWindows = true,
 ): THREE.MeshStandardMaterial {
+  mat.map = null;
+  mat.normalMap = null;
+  mat.roughnessMap = null;
   mat.customProgramCacheKey = () => `ds-triplanar-hull-${keySuffix}-${allowMicroWindows ? 'w1' : 'w0'}`;
   mat.onBeforeCompile = (shader) => {
     injectSaWorldVaryings(shader);
@@ -2466,6 +2514,13 @@ function enhanceDeathStarHullMaterial(
           float dHy = clamp(dFdy(h), -0.22, 0.22);
           vec3 vGrad = sign(fDet) * (dHx * R1 + dHy * R2);
           normal = normalize(abs(fDet) * normal - vGrad);
+          vec2 snXY = texture2D(uPhotoSnowN, wp.xz * 0.062).xy * 2.0 - 1.0;
+          vec3 awN = abs(vSaWorldNorm);
+          vec2 cliffUvN = (awN.x > awN.z) ? wp.zy : wp.xy;
+          vec2 rnXY = texture2D(uPhotoRockN, cliffUvN * 0.042).xy * 2.0 - 1.0;
+          float rW = smoothstep(0.36, 0.72, slope);
+          vec3 nPertW = mix(vec3(snXY.x, 0.0, snXY.y), (awN.x > awN.z) ? vec3(0.0, rnXY.y, rnXY.x) : vec3(rnXY.x, rnXY.y, 0.0), rW);
+          normal = normalize(normal + (viewMatrix * vec4(nPertW, 0.0)).xyz * 0.34);
         }`,
       );
   };
@@ -2653,17 +2708,23 @@ function createMobileHothTerrainMaterial(colorHex = 0xffffff): THREE.MeshLambert
 }
 
 function enhanceHothTerrainMaterial(mat: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
-  mat.customProgramCacheKey = () => 'hoth-glacier-terrain-v6-bf2';
+  mat.customProgramCacheKey = () => 'hoth-glacier-terrain-v7-pbr';
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uPhotoSnow = getTerrainPhotoUniform('hoth_snow');
+    shader.uniforms.uPhotoSnowN = getTerrainNormalUniform('hoth_snow');
+    shader.uniforms.uPhotoSnowR = getTerrainRoughnessUniform('hoth_snow');
     shader.uniforms.uPhotoRock = getTerrainPhotoUniform('tatooine_sandstone');
+    shader.uniforms.uPhotoRockN = getTerrainNormalUniform('tatooine_sandstone');
     injectSaWorldVaryings(shader);
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
         `#include <common>
         uniform sampler2D uPhotoSnow;
+        uniform sampler2D uPhotoSnowN;
+        uniform sampler2D uPhotoSnowR;
         uniform sampler2D uPhotoRock;
+        uniform sampler2D uPhotoRockN;
         varying vec3 vSaWorldPos;
         varying vec3 vSaWorldNorm;
         ${SA_GLSL_NOISE}`,
@@ -2742,8 +2803,9 @@ function enhanceHothTerrainMaterial(mat: THREE.MeshStandardMaterial): THREE.Mesh
           float glintA = saNoise2(wp.xz * 14.5 + viewDirW.xz * 2.4);
           float glintB = saNoise2(wp.xz * 29.0 - viewDirW.zx * 3.1);
           float crystalSparkle = smoothstep(0.84, 0.992, glintA * 0.55 + glintB * 0.45);
-          float baseR = mix(0.52, 0.76, smoothstep(0.34, 0.72, slopeR));
-          roughnessFactor = clamp(baseR - crystalSparkle * 0.42, 0.10, 0.86);
+          float snowRoughMap = texture2D(uPhotoSnowR, wp.xz * 0.062).g;
+          float baseR = mix(0.46, 0.78, smoothstep(0.34, 0.72, slopeR) * 0.55 + snowRoughMap * 0.45);
+          roughnessFactor = clamp(baseR - crystalSparkle * 0.40, 0.10, 0.88);
         }`,
       )
       .replace(
@@ -2781,6 +2843,13 @@ function enhanceHothTerrainMaterial(mat: THREE.MeshStandardMaterial): THREE.Mesh
           float dHy = clamp(dFdy(hRel), -0.30, 0.30);
           vec3 vGrad = sign(fDet) * (dHx * R1 + dHy * R2);
           normal = normalize(abs(fDet) * normal - vGrad);
+          vec2 snXY = texture2D(uPhotoSnowN, wp.xz * 0.062).xy * 2.0 - 1.0;
+          vec3 awN = abs(vSaWorldNorm);
+          vec2 cliffUvN = (awN.x > awN.z) ? wp.zy : wp.xy;
+          vec2 rnXY = texture2D(uPhotoRockN, cliffUvN * 0.042).xy * 2.0 - 1.0;
+          float rW = smoothstep(0.36, 0.72, slope);
+          vec3 nPertW = mix(vec3(snXY.x, 0.0, snXY.y), (awN.x > awN.z) ? vec3(0.0, rnXY.y, rnXY.x) : vec3(rnXY.x, rnXY.y, 0.0), rW);
+          normal = normalize(normal + (viewMatrix * vec4(nPertW, 0.0)).xyz * 0.34);
         }`,
       );
   };
@@ -3682,10 +3751,18 @@ export class StarshipAssaultMode {
   private kaminoRainDropsMat: THREE.PointsMaterial | null = null;
   private kaminoRainDropsGeo: THREE.BufferGeometry | null = null;
   private kaminoRainDropsOffsets: Float32Array | null = null;
-  private kaminoBoltCoreInst: THREE.InstancedMesh | null = null;
-  private kaminoBoltCoreMat: THREE.MeshBasicMaterial | null = null;
-  private kaminoBoltHaloInst: THREE.InstancedMesh | null = null;
-  private kaminoBoltHaloMat: THREE.MeshBasicMaterial | null = null;
+  private kaminoLightningMesh: THREE.Mesh | null = null;
+  private kaminoLightningGeo: THREE.BufferGeometry | null = null;
+  private kaminoLightningMat: THREE.ShaderMaterial | null = null;
+  private kaminoLightningPosArr: Float32Array | null = null;
+  private kaminoLightningOtherArr: Float32Array | null = null;
+  private kaminoLightningWidthArr: Float32Array | null = null;
+  private kaminoLightningProgArr: Float32Array | null = null;
+  private kaminoLightningOrderArr: Float32Array | null = null;
+  private kaminoLightningMaxSegs = 1800;
+  private kaminoStrikeAge = 0;
+  private kaminoReturnDone = false;
+  private kaminoRestrikeSchedule: number[] = [];
   private kaminoLightningGlow: THREE.Sprite | null = null;
   private kaminoLightningGlowMat: THREE.SpriteMaterial | null = null;
   private kaminoStrikeImpactGlow: THREE.Sprite | null = null;
@@ -3794,13 +3871,112 @@ export class StarshipAssaultMode {
   /** Await all map-specific FotG GLBs and finish attaching any pending lazy models before shader compile. */
   async ensurePendingModelsAttached(): Promise<void> {
     if (!this.active) return;
-    await preloadFotgForMap(this.mapId, this.game.isMobileGraphics);
+    await Promise.all([
+      preloadFotgForMap(this.mapId, this.game.isMobileGraphics, [this.playerVariant as FotgModelKey]),
+      preloadEnvKitsForMap(this.mapId, this.game.isMobileGraphics, this.game.isUltraLowGraphics),
+    ]);
     if (this.pendingModelAttachments.length > 0) {
       const list = this.pendingModelAttachments.splice(0, this.pendingModelAttachments.length);
       await Promise.allSettled(list);
     }
     if (this.geonosisAtteLoad) {
       await this.geonosisAtteLoad.catch(() => {});
+    }
+    this.attachEnvPhotogrammetryForMap(this.mapId);
+  }
+
+  private attachEnvPhotogrammetryForMap(mapId: AssaultMapId): void {
+    if (this.game.isUltraLowGraphics) return;
+    const grp = this.mapGroups[mapId];
+    if (!grp || grp.userData.envPhotoAttached) return;
+    const isMob = this.game.isMobileGraphics;
+    const rnd = mulberry32(mapId === 'hoth' ? 19801 : mapId === 'geonosis' ? 20021 : 19771);
+
+    if (mapId === 'hoth') {
+      if (!cloneEnvKit('alpine_glarus', 'hoth_snow', isMob)) return;
+      grp.userData.envPhotoAttached = true;
+      const box = new THREE.Group();
+      box.name = 'hoth-env-photogrammetry';
+      for (let i = 0; i < 16; i++) {
+        const side = i % 2 === 0 ? 1 : -1;
+        const x = side * (420 + rnd() * 440);
+        const z = -1150 + (i / 15) * 2300 + (rnd() - 0.5) * 140;
+        const y = hothHeightAt(x, z);
+        const m = cloneEnvKit('alpine_glarus', 'hoth_snow', isMob);
+        if (!m) continue;
+        const sc = 1.2 + rnd() * 1.1;
+        m.scale.setScalar(sc);
+        m.position.set(x, y - 3.0 * sc, z);
+        m.rotation.y = rnd() * Math.PI * 2;
+        box.add(m);
+      }
+      grp.add(box);
+    } else if (mapId === 'geonosis') {
+      if (!cloneEnvKit('desert_rocks', 'geonosis_red', isMob)) return;
+      grp.userData.envPhotoAttached = true;
+      const box = new THREE.Group();
+      box.name = 'geonosis-env-photogrammetry';
+      for (let i = 0; i < 16; i++) {
+        const side = i % 2 === 0 ? 1 : -1;
+        const x = side * (360 + rnd() * 520);
+        const z = -950 + (i / 15) * 1900 + (rnd() - 0.5) * 140;
+        const y = geonosisHeightAt(x, z);
+        const rk = cloneEnvKit('desert_rocks', 'geonosis_red', isMob);
+        if (rk) {
+          const sc = 0.9 + rnd() * 1.1;
+          rk.scale.setScalar(sc);
+          rk.position.set(x, y - 1.8 * sc, z);
+          rk.rotation.y = rnd() * Math.PI * 2;
+          box.add(rk);
+        }
+        if (i % 3 === 0) {
+          const tp = cloneEnvKit('geonosis_temple', 'geonosis_red', isMob);
+          if (tp) {
+            const tsc = 0.8 + rnd() * 0.45;
+            tp.scale.setScalar(tsc);
+            tp.position.set(x + side * 65, geonosisHeightAt(x + side * 65, z) - 2.5, z);
+            tp.rotation.y = rnd() * Math.PI * 2;
+            box.add(tp);
+          }
+        }
+      }
+      grp.add(box);
+    } else if (mapId === 'death_star') {
+      if (!cloneEnvKit('death_star_parts', undefined, isMob)) return;
+      grp.userData.envPhotoAttached = true;
+      const box = new THREE.Group();
+      box.name = 'deathstar-env-photogrammetry';
+      for (let i = 0; i < 16; i++) {
+        const side = i % 2 === 0 ? 1 : -1;
+        const x = side * (120 + rnd() * 340);
+        const z = -1800 + (i / 15) * 3600 + (rnd() - 0.5) * 150;
+        const mod = cloneEnvKit('death_star_parts', undefined, isMob);
+        if (!mod) continue;
+        const sc = 2.6 + rnd() * 2.2;
+        mod.scale.setScalar(sc);
+        mod.position.set(x, 1.5, z);
+        mod.rotation.y = Math.floor(rnd() * 4) * (Math.PI * 0.5);
+        box.add(mod);
+      }
+      grp.add(box);
+    } else if (mapId === 'endor_executor') {
+      if (!cloneEnvKit('death_star_parts', undefined, isMob)) return;
+      grp.userData.envPhotoAttached = true;
+      const box = new THREE.Group();
+      box.name = 'endor-executor-env-photogrammetry';
+      for (let i = 0; i < 12; i++) {
+        const side = i % 2 === 0 ? 1 : -1;
+        const z = -1300 + (i / 11) * 2500;
+        const x = side * (110 + rnd() * 190);
+        const mod = cloneEnvKit('death_star_parts', undefined, isMob);
+        if (!mod) continue;
+        const sc = 2.8 + rnd() * 2.0;
+        mod.scale.setScalar(sc);
+        mod.position.set(x, 28 + rnd() * 24, z);
+        mod.rotation.y = Math.floor(rnd() * 4) * (Math.PI * 0.5);
+        box.add(mod);
+      }
+      grp.add(box);
     }
   }
 
@@ -3853,6 +4029,31 @@ export class StarshipAssaultMode {
   private nabooHangarEntered = false;
   private nabooHangarToastCD = 0;
   private nabooEscortPos: THREE.Vector3[] = [];
+  private nabooInteriorDroids: {
+    id: string;
+    name: string;
+    kind: 'b1' | 'b2' | 'aat' | 'vulture_walker' | 'vulture_patrol';
+    mesh: THREE.Object3D;
+    pos: THREE.Vector3;
+    vel: THREE.Vector3;
+    homePos: THREE.Vector3;
+    radius: number;
+    hp: number;
+    maxHp: number;
+    alive: boolean;
+    fireCD: number;
+    theta: number;
+    homeTheta: number;
+    orbitR: number;
+    orbitY: number;
+    orbitDir: number;
+    homeOrbitDir: number;
+    orbitSpeed: number;
+    bobPhase: number;
+    vultureRig?: VultureStanceRig | null;
+    walkPhase?: number;
+    damage: (n: number) => void;
+  }[] = [];
 
   // Battle of Endor: Executor Super Star Destroyer dynamic refs
   private endorSkyboxGroup: THREE.Group | null = null;
@@ -3864,21 +4065,47 @@ export class StarshipAssaultMode {
   private endorExecutorBlastAcc = 0;
   private endorExecutorSmokeAcc = 0;
   private endorShieldDomeObjs: AssaultObjective[] = [];
+  private endorShieldDomeRuins: THREE.Group[] = [];
   private endorBridgeObj: AssaultObjective | null = null;
   private endorBridgeShieldFlashT = 0;
   private endorBridgeShieldToastCD = 0;
   private endorTurretBaseInst: THREE.InstancedMesh | null = null;
   private endorTurretHeadInst: THREE.InstancedMesh | null = null;
   private endorTurretBarrelInst: THREE.InstancedMesh | null = null;
+  private endorTurretRuinInst: THREE.InstancedMesh | null = null;
   private endorTurrets: {
     clusterIdx: number;
     localPos: THREE.Vector3;
+    worldPos: THREE.Vector3;
     yaw: number;
     pitch: number;
     fireCD: number;
     flashT: number;
     flashSprite: THREE.Sprite;
+    hp: number;
+    maxHp: number;
     alive: boolean;
+    hitByPlayerT: number;
+    smokeT: number;
+    smokeAcc: number;
+    target: SpaceTarget;
+  }[] = [];
+  private endorDeckTowers: {
+    id: string;
+    name: string;
+    localPos: THREE.Vector3;
+    worldPos: THREE.Vector3;
+    height: number;
+    radius: number;
+    hp: number;
+    maxHp: number;
+    alive: boolean;
+    hitByPlayerT: number;
+    smokeT: number;
+    smokeAcc: number;
+    intactGroup: THREE.Group;
+    ruinGroup: THREE.Group;
+    target: SpaceTarget;
   }[] = [];
   private endorBatteryObjs: AssaultObjective[] = [];
   private endorRebelShipPos: THREE.Vector3[] = [];
@@ -3923,6 +4150,7 @@ export class StarshipAssaultMode {
   private fightersEra: AssaultEra | null = null;
   private fightersMapId: AssaultMapId | null = null;
   private fightersMobileLite = false;
+  private fightersUltraLow = false;
   private boltsBuilt = false;
   private fighterGroup = new THREE.Group();
   private visualBolts: AssaultVisualBolt[] = [];
@@ -4258,13 +4486,15 @@ export class StarshipAssaultMode {
       !this.fightersBuilt ||
       this.fightersEra !== this.era ||
       this.fightersMapId !== this.mapId ||
-      this.fightersMobileLite !== this.game.isMobileGraphics
+      this.fightersMobileLite !== this.game.isMobileGraphics ||
+      this.fightersUltraLow !== this.game.isUltraLowGraphics
     ) {
       this.buildFighterPool();
       this.fightersBuilt = true;
       this.fightersEra = this.era;
       this.fightersMapId = this.mapId;
       this.fightersMobileLite = this.game.isMobileGraphics;
+      this.fightersUltraLow = this.game.isUltraLowGraphics;
     }
     this.resetVisualBolts();
     this.spawnAllFighters();
@@ -4273,7 +4503,7 @@ export class StarshipAssaultMode {
     this.game.phys.suppressIsland = true;
     this.game.phys.extraObbs = [];
     this.game.phys.extraWalkables = [];
-    this.game.phys.floorOverride = (x, z) => this.floorAt(x, z);
+    this.game.phys.floorOverride = (x, z, fromY) => this.floorAt(x, z, fromY);
 
     // Suppress island enemies & orbital space sector while in assault
     if (this.game.space) {
@@ -4541,7 +4771,7 @@ export class StarshipAssaultMode {
       const reactorAlive = !!this.nabooReactorObj?.alive;
       if (this.playerFaction === 'alliance') {
         if (reactorAlive) {
-          objectiveLabel = `Fly into Lucrehulk Hangar -- Destroy Hangar Systems & Main Reactor Core (${alive}/${total} left)`;
+          objectiveLabel = `Fly into Lucrehulk Bow Hangar -- Destroy Ring Bays & Stern Reactor (${alive}/${total} left)`;
         } else if (alive > 0) {
           objectiveLabel = `Main Reactor Breached! Destroy remaining Lucrehulk systems (${alive}/${total} left)`;
         } else {
@@ -4650,7 +4880,7 @@ export class StarshipAssaultMode {
     }
   }
 
-  floorAt(x: number, z: number): number {
+  floorAt(x: number, z: number, fromY?: number): number {
     switch (this.mapId) {
       case 'coruscant':
         return -9999;
@@ -4670,8 +4900,18 @@ export class StarshipAssaultMode {
         return -9999;
       case 'geonosis':
         return geonosisHeightAt(x, z);
-      case 'naboo':
+      case 'naboo': {
+        if (this.nabooLucrehulkDying) return -9999;
+        const dx = x - this.nabooLucrehulkBasePos.x;
+        const dz = z - this.nabooLucrehulkBasePos.z;
+        const rLocal = Math.hypot(dx, dz) / 7.5;
+        const absTheta = Math.abs(Math.atan2(dx, dz));
+        const refY = fromY !== undefined ? fromY : this.game.focusPos().y;
+        if (rLocal >= 100 && rLocal <= 167 && absTheta >= 0.26 && refY >= 20 && refY <= 232) {
+          return 30.0;
+        }
         return -9999;
+      }
       case 'lucrehulk_dock':
         return -9999;
       case 'endor_executor':
@@ -4982,6 +5222,50 @@ export class StarshipAssaultMode {
         }
       }
 
+      // Check Naboo Lucrehulk interior garrison droids & patrolling Vulture Droids
+      if (this.mapId === 'naboo' && shooterFaction === 'alliance') {
+        for (let i = 0; i < this.nabooInteriorDroids.length; i++) {
+          const d = this.nabooInteriorDroids[i];
+          if (!d.alive) continue;
+          const hitR = isMissile ? d.radius + 7.5 : d.radius + 1.8;
+          if (distPointSeg3(d.pos, from, to).d <= hitR) {
+            if (!isP2) this.recordPlayerDamage(Math.min(d.hp, b.damage));
+            this.game.fx.burst(to, 0xffaa48, isMissile ? 26 : 12, 11, { life: 0.3, gravity: 0 });
+            d.damage(b.damage);
+            return true;
+          }
+        }
+      }
+
+      // Check all 8 Superstructure Towers & 48XX-9 Turbolaser Turrets on the Executor SSD
+      if (this.mapId === 'endor_executor' && enemyFaction === 'empire' && !this.endorExecutorDying) {
+        const dmgBase = isMissile ? b.damage * 1.45 : b.damage;
+        for (let i = 0; i < this.endorDeckTowers.length; i++) {
+          const tw = this.endorDeckTowers[i];
+          if (!tw.alive) continue;
+          const hitR = tw.radius + (isMissile ? 9.5 : 3.5);
+          if (distPointSeg3(tw.worldPos, from, to).d <= hitR) {
+            if (!isP2) this.recordPlayerDamage(Math.min(tw.hp, dmgBase));
+            this.game.fx.burst(to, 0x70f0ff, isMissile ? 30 : 14, 13, { life: 0.32, gravity: 0 });
+            this.game.fx.flash(to, 0xffb850, isMissile ? 7.0 : 3.2, 0.14);
+            this.damageEndorDeckTower(i, dmgBase, to, !isP2);
+            return true;
+          }
+        }
+        for (let i = 0; i < this.endorTurrets.length; i++) {
+          const t = this.endorTurrets[i];
+          if (!t.alive) continue;
+          const hitR = isMissile ? 26.0 : 18.0;
+          if (distPointSeg3(t.worldPos, from, to).d <= hitR) {
+            if (!isP2) this.recordPlayerDamage(Math.min(t.hp, dmgBase));
+            this.game.fx.burst(to, 0x72ff88, isMissile ? 24 : 11, 12, { life: 0.28, gravity: 0 });
+            this.game.fx.flash(to, 0xffc048, isMissile ? 5.5 : 2.6, 0.12);
+            this.damageEndorTurret(i, dmgBase, to, !isP2);
+            return true;
+          }
+        }
+      }
+
       // Check enemy map objectives (+ Scarif Shield Gate Generator parts so any player can blow up the gate!)
       const objs = this.mapObjectives[this.mapId] ?? [];
       for (let i = 0; i < objs.length; i++) {
@@ -5143,6 +5427,33 @@ export class StarshipAssaultMode {
         this.recordPlayerDamage(Math.min(obj.hp, dmg));
         this.game.fx.burst(obj.pos, 0x70f4ff, 34, 18, { life: 0.48, gravity: 0 });
         obj.damage(dmg);
+      }
+    }
+
+    if (this.mapId === 'endor_executor' && enemyFaction === 'empire' && !this.endorExecutorDying) {
+      for (let i = 0; i < this.endorDeckTowers.length; i++) {
+        const tw = this.endorDeckTowers[i];
+        if (!tw.alive) continue;
+        const dist = tw.worldPos.distanceTo(center) - tw.radius;
+        if (dist <= radius) {
+          const falloff = clamp(1 - Math.max(0, dist) / (radius * 1.15), 0.35, 1);
+          const dmg = damage * 0.85 * falloff;
+          this.recordPlayerDamage(Math.min(tw.hp, dmg));
+          this.game.fx.burst(tw.worldPos, 0x70f4ff, 28, 16, { life: 0.44, gravity: 0 });
+          this.damageEndorDeckTower(i, dmg, tw.worldPos, true);
+        }
+      }
+      for (let i = 0; i < this.endorTurrets.length; i++) {
+        const t = this.endorTurrets[i];
+        if (!t.alive) continue;
+        const dist = t.worldPos.distanceTo(center) - 16.0;
+        if (dist <= radius) {
+          const falloff = clamp(1 - Math.max(0, dist) / (radius * 1.15), 0.35, 1);
+          const dmg = damage * 0.9 * falloff;
+          this.recordPlayerDamage(Math.min(t.hp, dmg));
+          this.game.fx.burst(t.worldPos, 0x72ff88, 22, 14, { life: 0.38, gravity: 0 });
+          this.damageEndorTurret(i, dmg, t.worldPos, true);
+        }
       }
     }
 
@@ -6573,6 +6884,22 @@ export class StarshipAssaultMode {
         this.targets.push(o);
       }
     }
+    if (this.mapId === 'naboo' && this.playerFaction === 'alliance') {
+      for (let i = 0; i < this.nabooInteriorDroids.length; i++) {
+        const d = this.nabooInteriorDroids[i];
+        if (d.alive) this.targets.push(d);
+      }
+    }
+    if (this.mapId === 'endor_executor' && this.playerFaction === 'alliance' && !this.endorExecutorDying) {
+      for (let i = 0; i < this.endorDeckTowers.length; i++) {
+        const tw = this.endorDeckTowers[i];
+        if (tw.alive) this.targets.push(tw.target);
+      }
+      for (let i = 0; i < this.endorTurrets.length; i++) {
+        const t = this.endorTurrets[i];
+        if (t.alive) this.targets.push(t.target);
+      }
+    }
   }
 
   // ==========================================================================
@@ -6681,7 +7008,7 @@ export class StarshipAssaultMode {
       case 'hoth': {
         if (!(scene.background instanceof THREE.Color)) scene.background = new THREE.Color(0x9bc4e8);
         else scene.background.setHex(0x9bc4e8);
-        this.game.setSceneFog(0xb8d9f4, 0.000175);
+        this.game.setSceneFog(0xb8d9f4, 0.000138);
         if (world?.sun) {
           world.sun.color.setHex(0xfffcf4);
           world.sun.intensity = isQ ? 3.95 : 2.85;
@@ -6873,17 +7200,17 @@ export class StarshipAssaultMode {
         else scene.background.setHex(0x000205);
         this.game.setSceneFog(0x010306, 0.000005);
         if (world?.sun) {
-          // Razor-sharp Return of the Jedi orbital sunlight cutting across the 2.3 km Executor cityscape & bridge tower
-          world.sun.color.setHex(0xfffaf2);
-          world.sun.intensity = isQ ? 5.35 : isMob ? 3.05 : 3.85;
+          // Balanced Return of the Jedi orbital sunlight (avoids highlight blowout while keeping crisp shadow edges)
+          world.sun.color.setHex(0xfff6ea);
+          world.sun.intensity = isQ ? 2.65 : isMob ? 2.25 : 2.55;
           this.syncAssaultShadowFrustum('endor_executor');
           this.positionFollowSun(world.sun, 3400, 2100, -3000, activeCam);
         }
         if (world?.hemi) {
-          // Cold cosmic space fill above + restrained emerald-teal Forest Moon of Endor bounce light from below
-          world.hemi.color.setHex(isQ ? 0x1b3458 : 0x5882b0);
-          world.hemi.groundColor.setHex(isQ ? 0x1f5c48 : 0x1c4a3c);
-          world.hemi.intensity = isQ ? 0.44 : isMob ? 0.78 : 0.60;
+          // Balanced cosmic steel ambient fill + Endor emerald bounce so shadow walls never crush to pure black
+          world.hemi.color.setHex(isQ ? 0x5c7ca0 : 0x6c8cb0);
+          world.hemi.groundColor.setHex(isQ ? 0x2c5c50 : 0x265448);
+          world.hemi.intensity = isQ ? 0.92 : isMob ? 1.05 : 0.96;
         }
         break;
       }
@@ -7059,8 +7386,11 @@ export class StarshipAssaultMode {
       this.kaminoLightningCD = 1.25;
       this.kaminoRestrikesLeft = 0;
       this.kaminoRestrikeTimer = 0;
-      if (this.kaminoBoltCoreInst) this.kaminoBoltCoreInst.visible = false;
-      if (this.kaminoBoltHaloInst) this.kaminoBoltHaloInst.visible = false;
+      this.kaminoStrikeAge = 0;
+      this.kaminoReturnDone = true;
+      this.kaminoRestrikeSchedule = [];
+      if (this.kaminoLightningMesh) this.kaminoLightningMesh.visible = false;
+      if (this.kaminoLightningGeo) this.kaminoLightningGeo.setDrawRange(0, 0);
       if (this.kaminoLightningGlow) this.kaminoLightningGlow.visible = false;
       if (this.kaminoStrikeImpactGlow) this.kaminoStrikeImpactGlow.visible = false;
       if (this.kaminoStrikeCoreSprite) this.kaminoStrikeCoreSprite.visible = false;
@@ -7309,9 +7639,21 @@ export class StarshipAssaultMode {
       const nabooObjs = this.mapObjectives.naboo;
       for (let i = 0; i < nabooObjs.length; i++) {
         const o = nabooObjs[i];
-        if (o.id === 'naboo-hangar-port') o.glowMats[0]?.color.setHex(0xffaa3c);
-        else if (o.id === 'naboo-hangar-stbd') o.glowMats[0]?.color.setHex(0x52ecff);
-        else if (o.id === 'naboo-hangar-conduit') o.glowMats[0]?.color.setHex(0x62f4ff);
+        if (o.id === 'naboo-bay-port-mtt' || o.id === 'naboo-bay-stbd-mtt') o.glowMats[0]?.color.setHex(0xffaa3c);
+        else if (o.id.includes('fuel')) o.glowMats[0]?.color.setHex(0x52ecff);
+        else if (o.id.includes('conduit')) o.glowMats[0]?.color.setHex(0x62f4ff);
+      }
+      for (let i = 0; i < this.nabooInteriorDroids.length; i++) {
+        const d = this.nabooInteriorDroids[i];
+        d.alive = true;
+        d.hp = d.maxHp;
+        d.mesh.visible = true;
+        d.theta = d.homeTheta;
+        d.orbitDir = d.homeOrbitDir;
+        d.pos.copy(d.homePos);
+        d.mesh.position.copy(d.homePos);
+        d.vel.set(0, 0, 0);
+        d.fireCD = 0.6 + (i % 7) * 0.25;
       }
     }
     if (mapId === 'lucrehulk_dock') {
@@ -7373,11 +7715,34 @@ export class StarshipAssaultMode {
       for (let i = 0; i < this.endorTurrets.length; i++) {
         const t = this.endorTurrets[i];
         t.alive = true;
+        t.hp = t.maxHp;
+        t.target.alive = true;
+        t.hitByPlayerT = 0;
+        t.smokeT = 0;
+        t.smokeAcc = 0;
         t.yaw = 0;
         t.pitch = 0.28;
-        t.fireCD = 0.2 + (i % 9) * 0.24;
+        t.fireCD = 0.2 + (i % 12) * 0.20;
         t.flashT = 0;
         t.flashSprite.visible = false;
+        t.worldPos.set(t.localPos.x, t.localPos.y + 8.5, t.localPos.z).add(this.endorExecutorBasePos);
+        t.target.pos.copy(t.worldPos);
+      }
+      for (let i = 0; i < this.endorDeckTowers.length; i++) {
+        const tw = this.endorDeckTowers[i];
+        tw.alive = true;
+        tw.hp = tw.maxHp;
+        tw.target.alive = true;
+        tw.hitByPlayerT = 0;
+        tw.smokeT = 0;
+        tw.smokeAcc = 0;
+        tw.intactGroup.visible = true;
+        tw.ruinGroup.visible = false;
+        tw.worldPos.set(tw.localPos.x, tw.localPos.y + tw.height * 0.45, tw.localPos.z).add(this.endorExecutorBasePos);
+        tw.target.pos.copy(tw.worldPos);
+      }
+      for (let i = 0; i < this.endorShieldDomeRuins.length; i++) {
+        this.endorShieldDomeRuins[i].visible = false;
       }
       this.syncEndorTurretInstances();
     }
@@ -7461,6 +7826,10 @@ export class StarshipAssaultMode {
     if (cached) {
       mount(cached);
       return;
+    }
+    if (this.game.isUltraLowGraphics) {
+      const keep = getEssentialKeysForMap(this.mapId, [this.playerVariant as FotgModelKey]);
+      if (!keep.has(key)) return;
     }
     const p = loadFotgModel(key, this.game.isMobileGraphics)
       .then((loaded) => {
@@ -7581,9 +7950,10 @@ export class StarshipAssaultMode {
     for (let i = 0; i < this.executorAnchors.length; i++) {
       const ex = this.executorAnchors[i];
       if (ex.mapId !== this.mapId || ex.era !== this.era) continue;
-      const spreadX = (this.rnd() - 0.5) * 320;
-      const spreadY = (this.rnd() - 0.5) * 36;
-      const spreadZ = (this.rnd() - 0.5) * 320;
+      const isColossal = ex.mapId === 'hoth';
+      const spreadX = (this.rnd() - 0.5) * (isColossal ? 950 : 320);
+      const spreadY = (this.rnd() - 0.5) * (isColossal ? 110 : 36);
+      const spreadZ = (this.rnd() - 0.5) * (isColossal ? 1400 : 320);
       _v1.set(ex.pos.x + spreadX, ex.pos.y + spreadY, ex.pos.z + spreadZ);
       _v2
         .copy(ex.targetDir)
@@ -10062,11 +10432,11 @@ export class StarshipAssaultMode {
     this.spawnExecutorDreadnought(
       hothGcwFleet,
       'hoth',
-      460,
-      1080,
-      2350,
-      Math.PI - 0.14,
-      1.85,
+      680,
+      1340,
+      3150,
+      Math.PI - 0.16,
+      6.4,
       new THREE.Vector3(-0.22, -0.34, -0.92),
     );
     this.spawnAmbientPatrolCraft(hothGcwFleet, 'hoth', 'gcw', 'gozanti', 1.15, -480, 310, 820, 320, 210, 0.13, 0.4);
@@ -10811,7 +11181,10 @@ export class StarshipAssaultMode {
 
   private buildHarpoon(): THREE.Group {
     const g = new THREE.Group();
-    const steel = new THREE.MeshStandardMaterial({ color: 0x8b949e, roughness: 0.32, metalness: 0.82 });
+    const steel = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0x8b949e, roughness: 0.32, metalness: 0.82 }),
+      'imperialSteel',
+    );
     const hot = new THREE.MeshBasicMaterial({ color: 0xffd27a });
     const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 2.2, 8).rotateX(Math.PI / 2), steel);
     const head = new THREE.Mesh(new THREE.ConeGeometry(0.42, 1.3, 8).rotateX(Math.PI / 2), steel);
@@ -11216,7 +11589,10 @@ export class StarshipAssaultMode {
     const blue = kind === 'discord';
     const body = new THREE.Mesh(
       new THREE.CylinderGeometry(0.2, 0.26, 2.5, 8).rotateX(Math.PI / 2),
-      new THREE.MeshStandardMaterial({ color: blue ? 0x7c8798 : 0xa9afb6, roughness: 0.4, metalness: 0.6 }),
+      applyPbrSurface(
+        new THREE.MeshStandardMaterial({ color: blue ? 0x7c8798 : 0xa9afb6, roughness: 0.4, metalness: 0.6 }),
+        'imperialSteel',
+      ),
     );
     const nose = new THREE.Mesh(
       new THREE.ConeGeometry(0.2, 0.8, 8).rotateX(Math.PI / 2),
@@ -14794,41 +15170,119 @@ export class StarshipAssaultMode {
     gcwFleet.visible = this.era === 'gcw';
     g.add(gcwFleet);
 
-    // 6. Volumetric 3D Multi-Branch Lightning Bolts (Blinding White Core + Wide Electric Cyan Corona + Direct Strike Flares & 3D PointLight)
-    const maxBoltSegs = 46;
-    const segUnitCyl = new THREE.CylinderGeometry(1, 1, 1, 6, 1, true);
-    segUnitCyl.translate(0, 0.5, 0);
+    // 6. Photorealistic GLSL Camera-Facing Nitrogen-Plasma Fractal Lightning & Intracloud Spider-Web Sheet Discharges
+    const maxBoltSegs = this.kaminoLightningMaxSegs;
+    const vCount = maxBoltSegs * 4;
+    const posArr = new Float32Array(vCount * 3);
+    const otherArr = new Float32Array(vCount * 3);
+    const endArr = new Float32Array(vCount);
+    const sideArr = new Float32Array(vCount);
+    const widthArr = new Float32Array(vCount);
+    const progArr = new Float32Array(vCount);
+    const orderArr = new Float32Array(vCount);
+    const indices = new Uint32Array(maxBoltSegs * 6);
+    for (let s = 0; s < maxBoltSegs; s++) {
+      const vb = s * 4;
+      endArr[vb + 0] = 0;
+      endArr[vb + 1] = 0;
+      endArr[vb + 2] = 1;
+      endArr[vb + 3] = 1;
+      sideArr[vb + 0] = -1;
+      sideArr[vb + 1] = 1;
+      sideArr[vb + 2] = -1;
+      sideArr[vb + 3] = 1;
+      const ib = s * 6;
+      indices[ib + 0] = vb + 0;
+      indices[ib + 1] = vb + 1;
+      indices[ib + 2] = vb + 2;
+      indices[ib + 3] = vb + 2;
+      indices[ib + 4] = vb + 1;
+      indices[ib + 5] = vb + 3;
+    }
+    const lightningGeo = new THREE.BufferGeometry();
+    lightningGeo.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
+    lightningGeo.setAttribute('aOther', new THREE.BufferAttribute(otherArr, 3));
+    lightningGeo.setAttribute('aEnd', new THREE.BufferAttribute(endArr, 1));
+    lightningGeo.setAttribute('aSide', new THREE.BufferAttribute(sideArr, 1));
+    lightningGeo.setAttribute('aHalfWidth', new THREE.BufferAttribute(widthArr, 1));
+    lightningGeo.setAttribute('aProgress', new THREE.BufferAttribute(progArr, 1));
+    lightningGeo.setAttribute('aOrder', new THREE.BufferAttribute(orderArr, 1));
+    lightningGeo.setIndex(new THREE.BufferAttribute(indices, 1));
+    lightningGeo.setDrawRange(0, 0);
 
-    const coreMat = new THREE.MeshBasicMaterial({
-      color: 0xffffff,
+    const lightningMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uLeaderProg: { value: 1.0 },
+        uFlashGain: { value: 0.0 },
+      },
       transparent: true,
-      opacity: 0,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
       fog: false,
+      vertexShader: `
+        attribute vec3 aOther;
+        attribute float aEnd;
+        attribute float aSide;
+        attribute float aHalfWidth;
+        attribute float aProgress;
+        attribute float aOrder;
+        varying float vSide;
+        varying float vProgress;
+        varying float vOrder;
+        void main() {
+          vec3 segVec = mix(aOther - position, position - aOther, aEnd);
+          float segLen = max(length(segVec), 0.001);
+          vec3 segDir = segVec / segLen;
+          vec3 viewDir = normalize(cameraPosition - position);
+          vec3 perp = cross(viewDir, segDir);
+          float pLen = length(perp);
+          perp = pLen > 0.001 ? perp / pLen : vec3(1.0, 0.0, 0.0);
+          float extSign = mix(-1.0, 1.0, aEnd);
+          vec3 wp = position + segDir * (extSign * aHalfWidth * 0.55) + perp * (aSide * aHalfWidth * 4.4);
+          vSide = aSide;
+          vProgress = aProgress;
+          vOrder = aOrder;
+          gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform float uLeaderProg;
+        uniform float uFlashGain;
+        varying float vSide;
+        varying float vProgress;
+        varying float vOrder;
+        void main() {
+          float vis = 1.0 - smoothstep(uLeaderProg - 0.055, uLeaderProg + 0.015, vProgress);
+          if (vis <= 0.002 || uFlashGain <= 0.002) discard;
+          float r = abs(vSide);
+          float edgeMask = 1.0 - smoothstep(0.60, 1.0, r);
+          float core = exp(-r * r * 54.0);
+          float inner = exp(-r * 7.2);
+          float corona = exp(-r * 2.35) * edgeMask;
+          float orderAtten = vOrder < 0.5 ? 1.0 : (vOrder < 1.5 ? 0.72 : (vOrder < 2.5 ? 0.44 : (vOrder < 3.5 ? 0.25 : 0.40)));
+          vec3 col = vec3(1.0, 0.99, 1.0) * core * 2.25
+                   + vec3(0.58, 0.84, 1.0) * inner * 0.96
+                   + vec3(0.36, 0.44, 0.96) * corona * 0.56;
+          float intensity = vis * uFlashGain * orderAtten;
+          float alpha = clamp((core * 1.45 + inner * 0.65 + corona * 0.45) * intensity, 0.0, 1.0);
+          gl_FragColor = vec4(col * intensity, alpha);
+        }
+      `,
     });
-    const haloMat = new THREE.MeshBasicMaterial({
-      color: 0x32c4ff,
-      transparent: true,
-      opacity: 0,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-      fog: false,
-    });
-    const boltCoreInst = new THREE.InstancedMesh(segUnitCyl, coreMat, maxBoltSegs);
-    const boltHaloInst = new THREE.InstancedMesh(segUnitCyl, haloMat, maxBoltSegs);
-    boltCoreInst.frustumCulled = false;
-    boltHaloInst.frustumCulled = false;
-    boltCoreInst.visible = false;
-    boltHaloInst.visible = false;
-    boltCoreInst.renderOrder = 8;
-    boltHaloInst.renderOrder = 7;
-    this.kaminoBoltCoreInst = boltCoreInst;
-    this.kaminoBoltCoreMat = coreMat;
-    this.kaminoBoltHaloInst = boltHaloInst;
-    this.kaminoBoltHaloMat = haloMat;
+    const lightningMesh = new THREE.Mesh(lightningGeo, lightningMat);
+    lightningMesh.frustumCulled = false;
+    lightningMesh.visible = false;
+    lightningMesh.renderOrder = 8;
+    lightningMesh.userData.noShadow = true;
+    this.kaminoLightningMesh = lightningMesh;
+    this.kaminoLightningGeo = lightningGeo;
+    this.kaminoLightningMat = lightningMat;
+    this.kaminoLightningPosArr = posArr;
+    this.kaminoLightningOtherArr = otherArr;
+    this.kaminoLightningWidthArr = widthArr;
+    this.kaminoLightningProgArr = progArr;
+    this.kaminoLightningOrderArr = orderArr;
 
     this.kaminoLightningGlowMat = new THREE.SpriteMaterial({
       map: getBeaconTexture(),
@@ -14871,8 +15325,7 @@ export class StarshipAssaultMode {
 
     // Strike impact glow & core sprites (kaminoLightningLight is persistently mounted at scene root)
     g.add(
-      boltHaloInst,
-      boltCoreInst,
+      lightningMesh,
       this.kaminoLightningGlow,
       this.kaminoStrikeImpactGlow,
       this.kaminoStrikeCoreSprite,
@@ -14968,7 +15421,18 @@ export class StarshipAssaultMode {
   }
 
   private triggerKaminoLightning(forcedKind?: 'base' | 'capital' | 'ocean'): void {
-    if (!this.kaminoBoltCoreInst || !this.kaminoBoltHaloInst || !this.kaminoBoltCoreMat || !this.kaminoBoltHaloMat) return;
+    if (
+      !this.kaminoLightningMesh ||
+      !this.kaminoLightningGeo ||
+      !this.kaminoLightningMat ||
+      !this.kaminoLightningPosArr ||
+      !this.kaminoLightningOtherArr ||
+      !this.kaminoLightningWidthArr ||
+      !this.kaminoLightningProgArr ||
+      !this.kaminoLightningOrderArr
+    ) {
+      return;
+    }
 
     const camPos = this.game.camera.position;
     _v6.set(0, 0, -1).applyQuaternion(this.game.camera.quaternion);
@@ -15028,100 +15492,187 @@ export class StarshipAssaultMode {
       this.kaminoOceanUniforms.uLightningPos.value.set(hitX, hitY, hitZ);
     }
 
-    // Thunderhead origin high above the struck Tipoca spire or capital ship
-    const cloudY = Math.max(hitY + 250, 490 + this.rnd() * 95);
-    const cloudX = hitX + (this.rnd() - 0.5) * 145;
-    const cloudZ = hitZ + (this.rnd() - 0.5) * 145;
+    // Thunderhead origin high above the struck Tipoca spire, capital ship, or ocean wave
+    const cloudY = Math.max(hitY + 380, 690 + this.rnd() * 210);
+    const cloudX = hitX + (this.rnd() - 0.5) * 210;
+    const cloudZ = hitZ + (this.rnd() - 0.5) * 210;
     this.kaminoStrikeCloudDir.set(cloudX - camPos.x, cloudY - Math.min(camPos.y, 180), cloudZ - camPos.z).normalize();
 
-    const coreInst = this.kaminoBoltCoreInst;
-    const haloInst = this.kaminoBoltHaloInst;
-    const maxSegs = coreInst.count;
+    const posArr = this.kaminoLightningPosArr;
+    const otherArr = this.kaminoLightningOtherArr;
+    const widthArr = this.kaminoLightningWidthArr;
+    const progArr = this.kaminoLightningProgArr;
+    const orderArr = this.kaminoLightningOrderArr;
+    const maxSegs = this.kaminoLightningMaxSegs;
     let segIdx = 0;
 
-    const addBoltSeg = (
+    const pushSeg = (
       ax: number, ay: number, az: number,
       bx: number, by: number, bz: number,
-      coreR: number, haloR: number,
+      wA: number, wB: number,
+      pA: number, pB: number,
+      order: number,
     ) => {
       if (segIdx >= maxSegs) return;
-      _v3.set(bx - ax, by - ay, bz - az);
-      const len = _v3.length();
-      if (len < 0.05) return;
-      _v4.copy(_v3).divideScalar(len);
-      _q1.setFromUnitVectors(_upAxis, _v4);
-      // Slight overlap (+0.8 m) so jagged bends weld together with zero gap!
-      _v1.set(ax, ay, az);
-      _m4.compose(_v1, _q1, _v2.set(coreR, len + 0.8, coreR));
-      coreInst.setMatrixAt(segIdx, _m4);
-      _m4.compose(_v1, _q1, _v2.set(haloR, len + 2.2, haloR));
-      haloInst.setMatrixAt(segIdx, _m4);
+      const vb = segIdx * 4;
+      const i0 = vb * 3;
+      const i1 = (vb + 1) * 3;
+      const i2 = (vb + 2) * 3;
+      const i3 = (vb + 3) * 3;
+
+      posArr[i0] = posArr[i1] = ax;
+      posArr[i0 + 1] = posArr[i1 + 1] = ay;
+      posArr[i0 + 2] = posArr[i1 + 2] = az;
+      otherArr[i0] = otherArr[i1] = bx;
+      otherArr[i0 + 1] = otherArr[i1 + 1] = by;
+      otherArr[i0 + 2] = otherArr[i1 + 2] = bz;
+
+      posArr[i2] = posArr[i3] = bx;
+      posArr[i2 + 1] = posArr[i3 + 1] = by;
+      posArr[i2 + 2] = posArr[i3 + 2] = bz;
+      otherArr[i2] = otherArr[i3] = ax;
+      otherArr[i2 + 1] = otherArr[i3 + 1] = ay;
+      otherArr[i2 + 2] = otherArr[i3 + 2] = az;
+
+      widthArr[vb + 0] = widthArr[vb + 1] = wA;
+      widthArr[vb + 2] = widthArr[vb + 3] = wB;
+      progArr[vb + 0] = progArr[vb + 1] = pA;
+      progArr[vb + 2] = progArr[vb + 3] = pB;
+      orderArr[vb + 0] = orderArr[vb + 1] = orderArr[vb + 2] = orderArr[vb + 3] = order;
       segIdx++;
     };
 
-    // Main 18-segment jagged trunk guided smoothly from thunderhead (cloudX, cloudY, cloudZ) right onto (hitX, hitY, hitZ)!
-    const trunkSteps = 18;
-    let px = cloudX;
-    let py = cloudY;
-    let pz = cloudZ;
-    let fork1X = cloudX, fork1Y = cloudY, fork1Z = cloudZ;
-    let fork2X = cloudX, fork2Y = cloudY, fork2Z = cloudZ;
-    let fork3X = cloudX, fork3Y = cloudY, fork3Z = cloudZ;
-    let driftX = 0;
-    let driftZ = 0;
-
-    for (let s = 1; s <= trunkSteps; s++) {
-      const u = s / trunkSteps;
-      const env = Math.sin(u * Math.PI);
-      driftX = driftX * 0.58 + (this.rnd() - 0.5) * 36;
-      driftZ = driftZ * 0.58 + (this.rnd() - 0.5) * 36;
-      const nx = s === trunkSteps ? hitX : lerp(cloudX, hitX, u) + driftX * env;
-      const ny = s === trunkSteps ? hitY : lerp(cloudY, hitY, u);
-      const nz = s === trunkSteps ? hitZ : lerp(cloudZ, hitZ, u) + driftZ * env;
-      const taper = 1.0 - u * 0.18;
-      addBoltSeg(px, py, pz, nx, ny, nz, 1.45 * taper, 5.2 * taper);
-      if (s === 4) { fork1X = nx; fork1Y = ny; fork1Z = nz; }
-      if (s === 8) { fork2X = nx; fork2Y = ny; fork2Z = nz; }
-      if (s === 12) { fork3X = nx; fork3Y = ny; fork3Z = nz; }
-      px = nx; py = ny; pz = nz;
-    }
-
-    // 3 Jagged Secondary Sky Branches forking outward into the storm rain
-    const buildFork = (sx: number, sy: number, sz: number, count: number, dirSign: number) => {
-      let fx = sx, fy = sy, fz = sz;
-      const vx = dirSign * (13 + this.rnd() * 15);
-      const vz = (this.rnd() - 0.5) * 26;
-      for (let k = 0; k < count; k++) {
-        const t = 1.0 - (k / count) * 0.52;
-        const nx = fx + vx + (this.rnd() - 0.5) * 19;
-        const ny = fy - (13 + this.rnd() * 9);
-        const nz = fz + vz + (this.rnd() - 0.5) * 19;
-        addBoltSeg(fx, fy, fz, nx, ny, nz, 0.72 * t, 2.7 * t);
-        fx = nx; fy = ny; fz = nz;
+    const appendFractalChain = (
+      ax: number, ay: number, az: number,
+      bx: number, by: number, bz: number,
+      depth: number,
+      jitter: number,
+      wStart: number,
+      wEnd: number,
+      pStart: number,
+      pEnd: number,
+      order: number,
+      branchNodes?: { x: number; y: number; z: number; p: number }[],
+    ) => {
+      if (segIdx >= maxSegs) return;
+      if (depth <= 0) {
+        pushSeg(ax, ay, az, bx, by, bz, wStart, wEnd, pStart, pEnd, order);
+        if (branchNodes && this.rnd() < 0.34) {
+          branchNodes.push({ x: ax, y: ay, z: az, p: pStart });
+        }
+        return;
       }
+      const mx = (ax + bx) * 0.5 + (this.rnd() - 0.5) * jitter;
+      const my = (ay + by) * 0.5 + (this.rnd() - 0.5) * jitter * 0.32;
+      const mz = (az + bz) * 0.5 + (this.rnd() - 0.5) * jitter;
+      const wm = (wStart + wEnd) * 0.5;
+      const pm = (pStart + pEnd) * 0.5;
+      appendFractalChain(ax, ay, az, mx, my, mz, depth - 1, jitter * 0.55, wStart, wm, pStart, pm, order, branchNodes);
+      appendFractalChain(mx, my, mz, bx, by, bz, depth - 1, jitter * 0.55, wm, wEnd, pm, pEnd, order, branchNodes);
     };
-    buildFork(fork1X, fork1Y, fork1Z, 10, this.rnd() < 0.5 ? -1 : 1);
-    buildFork(fork2X, fork2Y, fork2Z, 9, this.rnd() < 0.5 ? 1 : -1);
-    buildFork(fork3X, fork3Y, fork3Z, 9, this.rnd() < 0.5 ? -1 : 1);
 
-    // Zero out any spare instance slots
-    _m4.makeScale(0, 0, 0);
-    while (segIdx < maxSegs) {
-      coreInst.setMatrixAt(segIdx, _m4);
-      haloInst.setMatrixAt(segIdx, _m4);
-      segIdx++;
+    // 1. Primary 64-segment jagged nitrogen-plasma trunk (0.28..0.54 m hairline channel!)
+    const branchCandidates: { x: number; y: number; z: number; p: number }[] = [];
+    appendFractalChain(
+      cloudX, cloudY, cloudZ,
+      hitX, hitY, hitZ,
+      6, 138, 0.52, 0.28, 0.0, 1.0, 0, branchCandidates,
+    );
+
+    // Optional twin ground strike fork on ~32% of major storm discharges
+    if (this.rnd() < 0.32 && branchCandidates.length > 4) {
+      const splitNode = branchCandidates[Math.floor(branchCandidates.length * (0.35 + this.rnd() * 0.25))];
+      const tx2 = hitX + (this.rnd() < 0.5 ? -1 : 1) * (48 + this.rnd() * 95);
+      const tz2 = hitZ + (this.rnd() - 0.5) * 95;
+      const ty2 = hitKind === 'ocean' ? kaminoWaveHeight(tx2, tz2, this.elapsed) : hitY - 12;
+      appendFractalChain(splitNode.x, splitNode.y, splitNode.z, tx2, ty2, tz2, 4, 52, 0.28, 0.16, splitNode.p, 1.0, 1);
     }
-    coreInst.instanceMatrix.needsUpdate = true;
-    haloInst.instanceMatrix.needsUpdate = true;
-    coreInst.visible = true;
-    haloInst.visible = true;
-    this.kaminoBoltCoreMat.opacity = 1.0;
-    this.kaminoBoltHaloMat.opacity = 0.74;
+
+    // 2. Multi-order curling branches (Order 1 -> Order 2 -> Order 3 fine hairlines)
+    const forkCount = Math.min(7, branchCandidates.length);
+    for (let f = 0; f < forkCount; f++) {
+      const bn = branchCandidates[Math.floor((f + 0.5) * (branchCandidates.length / Math.max(1, forkCount)))];
+      const ang = this.rnd() * Math.PI * 2;
+      const span = 85 + this.rnd() * 145;
+      const drop = 110 + this.rnd() * 180;
+      const ex = bn.x + Math.cos(ang) * span;
+      const ey = Math.max(hitY + 18, bn.y - drop);
+      const ez = bn.z + Math.sin(ang) * span;
+      const pEnd1 = Math.min(1.0, bn.p + 0.34);
+      const subNodes: { x: number; y: number; z: number; p: number }[] = [];
+      appendFractalChain(bn.x, bn.y, bn.z, ex, ey, ez, 4, 48, 0.24, 0.10, bn.p, pEnd1, 1, subNodes);
+
+      const twigCnt = Math.min(2, subNodes.length);
+      for (let t = 0; t < twigCnt; t++) {
+        const sn = subNodes[Math.floor(this.rnd() * subNodes.length)];
+        const a2 = ang + (this.rnd() - 0.5) * 1.4;
+        const l2 = 42 + this.rnd() * 68;
+        const pEnd2 = Math.min(1.0, sn.p + 0.24);
+        const leafNodes: { x: number; y: number; z: number; p: number }[] = [];
+        appendFractalChain(
+          sn.x, sn.y, sn.z,
+          sn.x + Math.cos(a2) * l2,
+          Math.max(hitY + 8, sn.y - (55 + this.rnd() * 85)),
+          sn.z + Math.sin(a2) * l2,
+          3, 24, 0.13, 0.055, sn.p, pEnd2, 2, leafNodes,
+        );
+        if (leafNodes.length > 0 && segIdx < maxSegs - 12) {
+          const ln = leafNodes[Math.floor(this.rnd() * leafNodes.length)];
+          const a3 = a2 + (this.rnd() - 0.5) * 1.6;
+          appendFractalChain(
+            ln.x, ln.y, ln.z,
+            ln.x + Math.cos(a3) * 34,
+            Math.max(hitY + 4, ln.y - 38),
+            ln.z + Math.sin(a3) * 34,
+            2, 12, 0.075, 0.035, ln.p, Math.min(1.0, ln.p + 0.18), 3,
+          );
+        }
+      }
+    }
+
+    // 3. Intracloud horizontal spider-web anvil crawlers across the storm deck (y ~ cloudY)
+    const crawlerCnt = 6;
+    for (let c = 0; c < crawlerCnt; c++) {
+      const aC = (c / crawlerCnt) * Math.PI * 2 + (this.rnd() - 0.5) * 0.5;
+      const distC = 190 + this.rnd() * 290;
+      const cx2 = cloudX + Math.cos(aC) * distC;
+      const cy2 = cloudY + (this.rnd() - 0.5) * 75;
+      const cz2 = cloudZ + Math.sin(aC) * distC;
+      const webNodes: { x: number; y: number; z: number; p: number }[] = [];
+      appendFractalChain(cloudX, cloudY, cloudZ, cx2, cy2, cz2, 4, 66, 0.34, 0.14, 0.02, 0.65, 4, webNodes);
+      if (webNodes.length > 0) {
+        const wn = webNodes[Math.floor(this.rnd() * webNodes.length)];
+        const aC2 = aC + (this.rnd() < 0.5 ? 0.65 : -0.65);
+        appendFractalChain(
+          wn.x, wn.y, wn.z,
+          wn.x + Math.cos(aC2) * (95 + this.rnd() * 120),
+          wn.y + (this.rnd() - 0.5) * 45,
+          wn.z + Math.sin(aC2) * (95 + this.rnd() * 120),
+          3, 32, 0.16, 0.07, wn.p, 0.78, 4,
+        );
+      }
+    }
+
+    (this.kaminoLightningGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+    (this.kaminoLightningGeo.attributes.aOther as THREE.BufferAttribute).needsUpdate = true;
+    (this.kaminoLightningGeo.attributes.aHalfWidth as THREE.BufferAttribute).needsUpdate = true;
+    (this.kaminoLightningGeo.attributes.aProgress as THREE.BufferAttribute).needsUpdate = true;
+    (this.kaminoLightningGeo.attributes.aOrder as THREE.BufferAttribute).needsUpdate = true;
+    this.kaminoLightningGeo.setDrawRange(0, segIdx * 6);
+    this.kaminoLightningMesh.visible = true;
+    this.kaminoStrikeAge = 0;
+    this.kaminoReturnDone = false;
+    // Schedule 2..4 chaotic dart-leader restrikes for authentic flicker
+    this.kaminoRestrikeSchedule = [0.095 + this.rnd() * 0.03, 0.165 + this.rnd() * 0.04];
+    if (this.rnd() < 0.62) this.kaminoRestrikeSchedule.push(0.245 + this.rnd() * 0.05);
+    this.kaminoLightningMat.uniforms.uLeaderProg.value = 0.08;
+    this.kaminoLightningMat.uniforms.uFlashGain.value = 0.42;
 
     if (this.kaminoLightningGlow && this.kaminoLightningGlowMat) {
-      this.kaminoLightningGlow.position.set(cloudX, cloudY - 12, cloudZ);
+      this.kaminoLightningGlow.position.set(cloudX, cloudY - 24, cloudZ);
+      this.kaminoLightningGlow.scale.set(360, 140, 1);
       this.kaminoLightningGlow.visible = true;
-      this.kaminoLightningGlowMat.opacity = 0.52;
+      this.kaminoLightningGlowMat.opacity = 0.58;
     }
     if (this.kaminoStrikeImpactGlow && this.kaminoStrikeImpactMat && this.kaminoStrikeCoreSprite && this.kaminoStrikeCoreMat) {
       this.kaminoStrikeImpactGlow.position.set(hitX, hitY + 1.5, hitZ);
@@ -15146,11 +15697,9 @@ export class StarshipAssaultMode {
       this.kaminoLightningLight.intensity = 4.6;
     }
 
-    this.spawnKaminoStrikeSparks();
-
-    this.kaminoLightningFlash = 1.0;
-    this.kaminoRestrikesLeft = this.rnd() < 0.65 ? 2 : 1;
-    this.kaminoRestrikeTimer = 0.075 + this.rnd() * 0.055;
+    this.kaminoLightningFlash = 0.55;
+    this.kaminoRestrikesLeft = 0;
+    this.kaminoRestrikeTimer = 0;
 
     // Synchronized real thunder strike scaled & time-aligned to strike proximity
     const strikeDist = camPos.distanceTo(this.kaminoLastHitPos);
@@ -15177,51 +15726,63 @@ export class StarshipAssaultMode {
       this.updateKaminoWaves(this.elapsed);
     }
 
-    // 2. Multi-stroke lightning restrike flicker & direct strikes on Tipoca City spires / capital warships
+    // 2. Stepped leader descent -> blazing return stroke -> chaotic dart-leader restrikes
     if (!this.game.hyperspace?.isInTunnel()) {
       this.kaminoLightningCD -= dt;
       if (this.kaminoLightningCD <= 0) {
-        this.kaminoLightningCD = 2.45 + this.rnd() * 3.15;
+        this.kaminoLightningCD = 2.25 + this.rnd() * 2.85;
         this.triggerKaminoLightning();
       }
     }
 
-    if (this.kaminoRestrikesLeft > 0) {
-      this.kaminoRestrikeTimer -= dt;
-      if (this.kaminoRestrikeTimer <= 0) {
-        this.kaminoRestrikesLeft--;
-        this.kaminoRestrikeTimer = 0.085 + this.rnd() * 0.065;
+    if (this.kaminoLightningMesh?.visible && this.kaminoLightningMat) {
+      this.kaminoStrikeAge += dt;
+      const age = this.kaminoStrikeAge;
+      const leaderDur = 0.048;
+      const leaderProg = clamp(age / leaderDur, 0.06, 1.15);
+      this.kaminoLightningMat.uniforms.uLeaderProg.value = leaderProg;
+
+      if (!this.kaminoReturnDone && age >= leaderDur) {
+        this.kaminoReturnDone = true;
+        this.kaminoLightningFlash = 1.0;
+        this.spawnKaminoStrikeSparks();
+      }
+      if (this.kaminoRestrikeSchedule.length > 0 && age >= this.kaminoRestrikeSchedule[0]) {
+        this.kaminoRestrikeSchedule.shift();
         this.kaminoLightningFlash = 0.96;
         this.spawnKaminoStrikeSparks();
       }
     }
 
     if (this.kaminoLightningFlash > 0) {
-      this.kaminoLightningFlash = Math.max(0, this.kaminoLightningFlash - dt * 2.35);
+      const decayRate = this.kaminoReturnDone ? 4.8 : 1.6;
+      this.kaminoLightningFlash = Math.max(0, this.kaminoLightningFlash - dt * decayRate);
       const f = this.kaminoLightningFlash;
-      const boltVis = f > 0.025;
-      // Sharp strobing plasma core decay while ambient cloud/rain flash lingers slightly longer
-      const boltAlpha = Math.pow(f, 1.35);
-      if (this.kaminoBoltCoreMat && this.kaminoBoltCoreInst) {
-        this.kaminoBoltCoreMat.opacity = boltAlpha;
-        this.kaminoBoltCoreInst.visible = boltVis;
+      const boltVis = f > 0.02;
+      let strokeGain = f;
+      if (this.kaminoLightningMesh?.visible && !this.kaminoReturnDone) {
+        strokeGain = 0.42;
+      } else if (this.kaminoLightningMesh?.visible) {
+        const age = this.kaminoStrikeAge;
+        const microGap = (age > 0.072 && age < 0.095) || (age > 0.135 && age < 0.165) ? 0.18 : 1.0;
+        strokeGain = Math.pow(f, 1.2) * 1.45 * microGap;
       }
-      if (this.kaminoBoltHaloMat && this.kaminoBoltHaloInst) {
-        this.kaminoBoltHaloMat.opacity = boltAlpha * 0.74;
-        this.kaminoBoltHaloInst.visible = boltVis;
+      if (this.kaminoLightningMat && this.kaminoLightningMesh) {
+        this.kaminoLightningMat.uniforms.uFlashGain.value = boltVis ? strokeGain : 0;
+        this.kaminoLightningMesh.visible = boltVis;
       }
       if (this.kaminoLightningGlowMat && this.kaminoLightningGlow) {
-        this.kaminoLightningGlowMat.opacity = f * 0.52;
+        this.kaminoLightningGlowMat.opacity = clamp(f * 0.62, 0, 0.85);
         this.kaminoLightningGlow.visible = boltVis;
       }
       if (this.kaminoStrikeImpactMat && this.kaminoStrikeImpactGlow && this.kaminoStrikeCoreMat && this.kaminoStrikeCoreSprite) {
-        this.kaminoStrikeImpactMat.opacity = boltAlpha * 0.74;
-        this.kaminoStrikeCoreMat.opacity = boltAlpha * 0.96;
-        this.kaminoStrikeImpactGlow.visible = boltVis;
-        this.kaminoStrikeCoreSprite.visible = boltVis;
+        this.kaminoStrikeImpactMat.opacity = clamp(strokeGain * 0.68, 0, 0.95);
+        this.kaminoStrikeCoreMat.opacity = clamp(strokeGain * 0.96, 0, 1.0);
+        this.kaminoStrikeImpactGlow.visible = boltVis && this.kaminoReturnDone;
+        this.kaminoStrikeCoreSprite.visible = boltVis && this.kaminoReturnDone;
       }
       if (this.kaminoLightningLight) {
-        this.kaminoLightningLight.intensity = boltVis ? f * f * 4.6 : 0;
+        this.kaminoLightningLight.intensity = boltVis ? Math.min(5.2, f * f * 4.8) : 0;
       }
     }
 
@@ -18725,7 +19286,7 @@ export class StarshipAssaultMode {
       this.geonosisAttes.push(atte);
     }
 
-    if (this.geonosisAttes.some((w) => !w.model)) {
+    if (!this.game.isUltraLowGraphics && this.geonosisAttes.some((w) => !w.model)) {
       this.geonosisAtteLoad ??= loadFotgAnimatedModel('atte', this.game.isMobileGraphics)
         .then((loaded) => {
           if (!loaded) return;
@@ -18968,7 +19529,7 @@ export class StarshipAssaultMode {
         }
         return false;
       };
-      if (cfg.kind !== 'vulture_walker' && !mountCisArticulated()) {
+      if (cfg.kind !== 'vulture_walker' && !mountCisArticulated() && !this.game.isUltraLowGraphics) {
         void loadFotgModel(cfg.kind, this.game.isMobileGraphics)
           .then(() => { mountCisArticulated(); })
           .catch(() => {});
@@ -21693,13 +22254,11 @@ export class StarshipAssaultMode {
         const cy = (pA.y + pB.y + pC.y) / 3;
         const cz = (pA.z + pB.z + pC.z) / 3;
 
-        const inCorridor =
-          Math.abs(cx) < 25.2 &&
-          Math.abs(cy) < 16.5 &&
-          ((cz > 22 && cz < 72) ||
-            (cz >= -24 && cz <= 22 && Math.abs(cy) < 15.8) ||
-            (cz < -24 && cz > -205));
-        if (inCorridor) {
+        const r = Math.hypot(cx, cz);
+        const absTheta = Math.abs(Math.atan2(cx, cz));
+        const inBowMouth = r > 90 && r < 205 && absTheta < 0.56 && cy > -16.5 && cy < 16.5;
+        const inRingTunnel = r > 103 && r < 165 && cy > -14.2 && cy < 15.2;
+        if (inBowMouth || inRingTunnel) {
           cutCount++;
         } else {
           kept.push(i0, i1, i2);
@@ -21735,6 +22294,7 @@ export class StarshipAssaultMode {
     this.nabooHangarEntered = false;
     this.nabooHangarToastCD = 0;
     this.nabooEscortPos = [];
+    this.nabooInteriorDroids = [];
 
     // 1. Camera-Following Deep-Space Skybox + Sunlit Emerald-Sapphire Planet Naboo Horizon Beneath
     const skybox = new THREE.Group();
@@ -21977,127 +22537,121 @@ export class StarshipAssaultMode {
       lGrp.add(upperDome, lowerDome);
     }
 
-    // 3a. Architectural Interior: Fly-In Bow Hangar -> Spherical Main Reactor Vault -> Aft Escape Tunnel
+    // 3a. Canonical 320-Degree Bow-Claw Hangar & Circular Ring Fly-Through Interior
     const interior = new THREE.Group();
-    interior.name = 'naboo-lucrehulk-interior';
+    interior.name = 'naboo-lucrehulk-ring-interior';
 
-    // Bow Hangar Deck, Ceiling, Bulkheads & Ribs (z = +36 .. +118)
-    const hangarFloor = new THREE.Mesh(new THREE.BoxGeometry(52, 2.0, 84), steelMid);
-    hangarFloor.position.set(0, -16.2, 77);
-    const hangarCeiling = new THREE.Mesh(new THREE.BoxGeometry(52, 2.0, 84), steelDark);
-    hangarCeiling.position.set(0, 16.2, 77);
-    const hangarWallL = new THREE.Mesh(new THREE.BoxGeometry(2.4, 32, 84), steelMid);
-    hangarWallL.position.set(-25.6, 0, 77);
-    const hangarWallR = new THREE.Mesh(new THREE.BoxGeometry(2.4, 32, 84), steelMid);
-    hangarWallR.position.set(25.6, 0, 77);
-    interior.add(hangarFloor, hangarCeiling, hangarWallL, hangarWallR);
+    const ringSegs = 32;
+    const ringStartRad = (18 * Math.PI) / 180;
+    const ringSpanRad = (324 * Math.PI) / 180;
+    const ringDTheta = ringSpanRad / ringSegs;
+    const ringRIn = 104;
+    const ringROut = 164;
+    const ringRMid = 0.5 * (ringRIn + ringROut); // 134 (world R ~ 1005m, width ~ 450m!)
+    const ringFloorY = -12.0; // world y = 120 + (-12.0)*7.5 = 30.0
+    const ringCeilY = 14.5;   // world y = 120 + 14.5*7.5 = 228.75
+    const floorArcLen = (ringROut + 2) * ringDTheta * 1.06;
+    const innerArcLen = (ringRIn + 2) * ringDTheta * 1.06;
+    const outerArcLen = (ringROut + 4) * ringDTheta * 1.06;
+    const midArcLen = ringRMid * ringDTheta * 1.06;
 
-    // Hangar Mouth Frame & Shimmering Atmospheric Containment Shield (fly cleanly right through!)
-    const shieldPortal = new THREE.Mesh(new THREE.PlaneGeometry(49, 31), containmentMat);
-    shieldPortal.position.set(0, 0, 118);
-    const lintelTop = new THREE.Mesh(new THREE.BoxGeometry(56, 3.2, 5.2), steelDark);
-    lintelTop.position.set(0, 16.6, 118);
-    const lintelBot = new THREE.Mesh(new THREE.BoxGeometry(56, 3.2, 5.2), steelDark);
-    lintelBot.position.set(0, -16.6, 118);
-    const gateBeaconL = new THREE.Mesh(new THREE.BoxGeometry(1.1, 30, 1.4), cyanGlowMat);
-    gateBeaconL.position.set(-24.2, 0, 118.2);
-    const gateBeaconR = new THREE.Mesh(new THREE.BoxGeometry(1.1, 30, 1.4), cyanGlowMat);
-    gateBeaconR.position.set(24.2, 0, 118.2);
-    const approachStripL = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.4, 78), amberGlowMat);
-    approachStripL.position.set(-8.2, -15.05, 78);
-    const approachStripR = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.4, 78), amberGlowMat);
-    approachStripR.position.set(8.2, -15.05, 78);
-    interior.add(shieldPortal, lintelTop, lintelBot, gateBeaconL, gateBeaconR, approachStripL, approachStripR);
+    const floorGeo = new THREE.BoxGeometry(floorArcLen, 1.8, 62);
+    const ceilGeo = new THREE.BoxGeometry(floorArcLen, 1.8, 62);
+    const innerWallGeo = new THREE.BoxGeometry(innerArcLen, 28.5, 1.8);
+    const outerWallGeo = new THREE.BoxGeometry(outerArcLen, 28.5, 1.8);
+    const archTopGeo = new THREE.BoxGeometry(2.2, 2.0, 60);
+    const archPillarGeo = new THREE.BoxGeometry(2.2, 26.5, 2.2);
+    const runwayStripGeo = new THREE.BoxGeometry(midArcLen, 0.35, 0.8);
+    const ceilLightGeo = new THREE.BoxGeometry(midArcLen * 0.72, 0.45, 3.2);
+    const padBorderGeo = new THREE.BoxGeometry(midArcLen * 0.82, 0.32, 0.65);
 
-    // 6 Ribbed Hangar Structural Arches + Illuminated Overhead Bays
-    for (let z = 42; z <= 112; z += 14) {
-      const topRib = new THREE.Mesh(new THREE.BoxGeometry(50, 2.2, 2.4), steelLight);
-      topRib.position.set(0, 15.0, z);
-      const ribL = new THREE.Mesh(new THREE.BoxGeometry(2.6, 30, 2.6), steelLight);
-      ribL.position.set(-24.2, 0, z);
-      const ribR = new THREE.Mesh(new THREE.BoxGeometry(2.6, 30, 2.6), steelLight);
-      ribR.position.set(24.2, 0, z);
-      const ceilLight = new THREE.Mesh(new THREE.BoxGeometry(12, 0.45, 3.0), cyanGlowMat);
-      ceilLight.position.set(0, 15.05, z - 5);
-      interior.add(topRib, ribL, ribR, ceilLight);
-    }
+    for (let i = 0; i < ringSegs; i++) {
+      const theta = ringStartRad + (i + 0.5) * ringDTheta;
+      const seg = new THREE.Group();
+      seg.position.set(Math.sin(theta) * ringRMid, 0, Math.cos(theta) * ringRMid);
+      seg.rotation.y = theta;
+      const zBias = (i & 1) === 0 ? 0.015 : 0;
 
-    // Trade Federation Garrison Props tucked cleanly along the outer bay lanes (center lane |x| <= 12 clear!)
-    for (const sx of [-19.8, 19.8]) {
-      for (const sz of [58, 102]) {
-        const aat = cloneFotgSafe('aat');
-        if (aat) {
-          tintObjectToTpmBrown(aat);
-          aat.scale.setScalar(1.2);
-          aat.position.set(sx, -14.8, sz);
-          aat.rotation.y = sx < 0 ? Math.PI * 0.45 : -Math.PI * 0.45;
-          interior.add(aat);
+      const floorM = new THREE.Mesh(floorGeo, steelMid);
+      floorM.position.y = ringFloorY - 0.9 + zBias;
+      const ceilM = new THREE.Mesh(ceilGeo, steelDark);
+      ceilM.position.y = ringCeilY + 0.9 - zBias;
+      const inWall = new THREE.Mesh(innerWallGeo, steelMid);
+      inWall.position.set(0, 1.25, -30.5);
+      const outWall = new THREE.Mesh(outerWallGeo, steelMid);
+      outWall.position.set(0, 1.25, 30.5);
+      seg.add(floorM, ceilM, inWall, outWall);
+
+      const stripIn = new THREE.Mesh(runwayStripGeo, (i % 4 < 2) ? amberGlowMat : cyanGlowMat);
+      stripIn.position.set(0, ringFloorY + 0.08 + zBias, -11.5);
+      const stripOut = new THREE.Mesh(runwayStripGeo, (i % 4 < 2) ? amberGlowMat : cyanGlowMat);
+      stripOut.position.set(0, ringFloorY + 0.08 + zBias, 11.5);
+      seg.add(stripIn, stripOut);
+
+      if ((i & 1) === 0) {
+        const ribTop = new THREE.Mesh(archTopGeo, steelLight);
+        ribTop.position.set(0, ringCeilY - 0.9, 0);
+        const ribIn = new THREE.Mesh(archPillarGeo, steelLight);
+        ribIn.position.set(0, 1.25, -28.8);
+        const ribOut = new THREE.Mesh(archPillarGeo, steelLight);
+        ribOut.position.set(0, 1.25, 28.8);
+        const cLight = new THREE.Mesh(ceilLightGeo, i >= 13 && i <= 18 ? amberGlowMat : cyanGlowMat);
+        cLight.position.set(0, ringCeilY - 0.25, 0);
+        seg.add(ribTop, ribIn, ribOut, cLight);
+      }
+
+      // Designated Bow-Claw Landing Aprons & Suspended Vulture Droid Racks
+      const isBowBay = i <= 4 || i >= ringSegs - 5;
+      if (isBowBay) {
+        const padIn = new THREE.Mesh(padBorderGeo, cyanGlowMat);
+        padIn.position.set(0, ringFloorY + 0.10 + zBias, -17.5);
+        const padOut = new THREE.Mesh(padBorderGeo, cyanGlowMat);
+        padOut.position.set(0, ringFloorY + 0.10 + zBias, 17.5);
+        seg.add(padIn, padOut);
+
+        if ((i & 1) === 1) {
+          for (const rz of [-18.5, 18.5]) {
+            const rail = new THREE.Mesh(new THREE.BoxGeometry(9.5, 1.0, 2.2), steelDark);
+            rail.position.set(0, ringCeilY - 1.6, rz);
+            seg.add(rail);
+            const rack = cloneFotgSafe('vulture_tpm');
+            if (rack) {
+              rack.scale.setScalar(0.95);
+              rack.position.set(0, ringCeilY - 3.6, rz);
+              rack.rotation.x = Math.PI;
+              seg.add(rack);
+            }
+          }
         }
       }
-      for (const sz of [62, 92]) {
-        const rail = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.2, 10.5), steelDark);
-        rail.position.set(sx * 0.72, 13.6, sz);
-        interior.add(rail);
-        const droidRack = cloneFotgSafe('vulture_walker');
-        if (droidRack) {
-          tintObjectToTpmBrown(droidRack);
-          droidRack.scale.setScalar(0.85);
-          droidRack.position.set(sx * 0.72, 11.4, sz);
-          droidRack.rotation.x = Math.PI;
-          interior.add(droidRack);
-        }
-      }
+      interior.add(seg);
     }
 
-    // Central Main Reactor Sphere Chamber Vault (z = -36 .. +36, open front & back portals)
-    const coreFloor = new THREE.Mesh(new THREE.BoxGeometry(54, 2.2, 74), steelDark);
-    coreFloor.position.set(0, -16.4, 0);
-    const coreCeil = new THREE.Mesh(new THREE.BoxGeometry(54, 2.2, 74), steelDark);
-    coreCeil.position.set(0, 16.4, 0);
-    const coreWallL = new THREE.Mesh(new THREE.BoxGeometry(3.0, 34, 74), steelDark);
-    coreWallL.position.set(-26.8, 0, 0);
-    const coreWallR = new THREE.Mesh(new THREE.BoxGeometry(3.0, 34, 74), steelDark);
-    coreWallR.position.set(26.8, 0, 0);
-    interior.add(coreFloor, coreCeil, coreWallL, coreWallR);
-
-    for (const rotZ of [0.35, -0.35]) {
-      const chamberRib = new THREE.Mesh(new THREE.TorusGeometry(29.5, 1.6, 8, 28), steelMid);
-      chamberRib.rotation.set(0, Math.PI / 2 + rotZ, 0);
-      interior.add(chamberRib);
-    }
-
-    // Aft Escape Tunnel Liner (z = -36 .. -202, continuous glowing chute straight out stern engines)
-    const aftFloor = new THREE.Mesh(new THREE.BoxGeometry(50, 2.0, 168), steelDark);
-    aftFloor.position.set(0, -16.4, -119);
-    const aftCeil = new THREE.Mesh(new THREE.BoxGeometry(50, 2.0, 168), steelDark);
-    aftCeil.position.set(0, 16.4, -119);
-    const aftWallL = new THREE.Mesh(new THREE.BoxGeometry(2.4, 33, 168), steelMid);
-    aftWallL.position.set(-25.2, 0, -119);
-    const aftWallR = new THREE.Mesh(new THREE.BoxGeometry(2.4, 33, 168), steelMid);
-    aftWallR.position.set(25.2, 0, -119);
-    const aftStripL = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.4, 164), cyanGlowMat);
-    aftStripL.position.set(-8.2, -15.25, -119);
-    const aftStripR = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.4, 164), cyanGlowMat);
-    aftStripR.position.set(8.2, -15.25, -119);
-    interior.add(aftFloor, aftCeil, aftWallL, aftWallR, aftStripL, aftStripR);
-
-    for (let z = -46; z >= -198; z -= 22) {
-      const archTop = new THREE.Mesh(new THREE.BoxGeometry(49, 2.0, 2.2), steelLight);
-      archTop.position.set(0, 14.9, z);
-      const archL = new THREE.Mesh(new THREE.BoxGeometry(2.4, 30, 2.2), steelLight);
-      archL.position.set(-23.8, 0, z);
-      const archR = new THREE.Mesh(new THREE.BoxGeometry(2.4, 30, 2.2), steelLight);
-      archR.position.set(23.8, 0, z);
-      const guideBar = new THREE.Mesh(new THREE.BoxGeometry(10, 0.45, 1.4), amberGlowMat);
-      guideBar.position.set(0, 14.0, z);
-      interior.add(archTop, archL, archR, guideBar);
+    // Both Designated Bow-Claw Hangar Portals & Shimmering Atmospheric Containment Shields
+    for (const mouthTheta of [ringStartRad, Math.PI * 2 - ringStartRad]) {
+      const mGrp = new THREE.Group();
+      mGrp.position.set(Math.sin(mouthTheta) * ringRMid, 0, Math.cos(mouthTheta) * ringRMid);
+      mGrp.rotation.y = mouthTheta;
+      const portal = new THREE.Mesh(new THREE.PlaneGeometry(59, 27), containmentMat);
+      portal.position.set(0, 1.25, 0);
+      portal.rotation.y = Math.PI / 2;
+      const lintelTop = new THREE.Mesh(new THREE.BoxGeometry(4.2, 3.0, 62), steelDark);
+      lintelTop.position.set(0, ringCeilY + 1.1, 0);
+      const lintelBot = new THREE.Mesh(new THREE.BoxGeometry(4.2, 2.8, 62), steelDark);
+      lintelBot.position.set(0, ringFloorY - 0.9, 0);
+      const postIn = new THREE.Mesh(new THREE.BoxGeometry(1.8, 27, 1.8), cyanGlowMat);
+      postIn.position.set(0, 1.25, -29.2);
+      const postOut = new THREE.Mesh(new THREE.BoxGeometry(1.8, 27, 1.8), cyanGlowMat);
+      postOut.position.set(0, 1.25, 29.2);
+      mGrp.add(portal, lintelTop, lintelBot, postIn, postOut);
+      interior.add(mGrp);
     }
 
     lGrp.add(interior);
     g.add(lGrp);
     lGrp.updateMatrixWorld(true);
 
-    // 3b. Surgical Hollow-Corridor Colliders around Vuutun Palaa (never blocks hangar/core/aft tunnel!)
+    // 3b. Hollow Ring Tunnel OBB Colliders around Vuutun Palaa (never blocks bow mouths or 320-deg ring lane!)
     const pushLocalBox = (
       x0: number,
       x1: number,
@@ -22126,64 +22680,50 @@ export class StarshipAssaultMode {
       });
     };
 
-    // Outer C-ring: 18 oriented ring-arc OBBs spanning +20..+340 deg, skipping stern i=8,9 so Aft Tunnel stays open!
     const arcCount = 18;
-    const startRad = (20 * Math.PI) / 180;
-    const spanRad = (320 * Math.PI) / 180;
-    const dTheta = spanRad / arcCount;
-    const rIn = 97;
+    const dTheta = ringSpanRad / arcCount;
     for (let i = 0; i < arcCount; i++) {
-      if (i === 8 || i === 9) continue;
-      const thetaMid = startRad + (i + 0.5) * dTheta;
+      const thetaMid = ringStartRad + (i + 0.5) * dTheta;
       const thetaDeg = (thetaMid * 180) / Math.PI;
       const isStern = thetaDeg >= 155 && thetaDeg <= 205;
-      const rOut = isStern ? 202 : 183;
-      const y0 = isStern ? -34 : -27;
-      const y1 = isStern ? 36 : 23;
-      const rMid = 0.5 * (rIn + rOut);
-      const yMid = 0.5 * (y0 + y1);
-      const lx = Math.sin(thetaMid) * rMid;
-      const lz = Math.cos(thetaMid) * rMid;
-      const wPos = new THREE.Vector3(lx, yMid, lz).applyMatrix4(lGrp.matrixWorld);
-      const trimTip = i === 0 || i === 7 || i === 10 || i === arcCount - 1;
-      const tangHalf = rMid * Math.tan(dTheta * 0.5) * (trimTip ? 1.0 : 1.12);
-      const radHalf = 0.5 * (rOut - rIn);
-      const hx = tangHalf * lhScale;
-      const hy = 0.5 * (y1 - y0) * lhScale;
-      const hz = radHalf * lhScale;
-      this.mapColliders.naboo.push({
-        pos: wPos,
-        radius: Math.hypot(hx, hy, hz),
-        kind: 'box',
-        hx,
-        hy,
-        hz,
-        yaw: thetaMid,
-      });
+      const trimTip = i === 0 || i === arcCount - 1;
+      const tangScale = trimTip ? 1.0 : 1.09;
+
+      const pushArcWall = (rA: number, rB: number, yA: number, yB: number) => {
+        const rMid = 0.5 * (rA + rB);
+        const yMid = 0.5 * (yA + yB);
+        const lx = Math.sin(thetaMid) * rMid;
+        const lz = Math.cos(thetaMid) * rMid;
+        const wPos = new THREE.Vector3(lx, yMid, lz).applyMatrix4(lGrp.matrixWorld);
+        const hx = rMid * Math.tan(dTheta * 0.5) * tangScale * lhScale;
+        const hy = 0.5 * (yB - yA) * lhScale;
+        const hz = 0.5 * (rB - rA) * lhScale;
+        this.mapColliders.naboo.push({
+          pos: wPos,
+          radius: Math.hypot(hx, hy, hz),
+          kind: 'box',
+          hx,
+          hy,
+          hz,
+          yaw: thetaMid,
+        });
+      };
+
+      // Inner ring bulkhead (r 90..103), Outer ring armor (r 165..200), Upper hull roof (y 15..32), Belly floor (y -32..-12.8)
+      pushArcWall(90, 103, -24, 24);
+      pushArcWall(165, isStern ? 202 : 184, -28, isStern ? 36 : 24);
+      pushArcWall(103, 165, 15.0, isStern ? 36 : 25);
+      pushArcWall(103, 165, -34, -12.8);
     }
 
-    // Hollow Bow Hangar Bay sleeve (z = 36..118)
-    pushLocalBox(-34, -25.2, -18, 18, 36, 118);
-    pushLocalBox(25.2, 34, -18, 18, 36, 118);
-    pushLocalBox(-26, 26, 15.2, 22, 36, 118);
-    pushLocalBox(-26, 26, -22, -15.2, 36, 118);
-    // Hollow Central Core Sphere top/bottom/port/stbd caps (z = -36..36)
-    pushLocalBox(-42, 42, 16.0, 45, -36, 36);
-    pushLocalBox(-42, 42, -45, -16.0, -36, 36);
-    pushLocalBox(-45, -25.5, -30, 30, -36, 36);
-    pushLocalBox(25.5, 45, -30, 30, -36, 36);
-    // Hollow Aft Bridge Arm sleeve (z = -98..-36)
-    pushLocalBox(-34, -24.5, -23, 23, -98, -36);
-    pushLocalBox(24.5, 34, -23, 23, -98, -36);
-    pushLocalBox(-25, 25, 15.5, 23, -98, -36);
-    pushLocalBox(-25, 25, -23, -15.5, -98, -36);
-    // Hollow Stern Engine Escape Tunnel sleeve (z = -202..-98)
-    pushLocalBox(-56, -24.5, -35, 35, -202, -98);
-    pushLocalBox(24.5, 56, -35, 35, -202, -98);
-    pushLocalBox(-42, 42, 15.5, 36, -202, -98);
-    pushLocalBox(-42, 42, -34, -15.5, -202, -98);
+    // Central Lucrehulk Control Core Sphere solid collider
+    this.mapColliders.naboo.push({
+      pos: this.nabooLucrehulkBasePos.clone(),
+      radius: 47 * lhScale,
+      kind: 'sphere',
+    });
 
-    // 3c. Destructible Interior & Exterior Lucrehulk Objectives (all metallic + subtle strip detailing, NO floating green orbs!)
+    // 3c. Destructible Ring Interior & Exterior Lucrehulk Objectives (all metallic + subtle strip detailing!)
     const registerLocalObjective = (
       id: string,
       name: string,
@@ -22221,29 +22761,34 @@ export class StarshipAssaultMode {
       );
     };
 
-    // Main Reactor Core at (0, 0, 0) -- slim central plasma pillar leaving wide fly-around clearance port & starboard!
+    const polarLocal = (deg: number, r: number): [number, number] => {
+      const th = (deg * Math.PI) / 180;
+      return [Math.sin(th) * r, Math.cos(th) * r];
+    };
+
+    // Stern Main Reactor Core at theta=180 deg (0, 1, -134) -- slim plasma pillar leaving wide inner & outer fly-by clearance!
     this.nabooReactorObj = registerLocalObjective(
       'naboo-main-reactor',
       'Lucrehulk Main Reactor Core',
       0,
-      0,
-      0,
-      74,
+      1,
+      -ringRMid,
+      72,
       680,
       14,
       (og, coreMeshes, glowMats) => {
-        const capTop = new THREE.Mesh(new THREE.CylinderGeometry(6.2, 4.4, 3.2, 16), steelLight);
-        capTop.position.y = 13.8;
-        const capBot = new THREE.Mesh(new THREE.CylinderGeometry(4.4, 6.2, 3.2, 16), steelLight);
-        capBot.position.y = -13.8;
-        const spine = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.1, 28, 12), steelDark);
+        const capTop = new THREE.Mesh(new THREE.CylinderGeometry(6.0, 4.2, 3.0, 16), steelLight);
+        capTop.position.y = 12.2;
+        const capBot = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 6.0, 3.0, 16), steelLight);
+        capBot.position.y = -11.5;
+        const spine = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.1, 24, 12), steelDark);
         og.add(capTop, capBot, spine);
 
-        const plasmaCore = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 2.1, 25, 16), reactorCoreMat);
-        const plasmaAura = new THREE.Mesh(new THREE.CylinderGeometry(3.3, 3.3, 24, 16), reactorPlasmaMat);
-        const ringA = new THREE.Mesh(new THREE.TorusGeometry(6.8, 0.52, 8, 28), amberGlowMat);
+        const plasmaCore = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 2.1, 22, 16), reactorCoreMat);
+        const plasmaAura = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.2, 21, 16), reactorPlasmaMat);
+        const ringA = new THREE.Mesh(new THREE.TorusGeometry(6.5, 0.5, 8, 28), amberGlowMat);
         ringA.rotation.set(0.45, 0, 0.28);
-        const ringB = new THREE.Mesh(new THREE.TorusGeometry(8.2, 0.46, 8, 28), cyanGlowMat);
+        const ringB = new THREE.Mesh(new THREE.TorusGeometry(7.9, 0.45, 8, 28), cyanGlowMat);
         ringB.rotation.set(-0.52, 0.3, -0.34);
         og.add(plasmaCore, plasmaAura, ringA, ringB);
         coreMeshes.push(plasmaCore, plasmaAura, ringA, ringB);
@@ -22254,92 +22799,301 @@ export class StarshipAssaultMode {
         this.triggerNabooLucrehulkDestroy();
       },
     );
-    pushLocalBox(-2.2, 2.2, -15.5, 15.5, -2.2, 2.2, () => !!this.nabooReactorObj?.alive);
+    pushLocalBox(-2.2, 2.2, -12.0, 14.0, -ringRMid - 2.2, -ringRMid + 2.2, () => !!this.nabooReactorObj?.alive);
 
-    // Hangar Port MTT Deployment Bay (-16.5, -11.5, +82)
-    registerLocalObjective(
-      'naboo-hangar-port',
-      'Hangar Port MTT Deployment Bay',
-      -16.5,
-      -11.5,
-      82,
-      46,
-      320,
-      6,
-      (og, coreMeshes, glowMats) => {
-        const dockBase = new THREE.Mesh(new THREE.BoxGeometry(8.5, 1.4, 13.5), steelDark);
-        dockBase.position.y = -3.0;
-        const mttHull = new THREE.Mesh(new THREE.BoxGeometry(4.4, 3.8, 10.6), fedTan);
-        mttHull.position.set(0, -0.5, 0);
-        const mttProw = new THREE.Mesh(new THREE.CylinderGeometry(1.9, 2.4, 3.2, 10).rotateX(Math.PI / 2), fedDarkTan);
-        mttProw.position.set(0, -0.6, 6.2);
-        const cellMat = new THREE.MeshBasicMaterial({ color: 0xffaa3c });
-        const cellBar = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.9, 9.5), cellMat);
-        cellBar.position.set(2.4, 0.2, 0);
-        og.add(dockBase, mttHull, mttProw, cellBar);
-        coreMeshes.push(mttHull, mttProw, cellBar);
-        glowMats.push(cellMat);
-      },
-    );
+    const buildMttBayVisuals = (og: THREE.Group, coreMeshes: THREE.Mesh[], glowMats: THREE.MeshBasicMaterial[]) => {
+      const dockBase = new THREE.Mesh(new THREE.BoxGeometry(8.2, 1.2, 13.0), steelDark);
+      dockBase.position.y = -2.8;
+      const mttHull = new THREE.Mesh(new THREE.BoxGeometry(4.2, 3.6, 10.2), fedTan);
+      mttHull.position.set(0, -0.4, 0);
+      const mttProw = new THREE.Mesh(new THREE.CylinderGeometry(1.8, 2.3, 3.0, 10).rotateX(Math.PI / 2), fedDarkTan);
+      mttProw.position.set(0, -0.5, 5.9);
+      const cellMat = new THREE.MeshBasicMaterial({ color: 0xffaa3c });
+      const cellBar = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.9, 9.2), cellMat);
+      cellBar.position.set(2.3, 0.2, 0);
+      og.add(dockBase, mttHull, mttProw, cellBar);
+      coreMeshes.push(mttHull, mttProw, cellBar);
+      glowMats.push(cellMat);
+    };
 
-    // Hangar Starboard Fuel & Vulture Depot (+16.5, -11.5, +82)
-    registerLocalObjective(
-      'naboo-hangar-stbd',
-      'Hangar Starboard Fuel Depot',
-      16.5,
-      -11.5,
-      82,
-      46,
-      320,
-      6,
-      (og, coreMeshes, glowMats) => {
-        const dockBase = new THREE.Mesh(new THREE.BoxGeometry(8.5, 1.4, 13.5), steelDark);
-        dockBase.position.y = -3.0;
-        const cellMat = new THREE.MeshBasicMaterial({ color: 0x52ecff });
-        og.add(dockBase);
-        for (const sz of [-3.4, 0, 3.4]) {
-          const silo = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 2.1, 5.2, 12), fedTan);
-          silo.position.set(0, 0, sz);
-          const ring = new THREE.Mesh(new THREE.TorusGeometry(2.2, 0.25, 6, 16).rotateX(Math.PI / 2), cellMat);
-          ring.position.set(0, 0.6, sz);
-          og.add(silo, ring);
-          coreMeshes.push(silo, ring);
+    const buildFuelBayVisuals = (og: THREE.Group, coreMeshes: THREE.Mesh[], glowMats: THREE.MeshBasicMaterial[]) => {
+      const dockBase = new THREE.Mesh(new THREE.BoxGeometry(8.2, 1.2, 13.0), steelDark);
+      dockBase.position.y = -2.8;
+      const cellMat = new THREE.MeshBasicMaterial({ color: 0x52ecff });
+      og.add(dockBase);
+      for (const sz of [-3.4, 0, 3.4]) {
+        const silo = new THREE.Mesh(new THREE.CylinderGeometry(2.0, 2.0, 5.0, 12), fedTan);
+        silo.position.set(0, 0, sz);
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(2.1, 0.24, 6, 16).rotateX(Math.PI / 2), cellMat);
+        ring.position.set(0, 0.6, sz);
+        og.add(silo, ring);
+        coreMeshes.push(silo, ring);
+      }
+      glowMats.push(cellMat);
+    };
+
+    const buildConduitVisuals = (og: THREE.Group, coreMeshes: THREE.Mesh[], glowMats: THREE.MeshBasicMaterial[]) => {
+      const casing = new THREE.Mesh(new THREE.BoxGeometry(8.8, 2.2, 5.0), steelDark);
+      casing.position.y = -1.8;
+      const tubeMat = new THREE.MeshBasicMaterial({ color: 0x62f4ff });
+      const tube = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.1, 8.2, 12).rotateZ(Math.PI / 2), tubeMat);
+      tube.position.y = -0.2;
+      const nodeL = new THREE.Mesh(new THREE.BoxGeometry(2.0, 3.4, 3.6), fedDarkTan);
+      nodeL.position.set(-4.0, -0.5, 0);
+      const nodeR = new THREE.Mesh(new THREE.BoxGeometry(2.0, 3.4, 3.6), fedDarkTan);
+      nodeR.position.set(4.0, -0.5, 0);
+      og.add(casing, tube, nodeL, nodeR);
+      coreMeshes.push(tube, nodeL, nodeR);
+      glowMats.push(tubeMat);
+    };
+
+    const damageReactorFromConduit = () => {
+      if (this.nabooReactorObj && this.nabooReactorObj.alive) {
+        this.nabooReactorObj.damage(120);
+        this.game.hud?.toast('POWER CONDUIT SEVERED -- REACTOR CORE OVERLOADED!', '#ffaa44');
+      }
+    };
+
+    const [stbdMttX, stbdMttZ] = polarLocal(42, 148);
+    registerLocalObjective('naboo-bay-stbd-mtt', 'Starboard Bow MTT Deployment Bay', stbdMttX, -8.5, stbdMttZ, 46, 300, 5, buildMttBayVisuals);
+
+    const [stbdFuelX, stbdFuelZ] = polarLocal(92, 118);
+    registerLocalObjective('naboo-bay-stbd-fuel', 'Starboard Ring Fuel Silos', stbdFuelX, -8.5, stbdFuelZ, 46, 300, 5, buildFuelBayVisuals);
+
+    const [stbdCondX, stbdCondZ] = polarLocal(138, ringRMid);
+    registerLocalObjective('naboo-bay-stbd-conduit', 'Starboard Reactor Power Conduit', stbdCondX, -9.5, stbdCondZ, 44, 320, 5, buildConduitVisuals, damageReactorFromConduit);
+
+    const [portCondX, portCondZ] = polarLocal(222, ringRMid);
+    registerLocalObjective('naboo-bay-port-conduit', 'Port Reactor Power Conduit', portCondX, -9.5, portCondZ, 44, 320, 5, buildConduitVisuals, damageReactorFromConduit);
+
+    const [portFuelX, portFuelZ] = polarLocal(268, 118);
+    registerLocalObjective('naboo-bay-port-fuel', 'Port Vulture Munitions Depot', portFuelX, -8.5, portFuelZ, 46, 300, 5, buildFuelBayVisuals);
+
+    const [portMttX, portMttZ] = polarLocal(318, 148);
+    registerLocalObjective('naboo-bay-port-mtt', 'Port Bow MTT Deployment Bay', portMttX, -8.5, portMttZ, 46, 300, 5, buildMttBayVisuals);
+
+    // 3d. Active Shooting Ring Garrison (B1/B2 Battle Droids, AATs, Vulture Walkers & Patrolling Vulture Droids)
+    const droidTanMat = pbrMat(0xc5a882, 0.56, 0.24);
+    const droidJointMat = pbrMat(0x5a4c3e, 0.62, 0.35);
+    const b2ArmorMat = pbrMat(0x505a68, 0.42, 0.72);
+    const droidRedEye = new THREE.MeshBasicMaterial({ color: 0xff3622 });
+    const droidHeadGeo = new THREE.BoxGeometry(0.28, 0.24, 0.52);
+    const droidTorsoGeo = new THREE.BoxGeometry(0.42, 0.72, 0.26);
+    const droidPackGeo = new THREE.BoxGeometry(0.32, 0.44, 0.18);
+    const droidLegGeo = new THREE.CylinderGeometry(0.08, 0.07, 0.92, 6);
+    const droidRifleGeo = new THREE.BoxGeometry(0.09, 0.14, 0.96);
+    const b2TorsoGeo = new THREE.BoxGeometry(0.95, 1.05, 0.56);
+    const b2LegGeo = new THREE.CylinderGeometry(0.16, 0.14, 1.02, 8);
+    const b2ArmGeo = new THREE.BoxGeometry(0.26, 0.32, 0.92);
+
+    const buildB1Mesh = (): THREE.Group => {
+      const dg = new THREE.Group();
+      const legL = new THREE.Mesh(droidLegGeo, droidTanMat);
+      legL.position.set(-0.14, 0.46, 0);
+      const legR = new THREE.Mesh(droidLegGeo, droidTanMat);
+      legR.position.set(0.14, 0.46, 0);
+      const torso = new THREE.Mesh(droidTorsoGeo, droidTanMat);
+      torso.position.set(0, 1.24, 0);
+      const pack = new THREE.Mesh(droidPackGeo, droidJointMat);
+      pack.position.set(0, 1.26, -0.2);
+      const head = new THREE.Mesh(droidHeadGeo, droidTanMat);
+      head.position.set(0, 1.76, 0.08);
+      const rifle = new THREE.Mesh(droidRifleGeo, droidJointMat);
+      rifle.position.set(0.26, 1.22, 0.36);
+      dg.add(legL, legR, torso, pack, head, rifle);
+      return dg;
+    };
+
+    const buildB2Mesh = (): THREE.Group => {
+      const dg = new THREE.Group();
+      const legL = new THREE.Mesh(b2LegGeo, b2ArmorMat);
+      legL.position.set(-0.24, 0.51, 0);
+      const legR = new THREE.Mesh(b2LegGeo, b2ArmorMat);
+      legR.position.set(0.24, 0.51, 0);
+      const torso = new THREE.Mesh(b2TorsoGeo, b2ArmorMat);
+      torso.position.set(0, 1.48, 0);
+      const visor = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.12, 0.08), droidRedEye);
+      visor.position.set(0, 1.66, 0.28);
+      const armL = new THREE.Mesh(b2ArmGeo, b2ArmorMat);
+      armL.position.set(-0.56, 1.42, 0.24);
+      const armR = new THREE.Mesh(b2ArmGeo, b2ArmorMat);
+      armR.position.set(0.56, 1.42, 0.24);
+      dg.add(legL, legR, torso, visor, armL, armR);
+      return dg;
+    };
+
+    const buildVultureFallback = (): THREE.Group => {
+      const vg = new THREE.Group();
+      const body = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.9, 5.2), fedTan);
+      const head = new THREE.Mesh(new THREE.BoxGeometry(1.2, 1.0, 1.6), fedDarkTan);
+      head.position.set(0, 0.5, 2.6);
+      const eye = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.22, 0.12), droidRedEye);
+      eye.position.set(0, 0.55, 3.42);
+      const wingL = new THREE.Mesh(new THREE.BoxGeometry(0.45, 3.8, 3.6), fedTan);
+      wingL.position.set(-1.35, 0, -0.2);
+      const wingR = new THREE.Mesh(new THREE.BoxGeometry(0.45, 3.8, 3.6), fedTan);
+      wingR.position.set(1.35, 0, -0.2);
+      vg.add(body, head, eye, wingL, wingR);
+      return vg;
+    };
+
+    const spawnRingDroid = (
+      id: string,
+      name: string,
+      kind: 'b1' | 'b2' | 'aat' | 'vulture_walker' | 'vulture_patrol',
+      thetaDeg: number,
+      radLocal: number,
+      worldY: number,
+      opts?: { orbitDir?: number; orbitSpeed?: number; radius?: number; hp?: number },
+    ) => {
+      const th = (thetaDeg * Math.PI) / 180;
+      const wx = this.nabooLucrehulkBasePos.x + Math.sin(th) * radLocal * lhScale;
+      const wz = this.nabooLucrehulkBasePos.z + Math.cos(th) * radLocal * lhScale;
+      let mesh: THREE.Object3D;
+      if (kind === 'b1') {
+        mesh = buildB1Mesh();
+        mesh.scale.setScalar(1.15);
+      } else if (kind === 'b2') {
+        mesh = buildB2Mesh();
+        mesh.scale.setScalar(1.15);
+      } else if (kind === 'aat') {
+        const cloned = cloneFotgSafe('aat');
+        if (cloned) {
+          tintObjectToTpmBrown(cloned);
+          cloned.scale.setScalar(3.6);
+          mesh = cloned;
+        } else {
+          mesh = new THREE.Mesh(new THREE.BoxGeometry(4.2, 3.4, 9.8), fedTan);
         }
-        glowMats.push(cellMat);
-      },
-    );
-
-    // Hangar Reactor Power Conduit (0, -11.8, +46)
-    registerLocalObjective(
-      'naboo-hangar-conduit',
-      'Hangar Reactor Power Conduit',
-      0,
-      -11.8,
-      46,
-      42,
-      340,
-      6,
-      (og, coreMeshes, glowMats) => {
-        const casing = new THREE.Mesh(new THREE.BoxGeometry(9.2, 2.6, 5.4), steelDark);
-        casing.position.y = -2.0;
-        const tubeMat = new THREE.MeshBasicMaterial({ color: 0x62f4ff });
-        const tube = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.15, 8.6, 12).rotateZ(Math.PI / 2), tubeMat);
-        tube.position.y = -0.2;
-        const nodeL = new THREE.Mesh(new THREE.BoxGeometry(2.2, 3.6, 3.8), fedDarkTan);
-        nodeL.position.set(-4.2, -0.6, 0);
-        const nodeR = new THREE.Mesh(new THREE.BoxGeometry(2.2, 3.6, 3.8), fedDarkTan);
-        nodeR.position.set(4.2, -0.6, 0);
-        og.add(casing, tube, nodeL, nodeR);
-        coreMeshes.push(tube, nodeL, nodeR);
-        glowMats.push(tubeMat);
-      },
-      () => {
-        if (this.nabooReactorObj && this.nabooReactorObj.alive) {
-          this.nabooReactorObj.damage(160);
-          this.game.hud?.toast('POWER CONDUIT SEVERED -- REACTOR CORE OVERLOADED!', '#ffaa44');
+      } else if (kind === 'vulture_walker') {
+        let vultureRig: VultureStanceRig | null = null;
+        const cloned = cloneFotgSafe('vulture_tpm');
+        if (cloned) {
+          const holder = new THREE.Group();
+          const craft = new THREE.Group();
+          craft.add(cloned);
+          holder.add(craft);
+          vultureRig = attachVultureWalkerStance(holder, craft, 0.0);
+          vultureRig?.setStance(1, 0, 0, 0);
+          holder.scale.setScalar(1.30);
+          mesh = holder;
+        } else {
+          const fallback = cloneFotgSafe('vulture_walker');
+          if (fallback) {
+            tintObjectToTpmBrown(fallback);
+            fallback.scale.setScalar(2.1);
+            mesh = fallback;
+          } else {
+            mesh = buildVultureFallback();
+            mesh.scale.setScalar(1.5);
+          }
         }
-      },
-    );
+        (mesh.userData as { vultureRig?: VultureStanceRig | null }).vultureRig = vultureRig;
+      } else {
+        const cloned = cloneFotgSafe('vulture_tpm');
+        if (cloned) {
+          cloned.scale.setScalar(1.15);
+          mesh = cloned;
+        } else {
+          mesh = buildVultureFallback();
+          mesh.scale.setScalar(1.3);
+        }
+      }
+      const vultureRig = (mesh.userData as { vultureRig?: VultureStanceRig | null }).vultureRig ?? null;
+      const pos = new THREE.Vector3(wx, worldY, wz);
+      mesh.position.copy(pos);
+      mesh.rotation.y = th + Math.PI;
+      g.add(mesh);
+
+      const hp = opts?.hp ?? (kind === 'b1' ? 50 : kind === 'b2' ? 85 : kind === 'vulture_walker' ? 125 : kind === 'aat' ? 180 : 135);
+      const radius = opts?.radius ?? (kind === 'b1' || kind === 'b2' ? 2.6 : kind === 'aat' ? 12.0 : 10.5);
+      const slotIdx = this.nabooInteriorDroids.length;
+      const entry = {
+        id,
+        name,
+        kind,
+        mesh,
+        pos,
+        vel: new THREE.Vector3(),
+        homePos: pos.clone(),
+        radius,
+        hp,
+        maxHp: hp,
+        alive: true,
+        fireCD: 0.65 + (slotIdx % 6) * 0.28,
+        theta: th,
+        homeTheta: th,
+        orbitR: radLocal,
+        orbitY: worldY,
+        orbitDir: opts?.orbitDir ?? 1,
+        homeOrbitDir: opts?.orbitDir ?? 1,
+        orbitSpeed: opts?.orbitSpeed ?? 0,
+        bobPhase: slotIdx * 1.15,
+        vultureRig,
+        walkPhase: slotIdx * 1.4,
+        damage: (n: number) => {
+          if (!entry.alive) return;
+          entry.hp -= n;
+          if (entry.hp <= 0) {
+            entry.alive = false;
+            entry.hp = 0;
+            entry.mesh.visible = false;
+            const big = entry.kind !== 'b1' && entry.kind !== 'b2';
+            this.game.fx.explosion(entry.pos, big ? 1.85 : 0.72);
+            this.game.fx.flash(entry.pos, 0xffaa44, big ? 18 : 6, 0.3);
+            this.game.fx.burst(entry.pos, 0xff8030, big ? 28 : 14, big ? 18 : 8, { life: 0.45, gravity: big ? 0 : 8 });
+            this.extAudio.spaceExplosion ? this.extAudio.spaceExplosion(big ? 1.0 : 0.45, entry.pos) : this.game.audio.explosion(entry.pos);
+            this.playerKills++;
+            this.deductTicket('empire', big ? 2 : 1);
+            this.game.hud?.toast(`${entry.name} destroyed!`, '#ff9c54');
+          }
+        },
+      };
+      this.nabooInteriorDroids.push(entry);
+    };
+
+    // Standing B1 & B2 Battle Droids inside Starboard Bay, Port Bay, and Stern Reactor Deck (y_world = 30.0)
+    const droidPosts: [number, number, 'b1' | 'b2'][] = [
+      [23, 126, 'b1'], [26, 142, 'b2'], [31, 120, 'b1'], [37, 146, 'b2'],
+      [48, 130, 'b1'], [96, 136, 'b2'], [166, 122, 'b1'], [172, 144, 'b2'],
+      [190, 124, 'b1'], [264, 134, 'b2'], [314, 130, 'b1'], [324, 144, 'b2'],
+      [332, 122, 'b1'], [337, 140, 'b1'],
+    ];
+    droidPosts.forEach(([deg, rLoc, k], idx) => {
+      spawnRingDroid(`naboo-droid-${idx}`, k === 'b2' ? 'B2 Super Battle Droid' : 'B1 Battle Droid', k, deg, rLoc, 30.0);
+    });
+
+    // Walking / Parked Vulture Droids inside Bow Bays & Ring Sectors
+    const walkerPosts: [number, number][] = [
+      [28, 118], [45, 144], [148, 120], [212, 144], [315, 144], [332, 118],
+    ];
+    walkerPosts.forEach(([deg, rLoc], idx) => {
+      spawnRingDroid(`naboo-vw-${idx}`, 'Hangar Vulture Walker', 'vulture_walker', deg, rLoc, 30.0);
+    });
+
+    // Parked Trade Federation AATs along Ring Flanks
+    const aatPosts: [number, number][] = [
+      [35, 150], [86, 148], [130, 118], [230, 118], [274, 148], [325, 150],
+    ];
+    aatPosts.forEach(([deg, rLoc], idx) => {
+      spawnRingDroid(`naboo-aat-${idx}`, 'Trade Federation AAT', 'aat', deg, rLoc, 31.8);
+    });
+
+    // 6 Flying Patrolling Vulture Droids weaving continuously all around the 320-deg Circular Ring Tunnel!
+    const patrolPosts: [number, number, number, number, number][] = [
+      [48, 124, 96, 1, 0.088],
+      [98, 142, 142, -1, 0.096],
+      [152, 126, 116, 1, 0.104],
+      [208, 144, 152, -1, 0.102],
+      [262, 126, 108, 1, 0.094],
+      [310, 142, 138, -1, 0.086],
+    ];
+    patrolPosts.forEach(([deg, rLoc, wY, dir, spd], idx) => {
+      spawnRingDroid(`naboo-vpatrol-${idx}`, 'Ring Patrol Vulture Droid', 'vulture_patrol', deg, rLoc, wY, {
+        orbitDir: dir,
+        orbitSpeed: spd,
+      });
+    });
 
     // 3 Exterior Lucrehulk Objectives seated directly on the GLB superstructure (no green orbs!)
     registerLocalObjective('naboo-bridge', 'Vuutun Palaa Command Bridge', 0, 42, 14, 56, 420, 6, () => {});
@@ -22412,8 +23166,113 @@ export class StarshipAssaultMode {
     this.game.fx.flash(cen, 0x86f6ff, 78, 1.0);
     this.game.debris?.burst(cen, 24, 3.4, 96);
     this.game.hud?.flare('#ff9438', 0.95, 0.5, 0.45, 0.95);
-    this.game.hud?.toast('MAIN REACTOR CORE BREACHED -- BOOST OUT THE AFT ESCAPE TUNNEL!', '#ffd84f');
+    this.game.hud?.toast('MAIN REACTOR CORE BREACHED -- BOOST OUT EITHER BOW HANGAR BAY!', '#ffd84f');
     this.extAudio.spaceExplosion ? this.extAudio.spaceExplosion(2.0, cen) : this.game.audio.explosion(cen);
+  }
+
+  getHangarAt(pos: THREE.Vector3): { shipName: string; floorY: number } | null {
+    if (!this.active || this.mapId !== 'naboo' || this.nabooLucrehulkDying) return null;
+    const dx = pos.x - this.nabooLucrehulkBasePos.x;
+    const dz = pos.z - this.nabooLucrehulkBasePos.z;
+    const rLocal = Math.hypot(dx, dz) / 7.5;
+    const ly = (pos.y - this.nabooLucrehulkBasePos.y) / 7.5;
+    const absTheta = Math.abs(Math.atan2(dx, dz));
+    if (rLocal >= 100 && rLocal <= 168 && absTheta >= 0.25 && ly >= -14.0 && ly <= 15.5) {
+      return { shipName: 'Lucrehulk Bow Hangar', floorY: 30.0 };
+    }
+    return null;
+  }
+
+  nabooPushOut(p: THREE.Vector3, r: number): boolean {
+    if (!this.active || this.mapId !== 'naboo' || this.nabooLucrehulkDying) return false;
+    const cx = this.nabooLucrehulkBasePos.x;
+    const cz = this.nabooLucrehulkBasePos.z;
+    const dx = p.x - cx;
+    const dz = p.z - cz;
+    const dist = Math.hypot(dx, dz);
+    if (p.y > 220) return false;
+    let pushed = false;
+    const minR = 104.5 * 7.5 + r;
+    const maxR = 163.5 * 7.5 - r;
+    let curX = p.x;
+    let curZ = p.z;
+    if (dist > 1e-3 && (dist < minR || dist > maxR)) {
+      const clampedR = clamp(dist, minR, maxR);
+      curX = cx + (dx / dist) * clampedR;
+      curZ = cz + (dz / dist) * clampedR;
+      pushed = true;
+    }
+    const cdx = curX - cx;
+    const cdz = curZ - cz;
+    const curR = Math.hypot(cdx, cdz);
+    const theta = Math.atan2(cdx, cdz);
+    const minTheta = 0.305; // keep pedestrian inside bow containment shields
+    if (Math.abs(theta) < minTheta && curR > 1) {
+      const safeTheta = (theta >= 0 ? 1 : -1) * minTheta;
+      curX = cx + Math.sin(safeTheta) * curR;
+      curZ = cz + Math.cos(safeTheta) * curR;
+      pushed = true;
+    }
+    p.x = curX;
+    p.z = curZ;
+    if (p.y < 30.0) {
+      p.y = 30.0;
+      pushed = true;
+    }
+    return pushed;
+  }
+
+  hitNabooInteriorSegment(
+    a: THREE.Vector3,
+    b: THREE.Vector3,
+    damage: number,
+  ): { hit: boolean; point: THREE.Vector3; label: string; destroyed: boolean } | null {
+    if (!this.active || this.mapId !== 'naboo') return null;
+    for (let i = 0; i < this.nabooInteriorDroids.length; i++) {
+      const d = this.nabooInteriorDroids[i];
+      if (!d.alive) continue;
+      if (distPointSeg3(d.pos, a, b).d <= d.radius + 1.2) {
+        const wasAlive = d.alive;
+        d.damage(damage);
+        return { hit: true, point: d.pos.clone(), label: d.name, destroyed: wasAlive && !d.alive };
+      }
+    }
+    const objs = this.mapObjectives.naboo ?? [];
+    for (let i = 0; i < objs.length; i++) {
+      const o = objs[i];
+      if (!o.alive || o.faction !== 'empire') continue;
+      if (distPointSeg3(o.pos, a, b).d <= Math.min(28, o.radius * 0.45)) {
+        const wasAlive = o.alive;
+        this.recordPlayerDamage(Math.min(o.hp, damage * 1.8));
+        o.damage(damage * 1.8);
+        return { hit: true, point: o.pos.clone(), label: o.name, destroyed: wasAlive && !o.alive };
+      }
+    }
+    return null;
+  }
+
+  hitNabooInteriorRadius(center: THREE.Vector3, radius: number, damage: number): number {
+    if (!this.active || this.mapId !== 'naboo') return 0;
+    let hits = 0;
+    for (let i = 0; i < this.nabooInteriorDroids.length; i++) {
+      const d = this.nabooInteriorDroids[i];
+      if (!d.alive) continue;
+      if (d.pos.distanceTo(center) <= radius + d.radius + 1.5) {
+        d.damage(damage);
+        hits++;
+      }
+    }
+    const objs = this.mapObjectives.naboo ?? [];
+    for (let i = 0; i < objs.length; i++) {
+      const o = objs[i];
+      if (!o.alive || o.faction !== 'empire') continue;
+      if (o.pos.distanceTo(center) <= radius + Math.min(28, o.radius * 0.45)) {
+        this.recordPlayerDamage(Math.min(o.hp, damage * 1.6));
+        o.damage(damage * 1.6);
+        hits++;
+      }
+    }
+    return hits;
   }
 
   private updateNaboo(dt: number): void {
@@ -22433,30 +23292,134 @@ export class StarshipAssaultMode {
       this.nabooContainmentMat.opacity = 0.14 + Math.sin(this.elapsed * 3.8) * 0.04;
     }
 
-    // Hangar Entry Feedback & Guide Prompt
+    // Ring Hangar Entry Feedback & Guide Prompt
     this.nabooHangarToastCD = Math.max(0, this.nabooHangarToastCD - dt);
     const playerShip = this.game.activeShip;
     const pPos = playerShip?.pos;
     if (pPos && playerShip && playerShip.state === 'flying') {
-      const insideHangar =
-        Math.abs(pPos.x) < 182 &&
-        Math.abs(pPos.y - 120) < 115 &&
-        pPos.z < 440 &&
-        pPos.z > -1965;
-      if (insideHangar && !this.nabooHangarEntered) {
+      const inRing = !!this.getHangarAt(pPos);
+      if (inRing && !this.nabooHangarEntered) {
         this.nabooHangarEntered = true;
         if (this.nabooHangarToastCD <= 0) {
           this.nabooHangarToastCD = 8.0;
           this.game.hud?.flare('#66f2ff', 0.45, 0.5, 0.45, 0.42);
           this.game.hud?.toast(
             this.nabooReactorObj?.alive
-              ? 'INSIDE LUCREHULK HANGAR -- STRIKE BAYS & MAIN REACTOR CORE!'
-              : 'ESCAPE CORRIDOR OPEN -- FLY OUT THE AFT TUNNEL!',
+              ? 'INSIDE LUCREHULK RING HANGAR -- FLY THE LOOP, DESTROY BAYS & STERN REACTOR (OR PRESS F TO LAND)!'
+              : 'ESCAPE CORRIDOR OPEN -- BOOST OUT EITHER BOW HANGAR BAY!',
             '#72f2ff',
           );
         }
-      } else if (!insideHangar && pPos.z > 520) {
+      } else if (!inRing && pPos.z > 620) {
         this.nabooHangarEntered = false;
+      }
+    }
+
+    // Active Interior CIS Garrison & Flying Ring-Patrol Vulture Droids
+    const cx = this.nabooLucrehulkBasePos.x;
+    const cz = this.nabooLucrehulkBasePos.z;
+    const onFoot = this.game.player.mode === 'foot' && !this.game.player.dead;
+    const targetPos = onFoot ? this.game.player.pos : (playerShip && playerShip.state === 'flying' ? playerShip.pos : null);
+    const pTheta = targetPos ? Math.atan2(targetPos.x - cx, targetPos.z - cz) : 0;
+
+    for (let i = 0; i < this.nabooInteriorDroids.length; i++) {
+      const d = this.nabooInteriorDroids[i];
+      if (!d.alive) continue;
+      if (d.kind === 'vulture_patrol') {
+        const prevX = d.pos.x;
+        const prevY = d.pos.y;
+        const prevZ = d.pos.z;
+        d.theta += d.orbitDir * d.orbitSpeed * dt;
+        if (d.theta < 0.42) {
+          d.theta = 0.42;
+          d.orbitDir = 1;
+        } else if (d.theta > Math.PI * 2 - 0.42) {
+          d.theta = Math.PI * 2 - 0.42;
+          d.orbitDir = -1;
+        }
+        const wx = cx + Math.sin(d.theta) * d.orbitR * 7.5;
+        const wy = d.orbitY + Math.sin(this.elapsed * 2.0 + d.bobPhase) * 14;
+        const wz = cz + Math.cos(d.theta) * d.orbitR * 7.5;
+        d.pos.set(wx, wy, wz);
+        d.mesh.position.copy(d.pos);
+        if (dt > 1e-4) d.vel.set((wx - prevX) / dt, (wy - prevY) / dt, (wz - prevZ) / dt);
+        const tx = Math.cos(d.theta) * d.orbitDir;
+        const tz = -Math.sin(d.theta) * d.orbitDir;
+        d.mesh.rotation.set(0, Math.atan2(tx, tz), d.orbitDir * 0.24);
+      } else if (d.kind === 'vulture_walker') {
+        const patrolVel = Math.cos(this.elapsed * 0.42 + d.bobPhase);
+        const absVel = Math.abs(patrolVel);
+        let walkAmp = 0;
+        if (absVel > 0.28) {
+          walkAmp = Math.min(1, (absVel - 0.28) / 0.35);
+          const dir = patrolVel >= 0 ? 1 : -1;
+          const omega = patrolVel * 0.0085;
+          d.theta += omega * dt;
+          const wx = cx + Math.sin(d.theta) * d.orbitR * 7.5;
+          const wz = cz + Math.cos(d.theta) * d.orbitR * 7.5;
+          d.pos.set(wx, d.orbitY, wz);
+          d.mesh.position.copy(d.pos);
+          d.walkPhase = (d.walkPhase ?? 0) + dt * 3.8 * walkAmp;
+          const tx = Math.cos(d.theta) * dir;
+          const tz = -Math.sin(d.theta) * dir;
+          d.mesh.rotation.y = Math.atan2(tx, tz);
+        }
+        d.vultureRig?.setStance(1, this.elapsed, d.walkPhase ?? 0, walkAmp);
+      }
+
+      if (targetPos && !this.nabooLucrehulkDying && !this.winner && (onFoot || this.playerFaction === 'alliance')) {
+        const dx = targetPos.x - d.pos.x;
+        const dy = targetPos.y + (onFoot ? 1.15 : 0) - d.pos.y;
+        const dz = targetPos.z - d.pos.z;
+        const distSq = dx * dx + dy * dy + dz * dz;
+        const maxRange = d.kind === 'vulture_patrol' ? (onFoot ? 260 : 640) : (onFoot ? 140 : 480);
+        if (distSq < maxRange * maxRange && distSq > 4) {
+          const dAng = Math.abs(Math.atan2(Math.sin(pTheta - d.theta), Math.cos(pTheta - d.theta)));
+          if (dAng < 0.72) {
+            if (d.kind !== 'vulture_patrol') {
+              d.mesh.rotation.y = Math.atan2(dx, dz);
+            }
+            d.fireCD -= dt;
+            if (d.fireCD <= 0) {
+              d.fireCD =
+                d.kind === 'b1'
+                  ? (onFoot ? 1.0 : 0.9) + this.rnd() * 0.6
+                  : d.kind === 'b2'
+                    ? 0.72 + this.rnd() * 0.42
+                    : d.kind === 'aat'
+                      ? 1.35 + this.rnd() * 0.55
+                      : 0.65 + this.rnd() * 0.45;
+              const yOff = d.kind === 'b1' || d.kind === 'b2' ? 1.35 : d.kind === 'aat' ? 2.6 : d.kind === 'vulture_walker' ? 3.8 : 0.5;
+              _v1.set(d.pos.x, d.pos.y + yOff, d.pos.z);
+              _v2.set(dx, dy, dz).normalize();
+              if (onFoot) {
+                _v2.x += (this.rnd() - 0.5) * 0.06;
+                _v2.y += (this.rnd() - 0.5) * 0.04;
+                _v2.z += (this.rnd() - 0.5) * 0.06;
+                _v2.normalize().multiplyScalar(44);
+                this.game.bolts.fire(_v1, _v2, 'enemy', {
+                  color: 0xff3626,
+                  damage: d.kind === 'b1' ? 6 : d.kind === 'b2' ? 8 : 11,
+                  life: 2.8,
+                  length: 1.5,
+                  width: 0.14,
+                });
+              } else {
+                _v2.x += (this.rnd() - 0.5) * 0.04;
+                _v2.y += (this.rnd() - 0.5) * 0.03;
+                _v2.z += (this.rnd() - 0.5) * 0.04;
+                _v2.normalize().multiplyScalar(255);
+                this.game.bolts.fire(_v1, _v2, 'enemy', {
+                  color: 0xff3626,
+                  damage: d.kind === 'aat' ? 9 : 6,
+                  life: 2.2,
+                  length: 3.4,
+                  width: 0.24,
+                });
+              }
+            }
+          }
+        }
       }
     }
 
@@ -22580,9 +23543,12 @@ export class StarshipAssaultMode {
     const rnd = mulberry32(19830525);
     const isMob = this.game.input.isMobile;
     this.endorShieldDomeObjs = [];
+    this.endorShieldDomeRuins = [];
     this.endorBridgeObj = null;
     this.endorTurrets = [];
+    this.endorDeckTowers = [];
     this.endorBatteryObjs = [];
+    this.endorTurretRuinInst = null;
     this.endorRebelShipPos = [];
     this.endorImperialEscortPos = [];
     this.endorRebelCapitals = [];
@@ -22658,8 +23624,9 @@ export class StarshipAssaultMode {
     stars.renderOrder = -13;
     skybox.add(stars);
 
+    const isUltraLow = this.game.isUltraLowGraphics;
     const endorMoonSphere = new THREE.Mesh(
-      new THREE.SphereGeometry(moonRadius, 96, 72),
+      new THREE.SphereGeometry(moonRadius, isUltraLow ? 32 : 96, isUltraLow ? 24 : 72),
       new THREE.ShaderMaterial({
         depthWrite: false,
         fog: false,
@@ -22729,7 +23696,7 @@ export class StarshipAssaultMode {
 
     // Outer additive Rayleigh blue-emerald atmospheric halo around Endor
     const endorHalo = new THREE.Mesh(
-      new THREE.SphereGeometry(moonRadius * 1.022, 64, 48),
+      new THREE.SphereGeometry(moonRadius * 1.022, isUltraLow ? 24 : 64, isUltraLow ? 18 : 48),
       new THREE.ShaderMaterial({
         side: THREE.BackSide,
         transparent: true,
@@ -22771,7 +23738,7 @@ export class StarshipAssaultMode {
     const ds2Pos = new THREE.Vector3(-7600, 5600, -17800);
     const ds2R = 4900;
     ds2Group.position.copy(ds2Pos);
-    ds2Group.rotation.set(0.28, -0.52, -0.08);
+    ds2Group.rotation.set(0.36, 0.30, -0.08);
 
     const ds2DishCharge = { value: 0 };
     this.endorDsDishChargeUniform = ds2DishCharge;
@@ -22783,6 +23750,8 @@ export class StarshipAssaultMode {
       const dsSize = dsBox.getSize(new THREE.Vector3());
       const dsRawRad = Math.max(1, Math.max(dsSize.x, dsSize.y, dsSize.z) * 0.5);
       const dsScale = ds2R / dsRawRad;
+      const ds2ModelWrap = new THREE.Group();
+      ds2ModelWrap.name = 'endor-ds2-model-wrap';
       realDs2.scale.setScalar(dsScale);
       realDs2.position.set(-dsCenter.x * dsScale, -dsCenter.y * dsScale, -dsCenter.z * dsScale);
       realDs2.traverse((o) => {
@@ -22791,7 +23760,9 @@ export class StarshipAssaultMode {
           o.frustumCulled = false;
         }
       });
-      ds2Group.add(realDs2);
+      ds2ModelWrap.add(realDs2);
+      ds2ModelWrap.rotation.y = 0;
+      ds2Group.add(ds2ModelWrap);
     }
 
     // Shared jagged open-cavity signed field (fallback when procedural DS2 is used): positive values are discarded
@@ -22967,14 +23938,14 @@ export class StarshipAssaultMode {
             steelCol = mix(steelCol, vec3(0.14, 0.15, 0.18) * (0.45 + litK) + vec3(0.42, 0.28, 0.12) * (1.0 - girderMark) * 0.14, cutEdge * 0.88);
 
             // Concave stepped Superlaser Focusing Dish (aligned toward Endor battleline)
-            vec3 dishAxis = normalize(vec3(-0.14, 0.22, 0.965));
+            vec3 dishAxis = normalize(vec3(0.00552, 0.42597, 0.90472));
             vec3 dishU = normalize(cross(vec3(0.0, 1.0, 0.0), dishAxis));
             vec3 dishV = normalize(cross(dishAxis, dishU));
             float dishDot = dot(p, dishAxis);
-            float dishMask = smoothstep(0.946, 0.955, dishDot);
-            float dishRim = smoothstep(0.940, 0.949, dishDot) * (1.0 - smoothstep(0.952, 0.962, dishDot));
+            float dishMask = smoothstep(0.958, 0.966, dishDot);
+            float dishRim = smoothstep(0.952, 0.960, dishDot) * (1.0 - smoothstep(0.963, 0.971, dishDot));
 
-            float rFrac = clamp((1.0 - dishDot) / (1.0 - 0.951), 0.0, 1.0);
+            float rFrac = clamp((1.0 - dishDot) / (1.0 - 0.962), 0.0, 1.0);
             float dishRings = smoothstep(0.55, 0.82, abs(fract(rFrac * 7.0) - 0.5) * 2.0);
             float dishAngle = atan(dot(p, dishV), dot(p, dishU));
             float dishSpokes = smoothstep(0.84, 0.95, abs(cos(dishAngle * 4.0)));
@@ -22982,8 +23953,8 @@ export class StarshipAssaultMode {
             vec3 dishCol = vec3(0.24, 0.27, 0.31) * litK * dishShade;
             dishCol += vec3(0.50, 0.55, 0.62) * litK * dishRim * 0.55;
 
-            // Dynamic emerald-green + white-hot focal glow inside the focusing lens when firing
-            float focalGlow = exp(-rFrac * 6.5) * (0.28 + uCharge * 1.45) + exp(-rFrac * 18.0) * uCharge * 1.35;
+            // Dynamic emerald-green + white-hot focal glow inside the focusing lens ONLY when charging/firing
+            float focalGlow = exp(-rFrac * 6.5) * (uCharge * 1.15) + exp(-rFrac * 18.0) * uCharge * 1.35;
             dishCol += vec3(0.18, 0.96, 0.42) * focalGlow + vec3(0.75, 1.0, 0.82) * uCharge * dishSpokes * smoothstep(0.96, 0.995, dishDot) * 0.65;
 
             vec3 finalCol = mix(steelCol, dishCol, max(dishMask, dishRim * 0.75));
@@ -23037,14 +24008,16 @@ export class StarshipAssaultMode {
       ds2Group.add(ds2BackShell, ds2Core, ds2Shell, ds2RimScaffold);
     }
 
-    // Concave dish 8 tributary converging green filaments -> focal apex node (local in ds2Group)
-    const dishDirLocal = new THREE.Vector3(-0.18, 0.24, 0.954).normalize();
-    const dishAnchor = dishDirLocal.clone().multiplyScalar(ds2R * 0.992);
-    const focalNode = dishAnchor.clone().addScaledVector(dishDirLocal, 520);
+    // Concave dish 8+1 tributary converging green filaments -> focal apex node (local in ds2Group)
+    const dishDirLocal = new THREE.Vector3(0.00552, 0.42597, 0.90472).normalize();
+    const dishApexLocal = dishDirLocal.clone().multiplyScalar(ds2R * 0.938);
+    const dishRimCenter = dishDirLocal.clone().multiplyScalar(ds2R * 0.968);
+    const dishRimRadius = ds2R * 0.256;
+    const focalNode = dishApexLocal.clone().addScaledVector(dishDirLocal, ds2R * 0.30);
 
-    // Subtle concave dish focal glow accent on the completed northern quadrant (visible on both 3D GLB & fallback)
+    // Concave dish reflected green bounce wash ONLY while charging/firing (zero permanent ring glow when idle)
     const dishGlowMesh = new THREE.Mesh(
-      new THREE.CircleGeometry(ds2R * 0.14, 24),
+      new THREE.CircleGeometry(ds2R * 0.268, 32),
       new THREE.ShaderMaterial({
         transparent: true,
         depthWrite: false,
@@ -23062,17 +24035,18 @@ export class StarshipAssaultMode {
           uniform float uCharge;
           varying vec2 vUv;
           void main() {
+            if (uCharge <= 0.001) discard;
             float r = length(vUv - 0.5) * 2.0;
             if (r > 1.0) discard;
-            float ring = smoothstep(0.08, 0.0, abs(r - 0.92)) * 0.35;
-            float core = exp(-r * r * 7.0) * (0.12 + uCharge * 1.45);
-            vec3 col = vec3(0.20, 0.98, 0.48) * (ring * (0.35 + uCharge) + core);
-            gl_FragColor = vec4(col, clamp(core + ring, 0.0, 0.95));
+            float edgeFade = smoothstep(1.0, 0.78, r);
+            float wash = (0.22 * (1.0 - r * r * 0.50) + exp(-r * r * 9.0) * 0.55) * edgeFade * uCharge;
+            vec3 col = vec3(0.16, 0.96, 0.44) * wash;
+            gl_FragColor = vec4(col, clamp(wash, 0.0, 0.72));
           }
         `,
       }),
     );
-    dishGlowMesh.position.copy(dishDirLocal.clone().multiplyScalar(ds2R * 1.004));
+    dishGlowMesh.position.copy(dishDirLocal.clone().multiplyScalar(ds2R * 0.972));
     dishGlowMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dishDirLocal);
     dishGlowMesh.renderOrder = -5;
     ds2Group.add(dishGlowMesh);
@@ -23087,22 +24061,44 @@ export class StarshipAssaultMode {
       depthWrite: false,
       fog: false,
     });
+    const dsEmitterMat = new THREE.SpriteMaterial({
+      map: getBeaconTexture(),
+      color: 0x6cff96,
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: false,
+    });
     const dishUp = new THREE.Vector3(0, 1, 0);
     const dishRight = new THREE.Vector3().crossVectors(dishDirLocal, dishUp).normalize();
     const dishPerpUp = new THREE.Vector3().crossVectors(dishRight, dishDirLocal).normalize();
     for (let k = 0; k < 8; k++) {
       const a = (k / 8) * Math.PI * 2;
-      const rimPt = dishAnchor
+      const rimPt = dishRimCenter
         .clone()
-        .addScaledVector(dishRight, Math.cos(a) * 580)
-        .addScaledVector(dishPerpUp, Math.sin(a) * 580);
+        .addScaledVector(dishRight, Math.cos(a) * dishRimRadius)
+        .addScaledVector(dishPerpUp, Math.sin(a) * dishRimRadius);
       const seg = focalNode.clone().sub(rimPt);
-      const tri = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 5.8, seg.length(), 6, 1, true), dsTribMat);
+      const tri = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 7.5, seg.length(), 8, 1, true), dsTribMat);
       tri.position.copy(rimPt).addScaledVector(seg, 0.5);
       tri.quaternion.setFromUnitVectors(_upAxis, seg.clone().normalize());
       tri.renderOrder = -5;
       dsTribGroup.add(tri);
+
+      const emitterSpr = new THREE.Sprite(dsEmitterMat);
+      emitterSpr.position.copy(rimPt);
+      emitterSpr.scale.set(135, 135, 1);
+      emitterSpr.renderOrder = -5;
+      emitterSpr.frustumCulled = false;
+      dsTribGroup.add(emitterSpr);
     }
+    const centerSeg = focalNode.clone().sub(dishApexLocal);
+    const centerTri = new THREE.Mesh(new THREE.CylinderGeometry(3.8, 6.8, centerSeg.length(), 8, 1, true), dsTribMat);
+    centerTri.position.copy(dishApexLocal).addScaledVector(centerSeg, 0.5);
+    centerTri.quaternion.setFromUnitVectors(_upAxis, centerSeg.clone().normalize());
+    centerTri.renderOrder = -5;
+    dsTribGroup.add(centerTri);
     dsTribGroup.frustumCulled = false;
     dsTribGroup.visible = false;
     ds2Group.add(dsTribGroup);
@@ -23128,10 +24124,14 @@ export class StarshipAssaultMode {
     ds2Group.add(dsChargeSprite);
     this.endorDsChargeSprite = dsChargeSprite;
 
-    ds2Group.updateMatrixWorld(true);
-    this.endorDsFocalOffset.copy(focalNode).applyQuaternion(ds2Group.quaternion).add(ds2Pos);
+    const dsFocalAnchor = new THREE.Object3D();
+    dsFocalAnchor.name = 'endor-ds2-focal-anchor';
+    dsFocalAnchor.position.copy(focalNode);
+    ds2Group.add(dsFocalAnchor);
 
     skybox.add(ds2Group);
+    skybox.updateMatrixWorld(true);
+    dsFocalAnchor.getWorldPosition(this.endorDsFocalOffset);
 
     // World-space Superlaser Beam (razor-sharp emerald lance striking live fighters & Rebel capital ships)
     const dsBeamGroup = new THREE.Group();
@@ -23153,8 +24153,8 @@ export class StarshipAssaultMode {
       depthWrite: false,
       fog: false,
     });
-    const dsBeamOuter = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 5.2, 1, 10, 1, true), dsBeamMat);
-    const dsBeamCore = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 2.0, 1, 8, 1, true), dsBeamCoreMat);
+    const dsBeamOuter = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 22.0, 1, 10, 1, true), dsBeamMat);
+    const dsBeamCore = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 7.5, 1, 8, 1, true), dsBeamCoreMat);
     dsBeamOuter.frustumCulled = false;
     dsBeamCore.frustumCulled = false;
     dsBeamOuter.renderOrder = 5;
@@ -23225,12 +24225,12 @@ export class StarshipAssaultMode {
 
     const buildExecutorFallback = (): THREE.Group => {
       const fb = new THREE.Group();
-      const wedge = new THREE.Mesh(new THREE.ConeGeometry(92, 716, 4).rotateX(Math.PI / 2), steelMid);
+      const wedge = new THREE.Mesh(new THREE.ConeGeometry(114, 720, 4).rotateX(Math.PI / 2), steelMid);
       wedge.scale.set(1, 0.20, 1);
       const spine = new THREE.Mesh(new THREE.BoxGeometry(36, 18, 360), steelDark);
       spine.position.set(0, 11, -110);
       const bridge = new THREE.Mesh(new THREE.BoxGeometry(10, 9, 10), steelLight);
-      bridge.position.set(0, 22, -195);
+      bridge.position.set(0, 23.8, -172);
       fb.add(wedge, spine, bridge);
       return fb;
     };
@@ -23266,93 +24266,149 @@ export class StarshipAssaultMode {
         yaw: 0,
       });
     };
-    // Tapered outer dagger-wedge hull slices (bow +354 -> widest beam -175 -> aft stern -348)
-    pushExCollider(-10, 10, -13, 0, 285, 354);
-    pushExCollider(-21, 21, -14, 1, 215, 285);
-    pushExCollider(-33, 33, -15, 2, 145, 215);
-    pushExCollider(-46, 46, -15, 2, 70, 145);
-    pushExCollider(-58, 58, -19, 2, -5, 70);
-    pushExCollider(-71, 71, -21, 3, -80, -5);
-    pushExCollider(-83, 83, -23, 4, -150, -80);
-    pushExCollider(-88, 88, -23, 5, -205, -150);
-    pushExCollider(-54, 54, -18, 6, -260, -205);
-    pushExCollider(-30, 30, -14, 9, -342, -260);
+    // Tapered outer dagger-wedge hull slices (bow +358 -> widest shoulder beam +/-114 @ -172 -> stern tail -356)
+    pushExCollider(-12, 12, -3.5, 0, 290, 358);
+    pushExCollider(-25, 25, -6, 0, 215, 290);
+    pushExCollider(-39, 39, -9, 1, 140, 215);
+    pushExCollider(-54, 54, -12, 1.5, 65, 140);
+    pushExCollider(-69, 69, -15, 2, -10, 65);
+    pushExCollider(-85, 85, -18, 2.5, -90, -10);
+    pushExCollider(-103, 103, -21, 3, -172, -90);
+    pushExCollider(-76, 76, -19, 3, -188, -172);
+    pushExCollider(-55, 55, -16, 3, -265, -188);
+    pushExCollider(-44, 44, -10, 2.5, -356, -265);
     // Stepped dorsal cityscape spine (tight width so fighters can weave along both sides of the spine!)
-    pushExCollider(-14, 14, 2, 10, 45, 130);
-    pushExCollider(-17, 17, 3, 15.5, -55, 45);
-    pushExCollider(-18, 18, 4, 18.2, -180, -55);
-    pushExCollider(-14, 14, 6, 17.5, -295, -205);
-    // Command Bridge Tower neck & T-head (matches measured x[-4.8..4.8], y[18.5..25.6], z[-200..-192])
-    pushExCollider(-2.2, 2.2, 18.0, 21.8, -199.5, -192.2);
-    pushExCollider(-5.2, 5.2, 21.6, 25.8, -199.5, -192.0);
+    pushExCollider(-14, 14, 2, 7.5, 30, 145);
+    pushExCollider(-18, 18, 3, 13.5, -70, 30);
+    pushExCollider(-22, 22, 4, 16.5, -184, -70);
+    pushExCollider(-14, 14, 4, 14.5, -265, -184);
+    // Command Bridge Tower neck & T-head (matches measured x[-6.8..6.8], y[17.4..26.4], z[-176.5..-167.5])
+    pushExCollider(-2.6, 2.6, 17.4, 22.4, -176.0, -168.2);
+    pushExCollider(-6.8, 6.8, 22.2, 26.4, -176.5, -167.5);
 
-    // 3. 36 Actively Firing Dual-Barrel Green Imperial Turbolaser Turrets (4 Destructible Clusters!)
+    // 3. 48 High-Detail Individually Destructible Dual-Barrel Imperial XX-9 Turbolaser Towers
     // Exact measured raw GLB surface coordinates (verified via downward triangle raycast)
+    const mergeParts = (parts: THREE.BufferGeometry[]): THREE.BufferGeometry => {
+      const merged = mergeGeometries(parts, false);
+      if (merged) {
+        for (const p of parts) p.dispose();
+        return merged;
+      }
+      return parts[0];
+    };
+    const steelChar = pbrMat(0x1b1e24, 0.80, 0.34);
+    const towerLitMat = new THREE.MeshBasicMaterial({ color: 0x8ce4ff });
+
     const turretSpecs: [number, number, number, number][] = [
-      // Cluster 0: Bow Dorsal Gun Deck (9 turrets)
-      [0, 0, 1.0, 295],
-      [0, -8, 1.4, 265],
-      [0, 8, 1.4, 265],
-      [0, -14, 1.6, 225],
-      [0, 14, 1.6, 225],
-      [0, 0, 3.6, 190],
-      [0, -20, 2.2, 165],
-      [0, 20, 2.2, 165],
-      [0, 0, 5.6, 130],
-      // Cluster 1: Port Wedge Flank Battery (9 turrets)
-      [1, -28, 2.2, 120],
-      [1, -36, 1.6, 75],
-      [1, -44, 2.1, 25],
-      [1, -50, 2.5, -25],
-      [1, -58, 2.0, -75],
-      [1, -64, 2.7, -125],
-      [1, -72, 2.6, -165],
-      [1, -48, 7.0, -195],
-      [1, -34, 9.9, -230],
-      // Cluster 2: Starboard Wedge Flank Battery (9 turrets)
-      [2, 28, 2.2, 120],
-      [2, 36, 1.6, 75],
-      [2, 44, 2.1, 25],
-      [2, 50, 2.5, -25],
-      [2, 58, 2.0, -75],
-      [2, 64, 2.7, -125],
-      [2, 72, 2.6, -165],
-      [2, 48, 7.0, -195],
-      [2, 34, 9.9, -230],
-      // Cluster 3: Cityscape Spine & Bridge Escort Battery (9 turrets)
-      [3, 0, 10.0, 75],
-      [3, -8, 15.9, 30],
-      [3, 8, 15.9, 30],
-      [3, -17, 8.2, -30],
-      [3, 17, 8.2, -30],
-      [3, -17, 15.9, -95],
-      [3, 17, 15.9, -95],
-      [3, -16, 15.8, -158],
-      [3, 16, 15.8, -158],
+      // Sector 0: Bow Dorsal Gun Deck (12 turrets)
+      [0, 0.0, 1.6, 310.0],
+      [0, -9.0, 1.27, 280.0],
+      [0, 9.0, 1.27, 280.0],
+      [0, -16.0, 1.31, 245.0],
+      [0, 16.0, 1.31, 245.0],
+      [0, 0.0, 3.69, 224.0],
+      [0, -24.0, 1.36, 205.0],
+      [0, 24.0, 1.36, 205.0],
+      [0, -32.0, 1.79, 165.0],
+      [0, 32.0, 1.79, 165.0],
+      [0, -22.0, 3.58, 155.0],
+      [0, 22.0, 3.58, 155.0],
+      // Sector 1: Port Arrowhead Flank & Tail Battery (12 turrets)
+      [1, -38.0, 2.19, 120.0],
+      [1, -48.0, 2.1, 75.0],
+      [1, -58.0, 2.03, 30.0],
+      [1, -68.0, 2.11, -20.0],
+      [1, -78.0, 2.02, -65.0],
+      [1, -66.0, 4.86, -110.0],
+      [1, -88.0, 1.94, -110.0],
+      [1, -72.0, 4.44, -152.0],
+      [1, -98.0, 1.55, -152.0],
+      [1, -82.0, 3.03, -168.0],
+      [1, -44.0, 2.32, -215.0],
+      [1, -38.0, 1.52, -285.0],
+      // Sector 2: Starboard Arrowhead Flank & Tail Battery (12 turrets)
+      [2, 38.0, 2.19, 120.0],
+      [2, 48.0, 2.1, 75.0],
+      [2, 58.0, 2.03, 30.0],
+      [2, 68.0, 2.11, -20.0],
+      [2, 78.0, 2.02, -65.0],
+      [2, 66.0, 4.86, -110.0],
+      [2, 88.0, 1.94, -110.0],
+      [2, 72.0, 4.44, -152.0],
+      [2, 98.0, 1.55, -152.0],
+      [2, 82.0, 3.03, -168.0],
+      [2, 44.0, 2.32, -215.0],
+      [2, 38.0, 1.52, -285.0],
+      // Sector 3: Cityscape Spine & Citadel Defense Battery (12 turrets)
+      [3, -12.0, 7.12, 100.0],
+      [3, 12.0, 7.12, 100.0],
+      [3, 0.0, 8.41, 62.0],
+      [3, -18.0, 10.11, 14.0],
+      [3, 18.0, 10.11, 14.0],
+      [3, -24.0, 12.62, -52.0],
+      [3, 24.0, 12.62, -52.0],
+      [3, -26.0, 14.63, -124.0],
+      [3, 26.0, 14.63, -124.0],
+      [3, -18.0, 15.46, -158.0],
+      [3, 18.0, 15.46, -158.0],
+      [3, 0.0, 10.2, -250.0],
     ];
 
+    const sectorLabels = [
+      'Bow Turbolaser',
+      'Port Flank Turbolaser',
+      'Starboard Flank Turbolaser',
+      'Cityscape Spine Turbolaser',
+    ];
     const turretCount = turretSpecs.length;
-    const baseGeo = new THREE.CylinderGeometry(3.4, 4.8, 3.0, 8);
-    const headGeo = new THREE.BoxGeometry(5.6, 3.6, 6.8);
-    // Merged twin heavy Imperial turbolaser barrels per turret head (sleek proportional mounts on 5.2 km Executor)
-    const barrelL = new THREE.CylinderGeometry(0.55, 0.78, 10.5, 6).rotateX(Math.PI / 2).translate(-1.55, 0.35, 6.5);
-    const barrelR = new THREE.CylinderGeometry(0.55, 0.78, 10.5, 6).rotateX(Math.PI / 2).translate(1.55, 0.35, 6.5);
-    const mergedBarrels = mergeGeometries([barrelL, barrelR], false);
-    const barrelGeo = mergedBarrels ?? barrelL;
+    const baseGeo = mergeParts([
+      new THREE.CylinderGeometry(6.8, 9.6, 4.4, 8).translate(0, 1.0, 0),
+      new THREE.CylinderGeometry(5.0, 6.6, 5.4, 6).translate(0, 5.6, 0),
+      new THREE.BoxGeometry(1.8, 5.2, 9.8).translate(0, 4.6, 0),
+      new THREE.BoxGeometry(9.8, 5.2, 1.8).translate(0, 4.6, 0),
+      new THREE.CylinderGeometry(5.6, 5.6, 1.3, 12).translate(0, 8.6, 0),
+    ]);
+    const headGeo = mergeParts([
+      new THREE.BoxGeometry(8.2, 4.2, 9.8),
+      new THREE.CylinderGeometry(3.4, 4.2, 4.2, 6).rotateZ(Math.PI / 2).translate(0, 0.2, 4.6),
+      new THREE.BoxGeometry(6.8, 3.0, 3.6).translate(0, 0.3, -5.6),
+      new THREE.BoxGeometry(9.6, 2.8, 5.4).translate(0, -0.2, 0.2),
+      new THREE.BoxGeometry(5.2, 1.5, 2.8).translate(0, 2.6, -1.2),
+    ]);
+    const barrelGeo = mergeParts([
+      new THREE.CylinderGeometry(1.05, 1.25, 4.5, 8).rotateX(Math.PI / 2).translate(-2.15, 0.2, 4.8),
+      new THREE.CylinderGeometry(1.05, 1.25, 4.5, 8).rotateX(Math.PI / 2).translate(2.15, 0.2, 4.8),
+      new THREE.CylinderGeometry(0.62, 0.92, 11.5, 8).rotateX(Math.PI / 2).translate(-2.15, 0.2, 11.5),
+      new THREE.CylinderGeometry(0.62, 0.92, 11.5, 8).rotateX(Math.PI / 2).translate(2.15, 0.2, 11.5),
+      new THREE.CylinderGeometry(1.02, 1.02, 1.8, 8).rotateX(Math.PI / 2).translate(-2.15, 0.2, 10.2),
+      new THREE.CylinderGeometry(1.02, 1.02, 1.8, 8).rotateX(Math.PI / 2).translate(2.15, 0.2, 10.2),
+      new THREE.CylinderGeometry(0.78, 0.60, 1.4, 8).rotateX(Math.PI / 2).translate(-2.15, 0.2, 16.9),
+      new THREE.CylinderGeometry(0.78, 0.60, 1.4, 8).rotateX(Math.PI / 2).translate(2.15, 0.2, 16.9),
+    ]);
+    const ruinGeo = mergeParts([
+      new THREE.CylinderGeometry(5.6, 9.2, 2.8, 8).translate(0, 0.4, 0),
+      new THREE.BoxGeometry(3.8, 3.6, 2.4).rotateZ(0.32).rotateY(0.4).translate(-2.4, 2.2, 1.2),
+      new THREE.BoxGeometry(3.4, 4.2, 2.2).rotateX(-0.28).rotateY(-0.5).translate(2.6, 2.5, -1.0),
+      new THREE.CylinderGeometry(1.6, 2.8, 3.8, 6).rotateZ(-0.18).translate(0.4, 2.6, 0.2),
+    ]);
 
     const baseInst = new THREE.InstancedMesh(baseGeo, steelDark, turretCount);
     const headInst = new THREE.InstancedMesh(headGeo, steelMid, turretCount);
     const barrelInst = new THREE.InstancedMesh(barrelGeo, steelDark, turretCount);
-    baseInst.instanceMatrix.setUsage(THREE.StaticDrawUsage);
+    const ruinInst = new THREE.InstancedMesh(ruinGeo, steelChar, turretCount);
+    baseInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     headInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     barrelInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    ruinInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     baseInst.frustumCulled = false;
     headInst.frustumCulled = false;
     barrelInst.frustumCulled = false;
-    exRoot.add(baseInst, headInst, barrelInst);
+    ruinInst.frustumCulled = false;
+    exRoot.add(baseInst, headInst, barrelInst, ruinInst);
     this.endorTurretBaseInst = baseInst;
     this.endorTurretHeadInst = headInst;
     this.endorTurretBarrelInst = barrelInst;
+    this.endorTurretRuinInst = ruinInst;
 
     const muzzleMatShared = new THREE.SpriteMaterial({
       map: getBeaconTexture(),
@@ -23365,92 +24421,222 @@ export class StarshipAssaultMode {
 
     for (let i = 0; i < turretCount; i++) {
       const [clusterIdx, rx, ry, rz] = turretSpecs[i];
-      const localPos = new THREE.Vector3(rx * exScale, ry * exScale + 1.4, rz * exScale);
+      const localPos = new THREE.Vector3(rx * exScale, ry * exScale, rz * exScale);
+      const worldPos = new THREE.Vector3(localPos.x, localPos.y + 8.5, localPos.z).add(exBase);
       const spr = new THREE.Sprite(muzzleMatShared);
       spr.scale.set(18, 18, 1);
-      spr.position.copy(localPos).add(new THREE.Vector3(0, 4.2, 0));
+      spr.position.copy(localPos).add(new THREE.Vector3(0, 11.4, 0));
       spr.visible = false;
       exRoot.add(spr);
+
+      const turretIdx = i;
+      const target: SpaceTarget = {
+        pos: worldPos.clone(),
+        vel: new THREE.Vector3(),
+        alive: true,
+        radius: 17,
+        name: `${sectorLabels[clusterIdx] ?? 'Executor'} Turret`,
+        isCapitalPart: true,
+        damage: (n: number) => this.damageEndorTurret(turretIdx, n, worldPos, false),
+      };
 
       this.endorTurrets.push({
         clusterIdx,
         localPos,
+        worldPos,
         yaw: 0,
         pitch: 0.28,
-        fireCD: 0.2 + (i % 9) * 0.24,
+        fireCD: 0.2 + (i % 12) * 0.20,
         flashT: 0,
         flashSprite: spr,
+        hp: 90,
+        maxHp: 90,
         alive: true,
+        hitByPlayerT: 0,
+        smokeT: 0,
+        smokeAcc: 0,
+        target,
       });
     }
     this.syncEndorTurretInstances();
 
-    // 4 Destructible Turbolaser Battery Control Clusters (scanner targetable, zero floating glowing spheres/blocks!)
-    const clusterMeta: { id: string; name: string; rx: number; ry: number; rz: number }[] = [
-      { id: 'endor-battery-bow', name: 'Executor Bow Turbolaser Battery', rx: 0, ry: 3.8, rz: 205 },
-      { id: 'endor-battery-port', name: 'Executor Port Flank Battery', rx: -54, ry: 2.6, rz: -55 },
-      { id: 'endor-battery-stbd', name: 'Executor Starboard Flank Battery', rx: 54, ry: 2.6, rz: -55 },
-      { id: 'endor-battery-spine', name: 'Executor Cityscape Turbolaser Battery', rx: 0, ry: 18.2, rz: -115 },
+    // 3b. 8 Towering High-Detail Individually Destructible Imperial Superstructure Towers
+    const towerSpecs: {
+      id: string;
+      name: string;
+      rx: number;
+      ry: number;
+      rz: number;
+      height: number;
+      style: 'targeting' | 'sensor' | 'comms' | 'coolant';
+    }[] = [
+      { id: 'endor-tower-fwd-tgt', name: 'Executor Forward Targeting Tower', rx: 0.0, ry: 6.33, rz: 134.0, height: 58, style: 'targeting' },
+      { id: 'endor-tower-port-sensor', name: 'Executor Port Sensor Array Tower', rx: -26.0, ry: 4.87, rz: 52.0, height: 54, style: 'sensor' },
+      { id: 'endor-tower-stbd-sensor', name: 'Executor Starboard Sensor Array Tower', rx: 26.0, ry: 4.87, rz: 52.0, height: 54, style: 'sensor' },
+      { id: 'endor-tower-fwd-comms', name: 'Executor Forward Communications Spire', rx: 0.0, ry: 11.52, rz: -14.0, height: 66, style: 'comms' },
+      { id: 'endor-tower-port-flak', name: 'Executor Port Flak Control Tower', rx: -42.0, ry: 5.86, rz: -96.0, height: 52, style: 'targeting' },
+      { id: 'endor-tower-stbd-flak', name: 'Executor Starboard Flak Control Tower', rx: 42.0, ry: 5.86, rz: -96.0, height: 52, style: 'targeting' },
+      { id: 'endor-tower-aft-coolant', name: 'Executor Aft Reactor Coolant Tower', rx: 0.0, ry: 12.46, rz: -222.0, height: 60, style: 'coolant' },
+      { id: 'endor-tower-stern-relay', name: 'Executor Stern Communications Relay Tower', rx: 0.0, ry: 8.61, rz: -278.0, height: 56, style: 'comms' },
     ];
-    for (let ci = 0; ci < clusterMeta.length; ci++) {
-      const cm = clusterMeta[ci];
-      const localP = new THREE.Vector3(cm.rx * exScale, cm.ry * exScale + 12, cm.rz * exScale);
-      const worldP = localP.clone().add(exBase);
-      const batGrp = new THREE.Group();
-      batGrp.position.copy(localP);
-      exRoot.add(batGrp);
 
-      const clusterIdx = ci;
-      const batObj = this.createObjective(
-        'endor_executor',
-        cm.id,
-        cm.name,
-        'empire',
-        worldP.clone().add(new THREE.Vector3(0, 10, 0)),
-        84,
-        420,
-        batGrp,
-        [],
-        [],
-        () => {
-          // Silence all 9 turrets in this cluster in dramatic chained bursts!
-          for (let ti = 0; ti < this.endorTurrets.length; ti++) {
-            const t = this.endorTurrets[ti];
-            if (t.clusterIdx !== clusterIdx || !t.alive) continue;
-            t.alive = false;
-            t.flashSprite.visible = false;
-            if (this.endorExecutorRoot) {
-              _v6.copy(t.localPos).applyMatrix4(this.endorExecutorRoot.matrixWorld);
-              this.game.fx.explosion(_v6, 1.55);
-              this.game.fx.burst(_v6, 0x4cff72, 16, 18, { life: 0.7, gravity: 0, drag: 1.4 });
-            }
-          }
-          this.syncEndorTurretInstances();
-        },
-        'gcw',
-        5,
+    for (let ti = 0; ti < towerSpecs.length; ti++) {
+      const ts = towerSpecs[ti];
+      const h = ts.height;
+      const localPos = new THREE.Vector3(ts.rx * exScale, ts.ry * exScale - 4.0, ts.rz * exScale);
+      const worldPos = new THREE.Vector3(localPos.x, localPos.y + h * 0.45, localPos.z).add(exBase);
+
+      const intactGrp = new THREE.Group();
+      intactGrp.name = `${ts.id}-intact`;
+      intactGrp.position.copy(localPos);
+
+      const darkParts: THREE.BufferGeometry[] = [
+        new THREE.CylinderGeometry(19.5, 24.5, 11.0, 8).translate(0, 5.5, 0),
+        new THREE.BoxGeometry(8.0, h * 0.48, 34.0).translate(0, 12.0 + h * 0.22, 0),
+        new THREE.BoxGeometry(34.0, h * 0.48, 8.0).translate(0, 12.0 + h * 0.22, 0),
+        new THREE.BoxGeometry(28.0, 4.2, 24.0).translate(0, h * 0.72, 0),
+      ];
+      const midParts: THREE.BufferGeometry[] = [
+        new THREE.CylinderGeometry(12.2, 16.8, h * 0.68, 8).translate(0, h * 0.34 + 6.0, 0),
+        new THREE.BoxGeometry(25.0, 8.5, 21.0).translate(0, h * 0.78, 0),
+      ];
+      const lightParts: THREE.BufferGeometry[] = [
+        new THREE.BoxGeometry(21.0, 3.0, 17.5).translate(0, h * 0.86, 0),
+      ];
+      const litParts: THREE.BufferGeometry[] = [
+        new THREE.BoxGeometry(25.6, 1.5, 14.0).translate(0, h * 0.78, 0),
+        new THREE.BoxGeometry(14.0, 1.5, 21.6).translate(0, h * 0.78, 0),
+        new THREE.BoxGeometry(13.2, 1.4, 29.0).translate(0, h * 0.46, 0),
+      ];
+
+      if (ts.style === 'targeting') {
+        darkParts.push(new THREE.BoxGeometry(34.0, 3.6, 5.5).translate(0, h * 0.92, 0));
+        lightParts.push(
+          new THREE.SphereGeometry(4.2, 10, 8).translate(-14.5, h * 0.95, 0),
+          new THREE.SphereGeometry(4.2, 10, 8).translate(14.5, h * 0.95, 0),
+        );
+      } else if (ts.style === 'sensor') {
+        darkParts.push(
+          new THREE.CylinderGeometry(1.1, 1.8, 22.0, 8).translate(-7.5, h * 0.92 + 10.0, 0),
+          new THREE.CylinderGeometry(1.1, 1.8, 19.0, 8).translate(7.5, h * 0.92 + 8.5, 0),
+        );
+        lightParts.push(
+          new THREE.CylinderGeometry(7.2, 2.2, 4.6, 10).rotateX(0.65).translate(0, h * 0.94, 4.5),
+        );
+      } else if (ts.style === 'comms') {
+        darkParts.push(
+          new THREE.CylinderGeometry(0.9, 2.4, 26.0, 8).translate(0, h * 0.90 + 13.0, -2.0),
+          new THREE.BoxGeometry(18.0, 1.4, 1.4).translate(0, h * 0.90 + 18.0, -2.0),
+          new THREE.CylinderGeometry(0.7, 1.4, 18.0, 6).translate(-6.5, h * 0.90 + 9.0, 3.0),
+          new THREE.CylinderGeometry(0.7, 1.4, 18.0, 6).translate(6.5, h * 0.90 + 9.0, 3.0),
+        );
+      } else {
+        darkParts.push(
+          new THREE.CylinderGeometry(11.8, 11.8, 3.4, 12).translate(0, h * 0.93, 0),
+          new THREE.CylinderGeometry(10.6, 10.6, 3.2, 12).translate(0, h * 1.02, 0),
+        );
+        midParts.push(new THREE.CylinderGeometry(7.6, 8.8, 16.0, 10).translate(0, h * 0.96, 0));
+        litParts.push(new THREE.CylinderGeometry(8.2, 8.2, 2.2, 10).translate(0, h * 0.98, 0));
+      }
+
+      intactGrp.add(
+        new THREE.Mesh(mergeParts(darkParts), steelDark),
+        new THREE.Mesh(mergeParts(midParts), steelMid),
+        new THREE.Mesh(mergeParts(lightParts), steelLight),
+        new THREE.Mesh(mergeParts(litParts), towerLitMat),
       );
-      this.endorBatteryObjs.push(batObj);
+      exRoot.add(intactGrp);
+
+      const ruinGrp = new THREE.Group();
+      ruinGrp.name = `${ts.id}-ruin`;
+      ruinGrp.position.copy(localPos);
+      ruinGrp.visible = false;
+      const ruinGeoT = mergeParts([
+        new THREE.CylinderGeometry(13.5, 22.5, 13.0, 8).translate(0, 5.5, 0),
+        new THREE.BoxGeometry(6.5, 14.0, 5.2).rotateZ(0.28).rotateY(0.45).translate(-7.5, 11.5, 3.0),
+        new THREE.BoxGeometry(5.8, 16.0, 4.8).rotateX(-0.32).rotateY(-0.35).translate(6.8, 12.5, -2.5),
+        new THREE.CylinderGeometry(2.2, 4.5, 16.0, 6).rotateZ(-0.22).translate(1.5, 13.5, 1.5),
+      ]);
+      ruinGrp.add(new THREE.Mesh(ruinGeoT, steelChar));
+      exRoot.add(ruinGrp);
+
+      const towerIdx = ti;
+      const target: SpaceTarget = {
+        pos: worldPos.clone(),
+        vel: new THREE.Vector3(),
+        alive: true,
+        radius: 28,
+        name: ts.name,
+        isCapitalPart: true,
+        damage: (n: number) => this.damageEndorDeckTower(towerIdx, n, worldPos, false),
+      };
+
+      this.endorDeckTowers.push({
+        id: ts.id,
+        name: ts.name,
+        localPos,
+        worldPos,
+        height: h,
+        radius: 28,
+        hp: 240,
+        maxHp: 240,
+        alive: true,
+        hitByPlayerT: 0,
+        smokeT: 0,
+        smokeAcc: 0,
+        intactGroup: intactGrp,
+        ruinGroup: ruinGrp,
+        target,
+      });
     }
 
-    // 4. Twin Destructible Bridge Deflector Shield Generator Domes + Shielded Command Bridge (clean metallic domes, zero neon cages/spheres)
+    // 4. Twin High-Detail Destructible Bridge Deflector Shield Generator Domes + Shielded Command Bridge
     const domeSpecs: { id: string; name: string; side: -1 | 1 }[] = [
       { id: 'endor-shield-port', name: 'Port Bridge Shield Generator Dome', side: -1 },
       { id: 'endor-shield-stbd', name: 'Starboard Bridge Shield Generator Dome', side: 1 },
     ];
     for (let di = 0; di < domeSpecs.length; di++) {
       const ds = domeSpecs[di];
-      const domeLocal = new THREE.Vector3(ds.side * 5.4 * exScale, 28.0 * exScale, -194.2 * exScale);
+      const domeLocal = new THREE.Vector3(ds.side * 5.6 * exScale, 29.0 * exScale, -171.2 * exScale);
       const domeWorld = domeLocal.clone().add(exBase);
       const domeGrp = new THREE.Group();
       domeGrp.position.copy(domeLocal);
 
-      const stalk = new THREE.Mesh(new THREE.CylinderGeometry(6.5, 8.2, 24, 10), steelDark);
-      stalk.position.y = -16;
-      const domeSphere = new THREE.Mesh(new THREE.IcosahedronGeometry(17.5, 2), domeMetal);
-      domeGrp.add(stalk, domeSphere);
+      const domeMountGeo = mergeParts([
+        new THREE.CylinderGeometry(8.8, 11.4, 14.0, 8).translate(0, -21.0, 0),
+        new THREE.CylinderGeometry(6.8, 8.5, 16.0, 8).translate(0, -14.0, 0),
+        new THREE.BoxGeometry(3.2, 16.0, 17.5).translate(0, -15.0, 0),
+        new THREE.BoxGeometry(17.5, 3.2, 3.2).rotateZ(0.25).translate(0, -15.0, 0),
+      ]);
+      const mountMesh = new THREE.Mesh(domeMountGeo, steelDark);
+      const domeShellGeo = mergeParts([
+        new THREE.IcosahedronGeometry(18.0, 2),
+        new THREE.CylinderGeometry(19.6, 19.6, 3.6, 16),
+        new THREE.BoxGeometry(38.2, 3.0, 3.0),
+        new THREE.BoxGeometry(3.0, 3.0, 38.2),
+        new THREE.CylinderGeometry(2.6, 5.2, 11.0, 8).translate(0, 16.5, 0),
+      ]);
+      const domeSphere = new THREE.Mesh(domeShellGeo, domeMetal);
+      domeGrp.add(mountMesh, domeSphere);
       exRoot.add(domeGrp);
 
+      const domeRuinGrp = new THREE.Group();
+      domeRuinGrp.name = `${ds.id}-ruin`;
+      domeRuinGrp.position.copy(domeLocal);
+      domeRuinGrp.visible = false;
+      const domeRuinMesh = new THREE.Mesh(
+        mergeParts([
+          new THREE.CylinderGeometry(6.2, 10.8, 14.0, 8).translate(0, -16.5, 0),
+          new THREE.BoxGeometry(4.2, 11.0, 3.8).rotateZ(0.35).translate(-4.0, -9.5, 2.0),
+          new THREE.BoxGeometry(3.8, 10.0, 3.6).rotateX(-0.30).translate(4.5, -9.8, -1.8),
+        ]),
+        steelChar,
+      );
+      domeRuinGrp.add(domeRuinMesh);
+      exRoot.add(domeRuinGrp);
+      this.endorShieldDomeRuins.push(domeRuinGrp);
+
+      const domeIdx = di;
       const domeObj = this.createObjective(
         'endor_executor',
         ds.id,
@@ -23460,9 +24646,13 @@ export class StarshipAssaultMode {
         46,
         460,
         domeGrp,
-        [domeSphere],
+        [mountMesh, domeSphere],
         [],
         () => {
+          mountMesh.visible = false;
+          if (this.endorShieldDomeRuins[domeIdx]) {
+            this.endorShieldDomeRuins[domeIdx].visible = true;
+          }
           this.onEndorShieldDomeDestroyed();
         },
         'gcw',
@@ -23471,8 +24661,8 @@ export class StarshipAssaultMode {
       this.endorShieldDomeObjs.push(domeObj);
     }
 
-    // Executor Command Bridge target at exact measured ReflectiveGlass viewport (0, 23.1, -191.6) * exScale
-    const bridgeLocal = new THREE.Vector3(0, 23.1 * exScale, -191.6 * exScale);
+    // Executor Command Bridge target at exact measured ReflectiveGlass viewport (0, 23.8, -168.0) * exScale
+    const bridgeLocal = new THREE.Vector3(0, 23.8 * exScale, -168.0 * exScale);
     const bridgeWorld = bridgeLocal.clone().add(exBase);
     const bridgeGrp = new THREE.Group();
     bridgeGrp.position.copy(bridgeLocal);
@@ -23651,10 +24841,21 @@ export class StarshipAssaultMode {
     this.endorExecutorDeathT = 0;
     this.endorExecutorBlastAcc = 0;
     this.endorExecutorSmokeAcc = 0;
-    // Silence all remaining Executor turbolaser batteries as power fails across the 5.2 km hull!
+    // Silence & collapse all remaining Executor turbolaser batteries & deck towers as power fails!
     for (let i = 0; i < this.endorTurrets.length; i++) {
-      this.endorTurrets[i].alive = false;
-      this.endorTurrets[i].flashSprite.visible = false;
+      const t = this.endorTurrets[i];
+      t.alive = false;
+      t.target.alive = false;
+      t.flashSprite.visible = false;
+    }
+    for (let i = 0; i < this.endorDeckTowers.length; i++) {
+      const tw = this.endorDeckTowers[i];
+      if (tw.alive) {
+        tw.alive = false;
+        tw.target.alive = false;
+        tw.intactGroup.visible = false;
+        tw.ruinGroup.visible = true;
+      }
     }
     this.syncEndorTurretInstances();
     if (this.endorBridgeObj) {
@@ -23666,10 +24867,108 @@ export class StarshipAssaultMode {
     this.game.hud?.toast('EXECUTOR COMMAND BRIDGE SHATTERED - SUPER STAR DESTROYER GOING DOWN!', '#ffd84f');
   }
 
+  private damageEndorTurret(idx: number, dmg: number, hitPos: THREE.Vector3, byPlayer: boolean): void {
+    const t = this.endorTurrets[idx];
+    if (!t || !t.alive || this.endorExecutorDying) return;
+    if (byPlayer) t.hitByPlayerT = 4.0;
+    t.hp -= dmg;
+    if (t.hp <= 0) {
+      this.destroyEndorTurret(idx, byPlayer);
+    } else if (hitPos) {
+      this.game.fx.flash(hitPos, 0xffb848, 4.2, 0.12);
+    }
+  }
+
+  private destroyEndorTurret(idx: number, byPlayer: boolean): void {
+    const t = this.endorTurrets[idx];
+    if (!t || !t.alive) return;
+    t.alive = false;
+    t.hp = 0;
+    t.target.alive = false;
+    t.flashSprite.visible = false;
+    t.smokeT = 18.0;
+    t.smokeAcc = 0;
+    this.syncEndorTurretInstances();
+
+    const p = t.worldPos;
+    this.game.fx.explosion(p, 2.2);
+    this.game.fx.flash(p, 0xffc454, 18, 0.36);
+    this.game.fx.burst(p, 0x4cff72, 24, 22, { life: 0.72, gravity: 0, drag: 1.3 });
+    this.game.fx.burst(p, 0xff8028, 32, 24, { life: 0.95, gravity: 0, drag: 1.2 });
+    this.game.debris?.burst(p, 8, 1.4, 38);
+    this.extAudio.spaceExplosion ? this.extAudio.spaceExplosion(1.1, p) : this.game.audio.explosion(p);
+    if (byPlayer) {
+      this.playerObjectivesDestroyed++;
+      this.ensurePlayerShipStat(this.playerVariant).objectivesDestroyed++;
+    }
+
+    let remInSector = 0;
+    for (let i = 0; i < this.endorTurrets.length; i++) {
+      const other = this.endorTurrets[i];
+      if (other.clusterIdx === t.clusterIdx && other.alive) remInSector++;
+    }
+    if (remInSector === 0) {
+      this.deductTicket('empire', 1);
+      this.checkVictory();
+      const sectorToasts = [
+        'EXECUTOR BOW TURBOLASER BATTERY SILENCED!',
+        'EXECUTOR PORT FLANK BATTERY SILENCED!',
+        'EXECUTOR STARBOARD FLANK BATTERY SILENCED!',
+        'EXECUTOR CITYSCAPE SPINE BATTERY SILENCED!',
+      ];
+      this.game.hud?.toast(sectorToasts[t.clusterIdx] ?? 'EXECUTOR BATTERY SILENCED!', '#ffd84f');
+    }
+    this.rebuildTargets();
+  }
+
+  private damageEndorDeckTower(idx: number, dmg: number, hitPos: THREE.Vector3, byPlayer: boolean): void {
+    const tw = this.endorDeckTowers[idx];
+    if (!tw || !tw.alive || this.endorExecutorDying) return;
+    if (byPlayer) tw.hitByPlayerT = 4.5;
+    tw.hp -= dmg;
+    if (tw.hp <= 0) {
+      this.destroyEndorDeckTower(idx, byPlayer);
+    } else if (hitPos) {
+      this.game.fx.flash(hitPos, 0xffc450, 6.0, 0.16);
+    }
+  }
+
+  private destroyEndorDeckTower(idx: number, byPlayer: boolean): void {
+    const tw = this.endorDeckTowers[idx];
+    if (!tw || !tw.alive) return;
+    tw.alive = false;
+    tw.hp = 0;
+    tw.target.alive = false;
+    tw.intactGroup.visible = false;
+    tw.ruinGroup.visible = true;
+    tw.smokeT = 24.0;
+    tw.smokeAcc = 0;
+
+    const p = tw.worldPos;
+    this.game.fx.explosion(p, 3.8);
+    this.game.fx.flash(p, 0xffd068, 34, 0.6);
+    this.game.fx.burst(p, 0xff7824, 68, 36, { life: 1.3, gravity: 0, drag: 1.15 });
+    this.game.fx.burst(p, 0x78e8ff, 30, 26, { life: 0.85, gravity: 0, drag: 1.5 });
+    this.game.debris?.burst(p, 14, 2.2, 56);
+    _v6.set(p.x, p.y + tw.height * 0.36, p.z);
+    this.game.fx.explosion(_v6, 2.8);
+    this.extAudio.spaceExplosion ? this.extAudio.spaceExplosion(2.0, p) : this.game.audio.explosion(p);
+    if (byPlayer) {
+      this.game.input?.rumble(300, 0.62, 0.84);
+      this.playerObjectivesDestroyed++;
+      this.ensurePlayerShipStat(this.playerVariant).objectivesDestroyed++;
+    }
+    this.deductTicket('empire', 1);
+    this.checkVictory();
+    this.game.hud?.toast(`${tw.name.toUpperCase()} DESTROYED!`, '#ffd84f');
+    this.rebuildTargets();
+  }
+
   private syncEndorTurretInstances(): void {
     const baseInst = this.endorTurretBaseInst;
     const headInst = this.endorTurretHeadInst;
     const barrelInst = this.endorTurretBarrelInst;
+    const ruinInst = this.endorTurretRuinInst;
     if (!baseInst || !headInst || !barrelInst) return;
 
     for (let i = 0; i < this.endorTurrets.length; i++) {
@@ -23680,7 +24979,7 @@ export class StarshipAssaultMode {
       _m4.compose(t.localPos, _q1, _wA);
       baseInst.setMatrixAt(i, _m4);
 
-      _wB.set(t.localPos.x, t.localPos.y + 2.8, t.localPos.z);
+      _wB.set(t.localPos.x, t.localPos.y + 11.4, t.localPos.z);
       _q1.setFromAxisAngle(_upAxis, t.yaw);
       _m4.compose(_wB, _q1, _wA);
       headInst.setMatrixAt(i, _m4);
@@ -23689,10 +24988,19 @@ export class StarshipAssaultMode {
       _q1.multiply(_q2);
       _m4.compose(_wB, _q1, _wA);
       barrelInst.setMatrixAt(i, _m4);
+
+      if (ruinInst) {
+        const rsc = t.alive ? 0.001 : 1;
+        _wA.set(rsc, rsc, rsc);
+        _q1.identity();
+        _m4.compose(t.localPos, _q1, _wA);
+        ruinInst.setMatrixAt(i, _m4);
+      }
     }
     baseInst.instanceMatrix.needsUpdate = true;
     headInst.instanceMatrix.needsUpdate = true;
     barrelInst.instanceMatrix.needsUpdate = true;
+    if (ruinInst) ruinInst.instanceMatrix.needsUpdate = true;
   }
 
   private syncEndorDsBeamTransform(camPos: THREE.Vector3): void {
@@ -24066,14 +25374,41 @@ export class StarshipAssaultMode {
       return;
     }
 
-    // 4. 36 Actively Tracking & Firing Green Imperial Turbolaser Turrets along the 5.2 km Executor Hull
+    // 3b. Smoke & lingering ember trails rising from destroyed towers & turbolaser emplacements
+    for (let i = 0; i < this.endorDeckTowers.length; i++) {
+      const tw = this.endorDeckTowers[i];
+      if (tw.alive || tw.smokeT <= 0) continue;
+      tw.smokeT = Math.max(0, tw.smokeT - dt);
+      tw.smokeAcc += dt;
+      if (tw.smokeAcc >= 0.24) {
+        tw.smokeAcc = 0;
+        _v1.set(tw.localPos.x, tw.localPos.y + 12.0, tw.localPos.z).add(this.endorExecutorBasePos);
+        this.game.fx.burst(_v1, 0x2a2420, 6, 12, { life: 1.8, gravity: 0, up: 8, drag: 0.9 });
+        if (this.rnd() < 0.45) {
+          this.game.fx.burst(_v1, 0xff7024, 4, 10, { life: 0.75, gravity: 0, up: 6, drag: 1.4 });
+        }
+      }
+    }
+
+    // 4. 48 Actively Tracking & Firing Green Imperial Turbolaser Turrets along the 5.2 km Executor Hull
     this.endorTurboAudioCD = Math.max(0, this.endorTurboAudioCD - dt);
     const playerIsRebel = this.playerFaction === 'alliance' && playerShip?.state === 'flying';
     let turretPoseChanged = false;
 
     for (let i = 0; i < this.endorTurrets.length; i++) {
       const t = this.endorTurrets[i];
-      if (!t.alive) continue;
+      if (!t.alive) {
+        if (t.smokeT > 0) {
+          t.smokeT = Math.max(0, t.smokeT - dt);
+          t.smokeAcc += dt;
+          if (t.smokeAcc >= 0.34) {
+            t.smokeAcc = 0;
+            _v1.set(t.localPos.x, t.localPos.y + 3.5, t.localPos.z).add(this.endorExecutorBasePos);
+            this.game.fx.burst(_v1, 0x2b2522, 4, 8, { life: 1.4, gravity: 0, up: 6, drag: 1.0 });
+          }
+        }
+        continue;
+      }
 
       if (t.flashT > 0) {
         t.flashT -= dt;
@@ -24087,9 +25422,8 @@ export class StarshipAssaultMode {
 
       t.fireCD = (this.game.isMobileGraphics ? 1.55 : 0.92) + this.rnd() * 0.95;
 
-      // World position of this turret emplacement
-      _v1.copy(t.localPos).add(this.endorExecutorBasePos);
-      _v1.y += 3.2;
+      // World position of this turret head swivel pivot
+      _v1.set(t.localPos.x, t.localPos.y + 11.4, t.localPos.z).add(this.endorExecutorBasePos);
 
       // Pick nearest Rebel starfighter (or player Rebel ship, or Rebel cruiser fallback)
       let hasTarget = false;
@@ -24140,13 +25474,17 @@ export class StarshipAssaultMode {
       // Muzzle flash sprite right at barrel tip (ZERO dynamic lights!)
       const cosP = Math.cos(t.pitch);
       _wD.set(Math.sin(t.yaw) * cosP, Math.sin(t.pitch), Math.cos(t.yaw) * cosP);
-      t.flashSprite.position.copy(t.localPos).add(_wC.set(_wD.x * 11.0, 3.2 + _wD.y * 11.0, _wD.z * 11.0));
+      t.flashSprite.position.set(
+        t.localPos.x + _wD.x * 17.4,
+        t.localPos.y + 11.4 + _wD.y * 17.4,
+        t.localPos.z + _wD.z * 17.4,
+      );
       t.flashSprite.visible = true;
       t.flashT = 0.095;
 
       const boltSpd = 690;
       _v3.divideScalar(dist).multiplyScalar(boltSpd);
-      _v5.copy(_v1).addScaledVector(_wD, 11.0);
+      _v5.copy(_v1).addScaledVector(_wD, 17.4);
       // Heavy emerald-green Imperial turbolaser bolt (0x42ff66)
       this.spawnVisualBolt(_v5, _v3, 'empire', true, 5, 0x42ff66, Math.min(3.4, dist / boltSpd), 38, 4.4);
 
@@ -24745,6 +26083,10 @@ export class StarshipAssaultMode {
     };
     allianceSpecs = enforceCanonSpecs('alliance', allianceSpecs);
     empireSpecs = enforceCanonSpecs('empire', empireSpecs);
+    if (this.game.isUltraLowGraphics) {
+      allianceSpecs = allianceSpecs.slice(0, 4);
+      empireSpecs = empireSpecs.slice(0, 4);
+    }
 
     this.squads = [];
     const addSquadron = (faction: AssaultFaction, specs: FighterSpec[]) => {
@@ -25095,11 +26437,13 @@ export class StarshipAssaultMode {
           ]
         : [
             { variant: asShipVariant('delta7'), faction: 'alliance', role: 'fighter', name: 'Delta-7 Aethersprite', hp: 74, spd: 122, turn: 3.95, radius: 5.8 },
+            { variant: asShipVariant('delta7b'), faction: 'alliance', role: 'fighter', name: "Anakin's Delta-7B", hp: 78, spd: 125, turn: 4.05, radius: 5.8 },
             { variant: asShipVariant('eta2_anakin'), faction: 'alliance', role: 'fighter', name: "Anakin's Eta-2", hp: 76, spd: 128, turn: 4.15, radius: 5.6 },
             { variant: asShipVariant('eta2_obiwan'), faction: 'alliance', role: 'fighter', name: "Obi-Wan's Eta-2", hp: 80, spd: 124, turn: 4.05, radius: 5.6 },
             { variant: asShipVariant('eta2_ahsoka'), faction: 'alliance', role: 'fighter', name: "Ahsoka's Eta-2", hp: 76, spd: 127, turn: 4.15, radius: 5.6 },
             { variant: asShipVariant('eta2_mustafar'), faction: 'alliance', role: 'fighter', name: "Anakin's Green Eta-2", hp: 78, spd: 128, turn: 4.15, radius: 5.6 },
             { variant: asShipVariant('eta2_utapau'), faction: 'alliance', role: 'fighter', name: "Obi-Wan's Blue Eta-2", hp: 80, spd: 124, turn: 4.05, radius: 5.6 },
+            { variant: asShipVariant('eta2_yoda'), faction: 'alliance', role: 'fighter', name: "Yoda's Eta-2", hp: 82, spd: 127, turn: 4.25, radius: 5.0 },
             { variant: asShipVariant('firespray'), faction: 'empire', role: 'bomber', name: "Jango Fett's Firespray", hp: 118, spd: 86, turn: 2.45, radius: 7.8 },
           ];
 
@@ -25174,6 +26518,7 @@ export class StarshipAssaultMode {
   }
 
   private desiredSquadronPerSide(): number {
+    if (this.game.isUltraLowGraphics) return 4;
     const basePerSide =
       this.mapId === 'coruscant' || this.mapId === 'scarif' || this.mapId === 'naboo' || this.mapId === 'lucrehulk_dock' || this.mapId === 'endor_executor'
         ? FIGHTER_POOL_SIZE / 2
@@ -25186,9 +26531,11 @@ export class StarshipAssaultMode {
   onGraphicsTierChanged(rebuildModels: boolean): void {
     if (!this.fightersBuilt) return;
     const wantLite = this.game.isMobileGraphics;
-    if (rebuildModels || this.fightersMobileLite !== wantLite) {
+    const wantUltra = this.game.isUltraLowGraphics;
+    if (rebuildModels || this.fightersMobileLite !== wantLite || this.fightersUltraLow !== wantUltra) {
       this.buildFighterPool();
       this.fightersMobileLite = wantLite;
+      this.fightersUltraLow = wantUltra;
       if (this.active) {
         this.spawnAllFighters();
         this.rebuildTargets();
@@ -26107,6 +27454,7 @@ export class StarshipAssaultMode {
       v === 'tie_phantom' ||
       v === 'vwing' ||
       v === 'delta7' ||
+      v === 'delta7b' ||
       v.startsWith('eta2_') ||
       v === 'tridroid' ||
       v === 'nantex' ||
@@ -26710,12 +28058,14 @@ export class StarshipAssaultMode {
 
           const isJediInterceptor =
             f.variant === 'delta7' ||
+            f.variant === 'delta7b' ||
             f.variant === 'eta2_anakin' ||
             f.variant === 'eta2_obiwan' ||
             f.variant === 'eta2_ahsoka' ||
             f.variant === 'eta2_mace' ||
             f.variant === 'eta2_mustafar' ||
-            f.variant === 'eta2_utapau';
+            f.variant === 'eta2_utapau' ||
+            f.variant === 'eta2_yoda';
           const bCol = f.variant === 'eta2_mace'
             ? 0xb44fff
             : isJediInterceptor

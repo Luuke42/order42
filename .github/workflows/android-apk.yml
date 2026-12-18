@@ -29,16 +29,16 @@ jobs:
           node-version: 22
           cache: npm
 
-      - name: Compute deterministic SemVer from Git commit count
+      - name: Compute unified SemVer from package.json & Git commit count
         id: ver
         run: |
-          BASE_MM=$(node -p "require('./package.json').version.split('.').slice(0,2).join('.')")
+          CLEAN_VER=$(node -p "require('./package.json').version.trim().replace(/^v/i, '').replace(/[a-z]+$/i, '')")
           COMMIT_COUNT=$(git rev-list --count HEAD)
-          TAG="v${BASE_MM}.${COMMIT_COUNT}"
+          TAG="v${CLEAN_VER}"
           if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
             TAG="${{ github.ref_name }}"
+            CLEAN_VER=$(echo "${TAG}" | sed -E 's/^[vV]//; s/[a-zA-Z]+$//')
           fi
-          CLEAN_VER="${TAG#v}"
           echo "version=${CLEAN_VER}" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "code=${COMMIT_COUNT}" >> "$GITHUB_OUTPUT"
@@ -46,6 +46,7 @@ jobs:
       - name: Install dependencies & build stamped web bundle
         env:
           VITE_APP_VERSION: ${{ steps.ver.outputs.version }}
+          VITE_PLATFORM: android
         run: |
           npm ci --no-audit --no-fund || npm install --no-audit --no-fund
           npm run build
@@ -124,6 +125,8 @@ jobs:
           {
             "name": "Escape Order 42",
             "version": "${{ steps.ver.outputs.version }}",
+            "displayVersion": "v${{ steps.ver.outputs.version }}a",
+            "platform": "android",
             "tag": "${{ steps.ver.outputs.tag }}",
             "versionCode": ${{ steps.ver.outputs.code }},
             "apk": "Escape-Order-42.apk",
@@ -145,7 +148,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.ver.outputs.tag }}
         run: |
-          NOTES="Automated release for Escape Order 42 (${TAG}). Both Android (Escape-Order-42.apk) and Windows PC (Escape-Order-42.exe / Escape-Order-42-Setup.exe) update automatically inside the main menu."
+          NOTES="Automated release for Escape Order 42 (${TAG} -- Android ${TAG}a, PC ${TAG}p, Web ${TAG}w). Both Android (Escape-Order-42.apk) and Windows PC (Escape-Order-42.exe / Escape-Order-42-Setup.exe) update automatically inside the main menu."
           FILES=(
             "release-out/Escape-Order-42.apk"
             "release-out/Escape-Order-42-${TAG}.apk"

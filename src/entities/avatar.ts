@@ -135,6 +135,7 @@ export class Avatar {
       R: [B('DEF-thigh.R'), B('DEF-shin.R'), B('DEF-foot.R')],
     };
     this.proceduralBoneList = [
+      this.hips,
       ...this.spine,
       this.head,
       ...this.arm.L, ...this.arm.R,
@@ -301,35 +302,38 @@ export class Avatar {
     localFwd = 1,
     localRight = 0,
     dt = 0.016,
+    crouching = false,
   ) {
-    const k = dt > 0 ? 1 - Math.exp(-12 * dt) : 1;
+    const k = dt > 0 ? 1 - Math.exp(-9.5 * dt) : 1;
     let wantLeanX = 0;
     let wantLeanZ = 0;
     if (swimming) {
-      this.play(speed > 0.5 ? 'Swim_Fwd_Loop' : 'Swim_Idle_Loop', 0.25);
+      this.play(speed > 0.5 ? 'Swim_Fwd_Loop' : 'Swim_Idle_Loop', 0.28);
     } else if (!grounded) {
-      this.play(vy > 1.5 ? 'Jump_Start' : 'Jump_Loop', 0.14);
+      this.play(vy > 1.5 ? 'Jump_Start' : 'Jump_Loop', 0.16);
+    } else if (crouching && this.has('Crouch_Idle_Loop')) {
+      const hasWalk = speed > 0.35 && this.has('Crouch_Fwd_Loop');
+      this.play(hasWalk ? 'Crouch_Fwd_Loop' : 'Crouch_Idle_Loop', 0.22, hasWalk ? Math.max(0.60, speed / 2.2) : 0.85);
+      wantLeanX = hasWalk ? THREE.MathUtils.clamp(localFwd * 0.05, -0.05, 0.06) : 0.03;
     } else if (speed < 0.25) {
-      // Use stable Idle_Loop when blocking so the torso stays planted firmly in guard (no swaying/spinning!)
+      // Poised, calm breathing guard when standing still (zero hurried jitter)
       const idleClip = !blocking && armed && this.has('Sword_Idle') ? 'Sword_Idle' : 'Idle_Loop';
-      this.play(idleClip, 0.16, blocking ? 0.45 : 1);
-    } else if (armed && speed < 6.2) {
+      this.play(idleClip, 0.24, blocking ? 0.38 : 0.72);
+    } else if (armed && speed < 5.6) {
       // Directional combat footwork when lightsaber is ignited
       const back = localFwd < -0.35;
-      const clip = speed < 3.1 ? 'Walk_Loop' : 'Jog_Fwd_Loop';
-      const rate = Math.max(0.65, speed / (speed < 3.1 ? 1.7 : 4.1));
-      // Reverse stride playback smoothly when backpedaling in a duel!
-      this.play(clip, 0.14, back ? -rate : rate);
-      // Athletic combat strafe lean (tilt slightly into movement direction)
+      const clip = speed < 2.8 ? 'Walk_Loop' : 'Jog_Fwd_Loop';
+      const rate = Math.max(0.55, speed / (speed < 2.8 ? 2.05 : 4.45));
+      this.play(clip, 0.20, back ? -rate : rate);
       wantLeanX = THREE.MathUtils.clamp(localFwd * 0.08, -0.09, 0.11);
       wantLeanZ = THREE.MathUtils.clamp(-localRight * 0.10, -0.12, 0.12);
-    } else if (speed < 2.8) {
-      this.play('Walk_Loop', 0.18, Math.max(0.55, speed / 1.55));
-    } else if (speed < 6.4) {
-      this.play('Jog_Fwd_Loop', 0.16, Math.max(0.75, speed / 4.0));
-      wantLeanX = 0.04;
+    } else if (speed < 2.6) {
+      this.play('Walk_Loop', 0.22, Math.max(0.52, speed / 1.95));
+    } else if (speed < 5.6) {
+      this.play('Jog_Fwd_Loop', 0.20, Math.max(0.68, speed / 4.45));
+      wantLeanX = 0.045;
     } else {
-      this.play('Sprint_Loop', 0.15, Math.max(0.85, speed / 6.8));
+      this.play('Sprint_Loop', 0.18, Math.max(0.78, speed / 7.1));
       wantLeanX = 0.085;
     }
 
@@ -450,6 +454,39 @@ export class Avatar {
       _pqInv.copy(_pq).invert();
       _qLocal.copy(_pqInv).multiply(_qW).multiply(_pq);
       s.quaternion.premultiply(_qLocal);
+    }
+    this.root.updateMatrixWorld(true);
+  }
+
+  /** Segmented Ghost-of-Tsushima kinetic chain: pelvis initiates turn, spine & shoulders whip sequentially. */
+  twistSegmented(hipYaw: number, chestYaw: number, pitch = 0, roll = 0) {
+    if (Math.abs(hipYaw) + Math.abs(chestYaw) + Math.abs(pitch) + Math.abs(roll) < 1e-4) return;
+    this.root.getWorldQuaternion(_qRoot);
+    _qRootInv.copy(_qRoot).invert();
+    if (Math.abs(hipYaw) + Math.abs(roll) > 1e-4 && this.hips.parent) {
+      _eul.set(pitch * 0.14, hipYaw, roll * 0.22, 'YXZ');
+      _qDq.setFromEuler(_eul);
+      _qW.copy(_qRoot).multiply(_qDq).multiply(_qRootInv);
+      this.hips.parent.getWorldQuaternion(_pq);
+      _pqInv.copy(_pq).invert();
+      _qLocal.copy(_pqInv).multiply(_qW).multiply(_pq);
+      this.hips.quaternion.premultiply(_qLocal);
+      this.hips.updateMatrixWorld(true);
+    }
+    const wPitch = pitch * 0.86;
+    const wRoll = roll * 0.78;
+    const n = this.spine.length;
+    for (let i = 0; i < n; i++) {
+      const f = i === 0 ? 0.24 : i === 1 ? 0.36 : 0.40;
+      const s = this.spine[i];
+      _eul.set(wPitch * f, chestYaw * f, wRoll * f, 'YXZ');
+      _qDq.setFromEuler(_eul);
+      _qW.copy(_qRoot).multiply(_qDq).multiply(_qRootInv);
+      s.parent!.getWorldQuaternion(_pq);
+      _pqInv.copy(_pq).invert();
+      _qLocal.copy(_pqInv).multiply(_qW).multiply(_pq);
+      s.quaternion.premultiply(_qLocal);
+      s.updateMatrixWorld(true);
     }
     this.root.updateMatrixWorld(true);
   }

@@ -25,6 +25,8 @@ import {
 } from '../entities/vehicleRig';
 import { HullDebrisField } from '../fx/spaceFx';
 import { getTerrainPhotoUniform } from '../world/terrainTextures';
+import { applyPbrSurface } from '../world/pbrMaterials';
+import { cloneEnvKit, preloadEnvKitsForMap } from '../world/envPhotogrammetry';
 
 export interface NonnahObjective {
   stage: number;
@@ -531,6 +533,35 @@ export class NonnahMission {
     this.game.hyperspace?.trigger(1.02, 0.72);
   }
 
+  ensurePendingEnvAttached(): void {
+    if (!this.built || this.group.userData.envPhotoAttached) return;
+    const mob = this.game.input.isMobile || this.game.isMobileGraphics;
+    const check = cloneEnvKit('alpine_glarus', 'nonnah_moss', mob);
+    if (!check) return;
+    this.group.userData.envPhotoAttached = true;
+
+    const grp = new THREE.Group();
+    grp.name = 'nonnah-env-photogrammetry';
+    const rnd = mulberry32(44109);
+    let firstUsed = false;
+    for (let i = 0; i < 18; i++) {
+      const side = i % 2 === 0 ? 1 : -1;
+      const x = side * (220 + rnd() * 340);
+      const z = -1700 + (i / 17) * 3000 + (rnd() - 0.5) * 160;
+      const y = choraxHeightAt(x, z);
+      if (y < WATER_Y + 2.5) continue;
+      const crag = firstUsed ? cloneEnvKit('alpine_glarus', 'nonnah_moss', mob) : check;
+      firstUsed = true;
+      if (!crag) continue;
+      const sc = 0.8 + rnd() * 0.9;
+      crag.scale.setScalar(sc);
+      crag.position.set(x, y - 2.2 * sc, z);
+      crag.rotation.y = rnd() * Math.PI * 2;
+      grp.add(crag);
+    }
+    this.group.add(grp);
+  }
+
   enter(shipVariant: ShipVariant = 'starfighter'): void {
     if (this.game.order66?.active) this.game.order66.exit();
     if (this.game.assault?.active) this.game.assault.exit();
@@ -539,11 +570,15 @@ export class NonnahMission {
     if (this.game.podrace?.active) this.game.podrace.exit();
 
     void preloadFotgForMap('nonnah', this.game.isMobileGraphics);
+    void preloadEnvKitsForMap('nonnah', this.game.isMobileGraphics).then(() => {
+      if (this.active) this.ensurePendingEnvAttached();
+    });
 
     if (!this.built) {
       this.buildWorld();
       this.built = true;
     }
+    this.ensurePendingEnvAttached();
 
     if (!this.savedSceneBeforeRender) {
       this.savedSceneBeforeRender = this.game.scene.onBeforeRender;
@@ -1052,12 +1087,12 @@ export class NonnahMission {
     const treeCount = mob ? 300 : 620;
     const trunkInst = new THREE.InstancedMesh(
       new THREE.CylinderGeometry(0.55, 0.95, 7.2, 5),
-      new THREE.MeshStandardMaterial({ color: 0x2a2018, roughness: 0.95 }),
+      applyPbrSurface(new THREE.MeshStandardMaterial({ color: 0x2a2018, roughness: 0.95 }), 'weatheredTimber'),
       treeCount,
     );
     const crownInst = new THREE.InstancedMesh(
       new THREE.ConeGeometry(4.8, 16.5, 6),
-      new THREE.MeshStandardMaterial({ color: 0x1a2d22, roughness: 0.88 }),
+      applyPbrSurface(new THREE.MeshStandardMaterial({ color: 0x1a2d22, roughness: 0.88 }), 'canvasWeave'),
       treeCount,
     );
     const m4 = new THREE.Matrix4();
@@ -1088,9 +1123,21 @@ export class NonnahMission {
     this.group.add(trunkInst, crownInst);
 
     // 5. Detailed Battlefront II Imperial Listening Outposts, Hangar Pads & Beacon Towers + Rebel Staging Beacon
-    const bunkerMat = new THREE.MeshStandardMaterial({ color: 0x4b555f, roughness: 0.44, metalness: 0.64 });
-    const bunkerDark = new THREE.MeshStandardMaterial({ color: 0x1e242c, roughness: 0.42, metalness: 0.76 });
-    const concreteMat = new THREE.MeshStandardMaterial({ color: 0x353c42, roughness: 0.82, metalness: 0.16 });
+    const bunkerMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0x4b555f, roughness: 0.44, metalness: 0.64 }),
+      'imperialSteel',
+      { repeatX: 2, repeatY: 2 },
+    );
+    const bunkerDark = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0x1e242c, roughness: 0.42, metalness: 0.76 }),
+      'imperialDarkSteel',
+      { repeatX: 2, repeatY: 2 },
+    );
+    const concreteMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0x353c42, roughness: 0.82, metalness: 0.16 }),
+      'ferrocrete',
+      { repeatX: 3, repeatY: 3 },
+    );
     const beaconRed = new THREE.MeshBasicMaterial({ color: 0xff3b2c });
     const beaconCyan = new THREE.MeshBasicMaterial({ color: 0x5ceeff });
     const slitAmber = new THREE.MeshBasicMaterial({ color: 0xffaa44 });
@@ -1920,7 +1967,10 @@ export class NonnahMission {
       // Iconic Rogue Squadron Imperial AT-PT Assault Walker (atpt.glb GPU rig scaled 2.65x for aerial readability)
       const fbAtPt = new THREE.Mesh(
         new THREE.BoxGeometry(3.4, 7.2, 4.4),
-        new THREE.MeshStandardMaterial({ color: 0x76828e, roughness: 0.55, metalness: 0.45 }),
+        applyPbrSurface(
+          new THREE.MeshStandardMaterial({ color: 0x76828e, roughness: 0.55, metalness: 0.45 }),
+          'imperialSteel',
+        ),
       );
       fbAtPt.position.y = 4.5;
       g.add(fbAtPt);
@@ -1943,16 +1993,16 @@ export class NonnahMission {
     } else {
       const base = new THREE.Mesh(
         new THREE.CylinderGeometry(4.2, 5.6, 5.2, 8),
-        new THREE.MeshStandardMaterial({ color: 0x525a64, roughness: 0.6, metalness: 0.5 }),
+        applyPbrSurface(new THREE.MeshStandardMaterial({ color: 0x525a64, roughness: 0.6, metalness: 0.5 }), 'imperialDarkSteel'),
       );
       const dome = new THREE.Mesh(
         new THREE.SphereGeometry(3.4, 10, 8),
-        new THREE.MeshStandardMaterial({ color: 0x76828e, roughness: 0.45, metalness: 0.55 }),
+        applyPbrSurface(new THREE.MeshStandardMaterial({ color: 0x76828e, roughness: 0.45, metalness: 0.55 }), 'imperialSteel'),
       );
       dome.position.y = 3.0;
       const barrel = new THREE.Mesh(
         new THREE.CylinderGeometry(0.55, 0.65, 6.4, 6).rotateX(Math.PI / 2),
-        new THREE.MeshStandardMaterial({ color: 0x20262e, metalness: 0.8, roughness: 0.3 }),
+        applyPbrSurface(new THREE.MeshStandardMaterial({ color: 0x20262e, metalness: 0.8, roughness: 0.3 }), 'imperialDarkSteel'),
       );
       barrel.position.set(0, 3.4, 3.4);
       g.add(base, dome, barrel);

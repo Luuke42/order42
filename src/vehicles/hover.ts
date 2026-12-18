@@ -16,6 +16,8 @@ import {
 } from '../missions/tythonSphere';
 import { TRACK_WIDTH } from '../world/layout';
 import { fmt } from './car';
+import { clonePodracerParts } from '../entities/podracerModels';
+import { applyPbrSurface } from '../world/pbrMaterials';
 
 export interface HoverCraft {
   readonly kind: 'speeder' | 'podracer';
@@ -1530,7 +1532,7 @@ const PODRACER_CFG: HoverConfig = {
   frontProbeRadius: 2.1,
 };
 
-export type PodracerId = 'anakin' | 'sebulba' | 'gasgano' | 'mars_guo' | 'quadinaros' | 'mawhonic';
+export type PodracerId = 'anakin' | 'sebulba' | 'gasgano' | 'bumpy' | 'quadinaros' | 'teemto';
 
 export interface PodracerSpec {
   id: PodracerId;
@@ -1700,24 +1702,24 @@ export const PODRACER_ROSTER: PodracerSpec[] = [
     aiCornerGripG: 80,
   },
   {
-    id: 'mars_guo',
-    pilotName: 'Mars Guo',
-    craftName: 'Plug-2 Behemoth',
-    displayName: 'Mars Guo - Plug-2 Behemoth',
-    shortPilot: 'MARS GUO',
-    role: 'Long-Burn Afterburner',
-    accent: '#ff5e6c',
+    id: 'bumpy',
+    pilotName: 'Ark "Bumpy" Roose',
+    craftName: 'Plug-8G 927 Cluster',
+    displayName: 'Bumpy Roose - Plug-8G 927',
+    shortPilot: 'BUMPY',
+    role: 'Cluster-Turbine Brawler',
+    accent: '#ff8a48',
     stats: { speed: 92, handling: 70, stability: 76, boost: 94 },
-    primaryHex: 0xb52a30,
-    secondaryHex: 0xb0bac6,
-    binderHex: 0xe264ff,
-    plumeHex: 0xff7430,
-    nacelleSpan: 1.96,
-    nacelleScale: [1.12, 1.12, 1.20],
+    primaryHex: 0x3b6064,
+    secondaryHex: 0xd96b27,
+    binderHex: 0xd84cff,
+    plumeHex: 0xff8c38,
+    nacelleSpan: 2.16,
+    nacelleScale: [1.0, 1.0, 1.0],
     splitX: false,
     quadEngines: false,
     ramHorns: false,
-    sidePods: true,
+    sidePods: false,
     normalTopSpeed: 84.5,
     boostTopSpeed: 135.0,
     normalAccel: 46.0,
@@ -1780,44 +1782,44 @@ export const PODRACER_ROSTER: PodracerSpec[] = [
     aiCornerGripG: 69,
   },
   {
-    id: 'mawhonic',
-    pilotName: 'Mawhonic',
-    craftName: 'GPE-3130 Juggernaut',
-    displayName: 'Mawhonic - GPE-3130',
-    shortPilot: 'MAWHONIC',
-    role: 'Armored Apex Stabilizer',
-    accent: '#b98eff',
-    stats: { speed: 86, handling: 85, stability: 94, boost: 78 },
-    primaryHex: 0x5f38a4,
-    secondaryHex: 0xbac6d4,
-    binderHex: 0x62f0ff,
-    plumeHex: 0xff8a36,
-    nacelleSpan: 1.84,
-    nacelleScale: [1.08, 0.96, 1.10],
+    id: 'teemto',
+    pilotName: 'Teemto Pagalies',
+    craftName: 'IPG-X1131 Longtail',
+    displayName: 'Teemto Pagalies - IPG-X1131',
+    shortPilot: 'TEEMTO',
+    role: 'Gyro-Ring Precision Racer',
+    accent: '#6ae4ff',
+    stats: { speed: 86, handling: 88, stability: 92, boost: 80 },
+    primaryHex: 0x3b4858,
+    secondaryHex: 0xc29e4a,
+    binderHex: 0xd458ff,
+    plumeHex: 0x58dcff,
+    nacelleSpan: 1.72,
+    nacelleScale: [1.0, 1.0, 1.0],
     splitX: false,
     quadEngines: false,
-    ramHorns: true,
-    sidePods: true,
-    normalTopSpeed: 82.5,
-    boostTopSpeed: 127.5,
-    normalAccel: 49.0,
-    boostAccel: 140.0,
-    brakeDecel: 85.0,
-    baseTurnRate: 2.42,
-    turnTaperSpeed: 58.0,
-    steerResponse: 14.8,
-    carveTurnMult: 1.80,
+    ramHorns: false,
+    sidePods: false,
+    normalTopSpeed: 82.8,
+    boostTopSpeed: 128.0,
+    normalAccel: 49.2,
+    boostAccel: 141.0,
+    brakeDecel: 85.5,
+    baseTurnRate: 2.46,
+    turnTaperSpeed: 58.5,
+    steerResponse: 15.2,
+    carveTurnMult: 1.82,
     latGrip: 12.8,
     carveLatGrip: 4.0,
-    boostDrain: 24.5,
-    boostRegen: 37.0,
-    heatRise: 0.32,
-    heatCool: 0.50,
-    damageTakenMult: 0.62,
-    ramDamageMult: 1.30,
-    knockbackMult: 0.68,
-    aiBasePace: 82.8,
-    aiCornerGripG: 76,
+    boostDrain: 24.0,
+    boostRegen: 37.5,
+    heatRise: 0.31,
+    heatCool: 0.51,
+    damageTakenMult: 0.68,
+    ramDamageMult: 1.24,
+    knockbackMult: 0.72,
+    aiBasePace: 83.1,
+    aiCornerGripG: 77,
   },
 ];
 
@@ -2001,9 +2003,12 @@ export class Podracer extends HoverBase {
   private readonly plasmaOuterMat: THREE.MeshBasicMaterial;
   private readonly plasmaCyanMat: THREE.MeshBasicMaterial;
   private readonly plasmaCoreMat: THREE.MeshBasicMaterial;
-  private readonly turbineHeatMat: THREE.MeshStandardMaterial;
+  private turbineHeatMat: THREE.MeshStandardMaterial;
   private readonly heatGaugeMat: THREE.MeshStandardMaterial;
   private fanAngle = 0;
+  private appliedGlbVariant: PodracerId | null = null;
+  private procHullHidden: THREE.Object3D[] = [];
+  private glbSkinMounts: THREE.Object3D[] = [];
 
   // Episode I: Racer mouse steering / sideways tilt, overheat fire & destruction state
   private mouseSteer = 0;
@@ -2060,29 +2065,41 @@ export class Podracer extends HoverBase {
       roughness: 0.54,
       metalness: 0.86,
     });
-    const copperPipeM = new THREE.MeshStandardMaterial({
-      color: 0x9b6b43,
-      roughness: 0.38,
-      metalness: 0.84,
-    });
+    const copperPipeM = applyPbrSurface(
+      new THREE.MeshStandardMaterial({
+        color: 0x9b6b43,
+        roughness: 0.38,
+        metalness: 0.84,
+      }),
+      'agedBronze',
+      { repeatX: 2, repeatY: 2 },
+    );
     const decalCreamM = new THREE.MeshStandardMaterial({
       color: 0xe4ddd0,
       map: hullMap,
       roughness: 0.52,
       metalness: 0.22,
     });
-    const leatherSeatM = new THREE.MeshStandardMaterial({
-      color: 0x2b201a,
-      roughness: 0.78,
-      metalness: 0.08,
-    });
-    const binderHousingM = new THREE.MeshStandardMaterial({
-      color: 0x9d6cd8,
-      roughness: 0.34,
-      metalness: 0.72,
-      emissive: 0x6a28b8,
-      emissiveIntensity: 0.55,
-    });
+    const leatherSeatM = applyPbrSurface(
+      new THREE.MeshStandardMaterial({
+        color: 0x2b201a,
+        roughness: 0.78,
+        metalness: 0.08,
+      }),
+      'leatherWrap',
+      { repeatX: 2, repeatY: 2 },
+    );
+    const binderHousingM = applyPbrSurface(
+      new THREE.MeshStandardMaterial({
+        color: 0x9d6cd8,
+        roughness: 0.34,
+        metalness: 0.72,
+        emissive: 0x6a28b8,
+        emissiveIntensity: 0.55,
+      }),
+      'imperialDarkSteel',
+      { repeatX: 2, repeatY: 2 },
+    );
     const binderEmitterM = new THREE.MeshStandardMaterial({
       color: 0xff86fa,
       roughness: 0.18,
@@ -2218,6 +2235,7 @@ export class Podracer extends HoverBase {
       // 14-blade machined titanium turbofan rotor + central steel spinner cone
       const fan = new THREE.Group();
       fan.position.z = 1.38;
+      fan.userData.keepForGlb = true;
       const spinner = new THREE.Mesh(
         new THREE.ConeGeometry(0.21, 0.52, 16).rotateX(Math.PI / 2),
         brushedSteelM,
@@ -2269,35 +2287,43 @@ export class Podracer extends HoverBase {
 
       // Realistic inboard circular violet-steel electromagnetic energy-binder coupling coil (Reference Images 3 & 4)
       const binderMount = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.26, 0.54), darkMechM);
+      binderMount.userData.keepForGlb = true;
       binderMount.position.set(-side * 0.56, 0.0, 1.16);
       const coilDrum = new THREE.Mesh(
         new THREE.CylinderGeometry(0.27, 0.31, 0.22, 18).rotateZ(Math.PI / 2),
         binderHousingM,
       );
+      coilDrum.userData.keepForGlb = true;
       coilDrum.position.set(-side * 0.70, 0.0, 1.24);
       const coilRing = new THREE.Mesh(
         new THREE.TorusGeometry(0.23, 0.042, 8, 18).rotateY(Math.PI / 2),
         brushedSteelM,
       );
+      coilRing.userData.keepForGlb = true;
       coilRing.position.set(-side * 0.80, 0.0, 1.24);
       const emitterDisc = new THREE.Mesh(
         new THREE.CylinderGeometry(0.15, 0.15, 0.06, 14).rotateZ(Math.PI / 2),
         binderEmitterM,
       );
+      emitterDisc.userData.keepForGlb = true;
       emitterDisc.position.set(-side * 0.81, 0.0, 1.24);
 
       const binderTip = new THREE.Object3D();
+      binderTip.userData.keepForGlb = true;
       binderTip.position.set(-side * 0.84, 0.0, 1.24);
 
       // Aft inboard steel tether-cable hitch yoke
       const hitchPylon = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.16, 0.42), darkMechM);
+      hitchPylon.userData.keepForGlb = true;
       hitchPylon.position.set(-side * 0.44, -0.14, -1.24);
       const hitchShackle = new THREE.Mesh(
         new THREE.CylinderGeometry(0.075, 0.075, 0.18, 10).rotateX(Math.PI / 2),
         brushedSteelM,
       );
+      hitchShackle.userData.keepForGlb = true;
       hitchShackle.position.set(-side * 0.54, -0.14, -1.38);
       const cableHitch = new THREE.Object3D();
+      cableHitch.userData.keepForGlb = true;
       cableHitch.position.set(-side * 0.54, -0.14, -1.38);
 
       // 12-petal heat-scorched titanium afterburner nozzle + incandescent combustion core
@@ -2321,6 +2347,7 @@ export class Podracer extends HoverBase {
       heatRing.position.z = -1.78;
 
       const plume = new THREE.Group();
+      plume.userData.keepForGlb = true;
       plume.position.set(0, 0, -1.82);
       const outerG = new THREE.ConeGeometry(0.45, 2.75, 14, 1, true)
         .translate(0, 1.375, 0)
@@ -2341,6 +2368,7 @@ export class Podracer extends HoverBase {
       plume.add(mOuter, mCyan, mCore);
 
       const exhaustOrigin = new THREE.Object3D();
+      exhaustOrigin.userData.keepForGlb = true;
       exhaustOrigin.position.set(0, 0, -1.9);
 
       // Variant Attachment A: Sebulba's Split-X quad-blade forward intake cowling scoops
@@ -2652,10 +2680,12 @@ export class Podracer extends HoverBase {
       ? new THREE.MeshBasicMaterial({ map: this.dashTex })
       : this.heatGaugeMat;
     const holoGauge = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.135), holoScreenMat);
+    holoGauge.userData.keepForGlb = true;
     holoGauge.position.set(0, 0.255, 0.232);
     holoGauge.rotation.set(0.46, Math.PI, 0);
 
     const gaugeBezel = new THREE.Mesh(new THREE.BoxGeometry(0.37, 0.155, 0.03), brushedSteelM);
+    gaugeBezel.userData.keepForGlb = true;
     gaugeBezel.position.set(0, 0.248, 0.248);
     gaugeBezel.rotation.x = 0.46;
 
@@ -2664,6 +2694,7 @@ export class Podracer extends HoverBase {
     const needleMat = new THREE.MeshBasicMaterial({ color: 0xff9d3b });
     for (const side of [1, -1]) {
       const dialGroup = new THREE.Group();
+      dialGroup.userData.keepForGlb = true;
       dialGroup.position.set(side * 0.245, 0.252, 0.236);
       dialGroup.rotation.set(0.46, Math.PI, 0);
       const bezel = new THREE.Mesh(new THREE.RingGeometry(0.044, 0.054, 18), brushedSteelM);
@@ -2686,9 +2717,11 @@ export class Podracer extends HoverBase {
     }
 
     const seatCushion = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.09, 0.44), leatherSeatM);
+    seatCushion.userData.keepForGlb = true;
     seatCushion.position.set(0, -0.10, -0.28);
 
     const seatBack = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.62, 0.12), leatherSeatM);
+    seatBack.userData.keepForGlb = true;
     seatBack.position.set(0, 0.22, -0.52);
     seatBack.rotation.x = -0.18;
 
@@ -2812,11 +2845,22 @@ export class Podracer extends HoverBase {
 
     this.podHitchL.position.set(0.58, 0.02, 1.26);
     this.podHitchR.position.set(-0.58, 0.02, 1.26);
+    this.podHitchL.userData.keepForGlb = true;
+    this.podHitchR.userData.keepForGlb = true;
+    this.leverPivotL.userData.keepForGlb = true;
+    this.leverPivotR.userData.keepForGlb = true;
+    this.fpPilotGroup.userData.keepForGlb = true;
+    this.seatAnchor.userData.keepForGlb = true;
+    this.cockpitEyeAnchor.userData.keepForGlb = true;
+    this.pedalL.userData.keepForGlb = true;
+    this.pedalR.userData.keepForGlb = true;
+    this.elbowPoleL.userData.keepForGlb = true;
+    this.elbowPoleR.userData.keepForGlb = true;
     this.podGroup.add(this.podHitchL, this.podHitchR);
 
     // ---- Dual Cockpit Throttle Levers (leverL at +X, leverR at -X) + VR Gloved Hands ----
-    const fpSuitM = new THREE.MeshStandardMaterial({ color: 0x9b7a52, roughness: 0.78, metalness: 0.06 });
-    const fpLeatherM = new THREE.MeshStandardMaterial({ color: 0x3a2618, roughness: 0.68, metalness: 0.10 });
+    const fpSuitM = applyPbrSurface(new THREE.MeshStandardMaterial({ color: 0x9b7a52, roughness: 0.78, metalness: 0.06 }), 'jediCloth', { repeatX: 2, repeatY: 2 });
+    const fpLeatherM = applyPbrSurface(new THREE.MeshStandardMaterial({ color: 0x3a2618, roughness: 0.68, metalness: 0.10 }), 'leatherWrap', { repeatX: 2, repeatY: 2 });
     const buildThrottleLever = (side: 1 | -1, pivot: THREE.Group, gripAnchor: THREE.Object3D, fpHand: THREE.Group) => {
       pivot.position.set(side * 0.23, -0.02, 0.14);
       const stalk = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.34, 0.032), brushedSteelM);
@@ -2943,7 +2987,76 @@ export class Podracer extends HoverBase {
       nac.ramHornGroup.visible = sp.ramHorns;
       nac.upperQuadGroup.visible = sp.quadEngines;
     }
+    this.applyGlbSkinIfReady(this.game.isMobileGraphics);
     this.syncVisual(0);
+  }
+
+  /**
+   * Swap in baked AAA Blender GLB hulls & fans when `preloadPodracerAssets` has completed,
+   * preserving live VR dashboard gauges, throttle levers, energy binder, tow cables, and exhaust plumes.
+   */
+  applyGlbSkinIfReady(isMobile = false): boolean {
+    if (this.appliedGlbVariant === this.variantId && this.glbSkinMounts.length > 0) {
+      return true;
+    }
+    for (const m of this.glbSkinMounts) {
+      m.parent?.remove(m);
+    }
+    this.glbSkinMounts = [];
+    for (const h of this.procHullHidden) {
+      h.visible = true;
+    }
+    this.procHullHidden = [];
+    this.appliedGlbVariant = null;
+
+    const parts = clonePodracerParts(this.variantId, isMobile);
+    if (!parts) return false;
+
+    this.appliedGlbVariant = this.variantId;
+    const hideNonKeep = (container: THREE.Object3D) => {
+      for (const ch of container.children) {
+        if (!ch.userData?.keepForGlb) {
+          ch.visible = false;
+          this.procHullHidden.push(ch);
+        }
+      }
+    };
+
+    hideNonKeep(this.podGroup);
+    this.podGroup.add(parts.cockpit);
+    this.glbSkinMounts.push(parts.cockpit);
+
+    const engScale =
+      this.variantId === 'sebulba' ? 1.08 : this.variantId === 'gasgano' ? 0.94 : 1.0;
+
+    // nacelles[0] is Right (+X side=1), nacelles[1] is Left (-X side=-1)
+    const pairs: [TurbineNacelle, THREE.Object3D, THREE.Object3D | null][] = [
+      [this.nacelles[0], parts.engineR, parts.fanR],
+      [this.nacelles[1], parts.engineL, parts.fanL],
+    ];
+    for (const [nac, engObj, fanObj] of pairs) {
+      hideNonKeep(nac.root);
+      nac.root.add(engObj);
+      this.glbSkinMounts.push(engObj);
+      nac.fan.position.z = 1.38 * engScale;
+      for (const fc of nac.fan.children) {
+        fc.visible = false;
+        this.procHullHidden.push(fc);
+      }
+      if (fanObj) {
+        nac.fan.add(fanObj);
+        this.glbSkinMounts.push(fanObj);
+      }
+    }
+
+    // Quadinaros quad turbines, Sebulba split-X, and Mawhonic ram horns are sculpted directly inside the Blender GLBs
+    this.sidePodsGroup.visible = false;
+    for (const nac of this.nacelles) {
+      nac.splitXGroup.visible = false;
+      nac.ramHornGroup.visible = false;
+      nac.upperQuadGroup.visible = false;
+    }
+    return true;
   }
 
   override reset(x: number, z: number, yaw: number): void {

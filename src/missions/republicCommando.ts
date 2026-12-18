@@ -6,6 +6,7 @@ import { PAD } from '../core/input';
 import { assetUrl } from '../core/assetUrl';
 import { clamp, damp, dampAngle, distPointSeg3, wrapAngle } from '../core/math';
 import { cloneFotgModel, protectCustomShaderMaterial } from '../entities/fotgModels';
+import { applyPbrSurface } from '../world/pbrMaterials';
 import {
   AutoRigController,
   type AutoRiggedTemplate,
@@ -1418,10 +1419,22 @@ export class RepublicCommandoMission {
 
   // ------------------------------------------------------------------ 3D DC-17m Viewmodel (real dc17m.glb + modular attachments + volumetric flashlight cone)
   private buildViewmodel(): void {
-    const gunMetal = new THREE.MeshStandardMaterial({ color: 0x262c34, roughness: 0.44, metalness: 0.68, envMapIntensity: 0.58 });
-    const darkSteel = new THREE.MeshStandardMaterial({ color: 0x151920, roughness: 0.54, metalness: 0.58, envMapIntensity: 0.52 });
-    const trimMat = new THREE.MeshStandardMaterial({ color: 0x707e90, roughness: 0.38, metalness: 0.68, envMapIntensity: 0.62 });
-    const gripMat = new THREE.MeshStandardMaterial({ color: 0x121418, roughness: 0.85, metalness: 0.15, envMapIntensity: 0.45 });
+    const gunMetal = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0x262c34, roughness: 0.44, metalness: 0.68, envMapIntensity: 0.58 }),
+      'imperialDarkSteel',
+    );
+    const darkSteel = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0x151920, roughness: 0.54, metalness: 0.58, envMapIntensity: 0.52 }),
+      'imperialDarkSteel',
+    );
+    const trimMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0x707e90, roughness: 0.38, metalness: 0.68, envMapIntensity: 0.62 }),
+      'imperialSteel',
+    );
+    const gripMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0x121418, roughness: 0.85, metalness: 0.15, envMapIntensity: 0.45 }),
+      'leatherWrap',
+    );
     const cyanGlow = new THREE.MeshBasicMaterial({ color: 0x56eeff });
     const amberGlow = new THREE.MeshBasicMaterial({ color: 0xffa638 });
 
@@ -1544,8 +1557,14 @@ export class RepublicCommandoMission {
     this.vmFlashlightCone.position.set(0.12, 0.04, -0.58);
 
     // Left Katarn armor gauntlet + glowing cyan Wrist Vibroblade for brutal melee lunge
-    const armorWhite = new THREE.MeshStandardMaterial({ color: 0xc2ccd6, roughness: 0.36, metalness: 0.58 });
-    const armorOrange = new THREE.MeshStandardMaterial({ color: 0xd96a22, roughness: 0.42, metalness: 0.35 });
+    const armorWhite = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0xc2ccd6, roughness: 0.36, metalness: 0.58 }),
+      'republicArmor',
+    );
+    const armorOrange = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0xd96a22, roughness: 0.42, metalness: 0.35 }),
+      'republicArmor',
+    );
     const forearm = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.085, 0.28), armorWhite);
     forearm.position.set(0, 0, 0.06);
     const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.099, 0.022, 0.14), armorOrange);
@@ -1678,29 +1697,45 @@ export class RepublicCommandoMission {
     const rockMat = createGeonosisRockMaterial(0x5a3220, 0x26140e, 1.0, 0.52);
     const darkRockMat = createGeonosisRockMaterial(0x3a2016, 0x180c08, 1.25, 0.38);
     const floorMat = createGeonosisRockMaterial(0x47281a, 0x1e100b, 0.85, 0.62);
-    const steelMat = new THREE.MeshStandardMaterial({ color: 0x2c343e, roughness: 0.44, metalness: 0.78 });
-    const hazardMat = new THREE.MeshStandardMaterial({ color: 0x7c3a1a, roughness: 0.58, metalness: 0.45 });
+    const steelMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0x2c343e, roughness: 0.44, metalness: 0.78 }),
+      'imperialDarkSteel',
+      { repeatX: 2, repeatY: 2 },
+    );
+    const hazardMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0x7c3a1a, roughness: 0.58, metalness: 0.45 }),
+      'imperialDarkSteel',
+    );
     const magmaMat = new THREE.MeshBasicMaterial({ color: 0xff4214 });
     const honeyMat = createGeonosisRockMaterial(0x6e3a20, 0x2e150b, 1.6, 0.68);
-    const cavityMat = new THREE.MeshStandardMaterial({ color: 0x0b0504, roughness: 0.96, metalness: 0.04 });
-    const resinMat = new THREE.MeshStandardMaterial({
-      color: 0x9c4c14,
-      emissive: 0x6a2808,
-      emissiveIntensity: 0.36,
-      roughness: 0.28,
-      metalness: 0.08,
-      transparent: true,
-      opacity: 0.78,
-    });
-    const eggMat = new THREE.MeshStandardMaterial({
-      color: 0x8c4a16,
-      emissive: 0x682c0a,
-      emissiveIntensity: 0.34,
-      roughness: 0.30,
-      metalness: 0.06,
-      transparent: true,
-      opacity: 0.82,
-    });
+    const cavityMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0x0b0504, roughness: 0.96, metalness: 0.04 }),
+      'darkBasalt',
+    );
+    const resinMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({
+        color: 0x9c4c14,
+        emissive: 0x6a2808,
+        emissiveIntensity: 0.36,
+        roughness: 0.28,
+        metalness: 0.08,
+        transparent: true,
+        opacity: 0.78,
+      }),
+      'sandstoneAshlar',
+    );
+    const eggMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({
+        color: 0x8c4a16,
+        emissive: 0x682c0a,
+        emissiveIntensity: 0.34,
+        roughness: 0.30,
+        metalness: 0.06,
+        transparent: true,
+        opacity: 0.82,
+      }),
+      'sandstoneAshlar',
+    );
     const flareMat = new THREE.MeshBasicMaterial({ color: 0xc97428 });
 
     const addBox = (
@@ -2114,7 +2149,11 @@ export class RepublicCommandoMission {
     // ---- Breachable Separatist Blast Door (Zone 3 -> Zone 4 at z = -188) ----
     this.blastDoorGroup = new THREE.Group();
     this.blastDoorGroup.position.set(0, 0, -188);
-    const doorMat = new THREE.MeshStandardMaterial({ color: 0x39434f, roughness: 0.45, metalness: 0.8 });
+    const doorMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0x39434f, roughness: 0.45, metalness: 0.8 }),
+      'imperialDarkSteel',
+      { repeatX: 2, repeatY: 2 },
+    );
     this.blastDoorLeft = new THREE.Mesh(new THREE.BoxGeometry(3.55, 6.0, 0.85), doorMat);
     this.blastDoorLeft.position.set(-1.78, 3.0, 0);
     this.blastDoorRight = new THREE.Mesh(new THREE.BoxGeometry(3.55, 6.0, 0.85), doorMat);
@@ -2302,9 +2341,19 @@ export class RepublicCommandoMission {
     this.worldGroup.add(this.introGroup);
 
     // Canyon-floor battle silhouettes below the open bay (AT-TE walkers vs CIS Spider Droids, zero extra lights!)
-    const hullGrey = new THREE.MeshStandardMaterial({ color: 0x5c5854, roughness: 0.78, metalness: 0.25 });
-    const cisDark = new THREE.MeshStandardMaterial({ color: 0x3a2c24, roughness: 0.68, metalness: 0.42 });
-    const repMaroon = new THREE.MeshStandardMaterial({ color: 0x7c2220, roughness: 0.62, metalness: 0.22 });
+    const hullGrey = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0x5c5854, roughness: 0.78, metalness: 0.25 }),
+      'imperialSteel',
+      { repeatX: 2, repeatY: 2 },
+    );
+    const cisDark = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0x3a2c24, roughness: 0.68, metalness: 0.42 }),
+      'cisMetal',
+    );
+    const repMaroon = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0x7c2220, roughness: 0.62, metalness: 0.22 }),
+      'republicArmor',
+    );
     for (const [ax, az, ry] of [
       [18, 212, 0.35],
       [26, 146, 0.22],
@@ -2412,10 +2461,24 @@ export class RepublicCommandoMission {
     this.introGroup.add(this.introOpenBayShip);
 
     this.introBayRig = new THREE.Group();
-    const baySteel = new THREE.MeshStandardMaterial({ color: 0x252b34, roughness: 0.52, metalness: 0.74 });
-    const bayWhite = new THREE.MeshStandardMaterial({ color: 0xd4d0c6, roughness: 0.48, metalness: 0.24 });
-    const bayCrimson = new THREE.MeshStandardMaterial({ color: 0x86221e, roughness: 0.50, metalness: 0.28 });
-    const railMat = new THREE.MeshStandardMaterial({ color: 0x728090, roughness: 0.34, metalness: 0.84 });
+    const baySteel = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0x252b34, roughness: 0.52, metalness: 0.74 }),
+      'imperialDarkSteel',
+      { repeatX: 2, repeatY: 2 },
+    );
+    const bayWhite = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0xd4d0c6, roughness: 0.48, metalness: 0.24 }),
+      'republicArmor',
+      { repeatX: 2, repeatY: 2 },
+    );
+    const bayCrimson = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0x86221e, roughness: 0.50, metalness: 0.28 }),
+      'republicArmor',
+    );
+    const railMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0x728090, roughness: 0.34, metalness: 0.84 }),
+      'imperialSteel',
+    );
     const bayRedStrip = new THREE.MeshBasicMaterial({ color: 0xff4624 });
     const bubbleGlass = new THREE.MeshStandardMaterial({
       color: 0x3a6478,
@@ -2698,11 +2761,14 @@ export class RepublicCommandoMission {
     this.queenGroup.position.set(0, -12, -258);
     this.queenGroup.visible = false;
 
-    const chitinMat = new THREE.MeshStandardMaterial({
-      color: 0x1a0b08,
-      roughness: 0.48,
-      metalness: 0.35,
-    });
+    const chitinMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({
+        color: 0x1a0b08,
+        roughness: 0.48,
+        metalness: 0.35,
+      }),
+      'darkBasalt',
+    );
     const wingMat = new THREE.MeshStandardMaterial({
       color: 0x4a1e14,
       emissive: 0x521006,
@@ -2818,7 +2884,10 @@ export class RepublicCommandoMission {
     ];
 
     const visorGlowMat = new THREE.MeshBasicMaterial({ color: 0x52eeff });
-    const gunMat = new THREE.MeshStandardMaterial({ color: 0x1e242c, roughness: 0.45, metalness: 0.78 });
+    const gunMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0x1e242c, roughness: 0.45, metalness: 0.78 }),
+      'imperialDarkSteel',
+    );
     const lampLensMat = new THREE.MeshBasicMaterial({ color: 0xfff5e4 });
     const lampHaloTex = createSoftRadialSpriteTex('rgba(255, 248, 234, 0.85)', 'rgba(255, 232, 198, 0.18)');
 
@@ -2839,7 +2908,10 @@ export class RepublicCommandoMission {
         } else {
           const torso = new THREE.Mesh(
             new THREE.BoxGeometry(0.62, 1.55, 0.38),
-            new THREE.MeshStandardMaterial({ color: 0xbac4ce, roughness: 0.45, metalness: 0.45 }),
+            applyPbrSurface(
+              new THREE.MeshStandardMaterial({ color: 0xbac4ce, roughness: 0.45, metalness: 0.45 }),
+              'republicArmor',
+            ),
           );
           torso.position.y = 0.92;
           grp.add(torso);
@@ -2977,7 +3049,10 @@ export class RepublicCommandoMission {
         const col = kind === 'b1' ? 0xc2ab84 : kind === 'b2' ? 0x3b4858 : 0x56643a;
         const body = new THREE.Mesh(
           new THREE.BoxGeometry(kind === 'b2' ? 0.85 : 0.52, kind === 'b2' ? 1.9 : 1.75, 0.45),
-          new THREE.MeshStandardMaterial({ color: col, roughness: 0.55, metalness: 0.45 }),
+          applyPbrSurface(
+            new THREE.MeshStandardMaterial({ color: col, roughness: 0.55, metalness: 0.45 }),
+            kind === 'geonosian' ? 'sandstoneAshlar' : 'cisMetal',
+          ),
         );
         body.position.y = kind === 'b2' ? 0.95 : 0.88;
         grp.add(body);
@@ -3163,7 +3238,12 @@ export class RepublicCommandoMission {
     if (this.hitMarkerT > 0) this.hitMarkerT = Math.max(0, this.hitMarkerT - dt);
     if (this.damageDirT > 0) this.damageDirT = Math.max(0, this.damageDirT - dt);
     if (this.muzzleFlashT > 0) this.muzzleFlashT = Math.max(0, this.muzzleFlashT - dt);
-    if (this.shakeT > 0) this.shakeT = Math.max(0, this.shakeT - dt);
+    if (this.shakeT > 0) {
+      this.shakeT = Math.max(0, this.shakeT - dt);
+      this.shakeMag *= Math.exp(-3.4 * dt);
+    } else {
+      this.shakeMag = 0;
+    }
 
     // Visor splatter + electric blue wiper sweep lifecycle
     if (this.wiperDelayT > 0) {
@@ -3860,7 +3940,7 @@ export class RepublicCommandoMission {
       '#ff5248',
       4.6,
     );
-    this.syncCameraPose();
+    this.syncCameraPose(0.016);
     this.updateCaveAtmosphere(1.0);
     this.updateSquadBeams(0.016, null);
   }
@@ -3915,7 +3995,7 @@ export class RepublicCommandoMission {
 
     if (this.playerDbno) {
       this.aiming = false;
-      this.syncCameraPose();
+      this.syncCameraPose(dt);
       return;
     }
 
@@ -4050,7 +4130,7 @@ export class RepublicCommandoMission {
           this.crouched = false;
         } else {
           // Slide laterally along the cover segment while staying anchored snugly against the face
-          const tangSpeed = (nx * this.coverTangent.x + nz * this.coverTangent.z) * (this.aiming ? 2.4 : 3.9);
+          const tangSpeed = (nx * this.coverTangent.x + nz * this.coverTangent.z) * (this.aiming ? 2.0 : 3.2);
           this.vel.x = THREE.MathUtils.lerp(this.vel.x, this.coverTangent.x * tangSpeed, 1 - Math.exp(-16 * dt));
           this.vel.z = THREE.MathUtils.lerp(this.vel.z, this.coverTangent.z * tangSpeed, 1 - Math.exp(-16 * dt));
           this.pos.x += this.vel.x * dt;
@@ -4086,8 +4166,8 @@ export class RepublicCommandoMission {
       }
     } else {
       this.coverEdgePeek = THREE.MathUtils.lerp(this.coverEdgePeek, 0, 1 - Math.exp(-12 * dt));
-      const moveSpeed = this.aiming ? 3.8 : this.crouched ? 3.5 : sprinting ? 8.6 : 6.1;
-      const accel = this.grounded ? 16 : 5;
+      const moveSpeed = this.aiming ? 3.2 : this.crouched ? 2.9 : sprinting ? 6.9 : 4.9;
+      const accel = this.grounded ? 12 : 5;
       this.vel.x = THREE.MathUtils.lerp(this.vel.x, nx * moveSpeed, 1 - Math.exp(-accel * dt));
       this.vel.z = THREE.MathUtils.lerp(this.vel.z, nz * moveSpeed, 1 - Math.exp(-accel * dt));
 
@@ -4155,18 +4235,18 @@ export class RepublicCommandoMission {
     if (this.meleeCd > 0) this.meleeCd -= dt;
     if (this.meleeT > 0) {
       this.meleeT -= dt;
-      if (!this.meleeHitDone && this.meleeT < 0.22) {
+      if (!this.meleeHitDone && this.meleeT < 0.28) {
         this.meleeHitDone = true;
         this.performVibrobladeStrike();
       }
     } else if (this.meleeCd <= 0 && (inp.pressed('KeyV') || inp.pressed('KeyE') || inp.padPressed(PAD.R3))) {
-      this.meleeT = 0.34;
-      this.meleeCd = 0.56;
+      this.meleeT = 0.44;
+      this.meleeCd = 0.68;
       this.meleeHitDone = false;
       this.game.audio.rcVibroblade(false);
       // Forward melee lunge burst!
-      this.vel.x += Math.sin(this.yaw) * 7.2;
-      this.vel.z += Math.cos(this.yaw) * 7.2;
+      this.vel.x += Math.sin(this.yaw) * 5.4;
+      this.vel.z += Math.cos(this.yaw) * 5.4;
     }
 
     // Firing DC-17m (LMB / R2) -- includes rapid Blindfire over rim when tucked in low cover!
@@ -4198,7 +4278,7 @@ export class RepublicCommandoMission {
         ? 'IN COVER -- L2 PEEK / R2 BLINDFIRE / A VAULT'
         : 'IN COVER -- RMB PEEK / LMB BLINDFIRE / SPACE VAULT';
     }
-    this.syncCameraPose();
+    this.syncCameraPose(dt);
   }
 
   private findBestCoverSnap(): { box: CoverBox; normal: THREE.Vector3; tangent: THREE.Vector3 } | null {
@@ -4857,7 +4937,7 @@ export class RepublicCommandoMission {
             }
           }
         }
-        const spd = isBounding ? (moveD > 6.5 ? 6.6 : 5.4) : 2.6;
+        const spd = isBounding ? (moveD > 6.5 ? 5.2 : 4.3) : 2.2;
         s.pos.addScaledVector(_v1, Math.min(moveD, spd * dt));
       } else if (isBounding) {
         s.coverState = 'in_cover';
@@ -5112,7 +5192,7 @@ export class RepublicCommandoMission {
           e.screechCd = 3.5 + Math.random() * 4;
           this.game.audio.rcGeonosianScreech(e.pos);
         }
-        const spd = dist < 10 ? 7.4 : 5.6;
+        const spd = dist < 10 ? 5.8 : 4.4;
         const moving = dist > 1.75;
         if (moving) {
           const sx = -_v1.z * e.strafeDir * 0.25;
@@ -5120,12 +5200,12 @@ export class RepublicCommandoMission {
           e.pos.x += (_v1.x + sx) * spd * dt;
           e.pos.z += (_v1.z + sz) * spd * dt;
           this.clampToCavern(e.pos, e.radius);
-          e.walkPhase += dt * 13;
+          e.walkPhase += dt * 9.5;
         }
         e.lungeCd -= dt;
         if (dist < 2.25 && e.lungeCd <= 0) {
-          e.lungeCd = 1.15;
-          e.attackAnimT = 0.55;
+          e.lungeCd = 1.35;
+          e.attackAnimT = 0.68;
           this.game.audio.rcGeonosianScreech(e.pos);
           if (targetMate) {
             this.damageSquadMate(targetMate, 18);
@@ -5145,7 +5225,7 @@ export class RepublicCommandoMission {
       } else {
         // B1 Battle Droid / B2 Super Battle Droid ranged tactics
         const idealDist = e.kind === 'b2' ? 11 : 16;
-        const spd = e.kind === 'b2' ? 2.8 : 4.0;
+        const spd = e.kind === 'b2' ? 2.3 : 3.2;
         let moveX = 0;
         let moveZ = 0;
         if (dist > idealDist + 4) {
@@ -5161,7 +5241,7 @@ export class RepublicCommandoMission {
         e.pos.x += moveX * spd * dt;
         e.pos.z += moveZ * spd * dt;
         this.clampToCavern(e.pos, e.radius);
-        e.walkPhase += dt * (e.kind === 'b2' ? 5.2 : 7.8);
+        e.walkPhase += dt * (e.kind === 'b2' ? 4.4 : 6.2);
         if (e.fireAnimT > 0) e.fireAnimT = Math.max(0, e.fireAnimT - dt);
 
         if (e.b1Rig) {
@@ -5475,12 +5555,13 @@ export class RepublicCommandoMission {
   }
 
   // ------------------------------------------------------------------ Camera, Lights & Viewmodel Sync
-  private syncCameraPose(): void {
+  private syncCameraPose(dt = 0.016): void {
     const cam = this.game.camera;
     const eyeH = this.playerDbno ? 0.48 : this.curEyeH;
     const bobY = !this.playerDbno && this.grounded ? Math.sin(this.bobPhase * 2) * 0.032 * (1 - this.adsBlend * 0.7) : 0;
-    const shX = this.shakeT > 0 ? (Math.random() - 0.5) * this.shakeMag * 0.25 : 0;
-    const shY = this.shakeT > 0 ? (Math.random() - 0.5) * this.shakeMag * 0.25 : 0;
+    const shEnv = this.shakeT > 0 ? Math.min(1, this.shakeT * 3) * this.shakeMag : 0;
+    const shX = shEnv > 0.001 ? Math.sin(this.elapsed * 32) * shEnv * 0.09 : 0;
+    const shY = shEnv > 0.001 ? Math.cos(this.elapsed * 27) * shEnv * 0.09 : 0;
     const peekX = this.coverTangent.x * this.coverEdgePeek * 0.34;
     const peekZ = this.coverTangent.z * this.coverEdgePeek * 0.34;
 
@@ -5489,14 +5570,15 @@ export class RepublicCommandoMission {
     _camEuler.set(
       THREE.MathUtils.clamp(this.pitch + this.recoilPitch, -1.35, 1.35),
       this.yaw + Math.PI, // Three.js camera looks down -Z when rotation.y = 0; yaw = PI faces -Z!
-      this.playerDbno ? 0.34 : 0,
+      this.playerDbno ? 0.34 : shEnv * Math.sin(this.elapsed * 24) * 0.024,
       'YXZ',
     );
     cam.quaternion.setFromEuler(_camEuler);
 
     const targetFov = this.aiming ? (this.attachment === 'sniper' ? 24 : 46) : 72;
     if (Math.abs(cam.fov - targetFov) > 0.05) {
-      cam.fov = THREE.MathUtils.lerp(cam.fov, targetFov, 0.28);
+      const kFov = dt > 0 ? 1 - Math.exp(-14 * dt) : 1;
+      cam.fov = THREE.MathUtils.lerp(cam.fov, targetFov, kFov);
       cam.updateProjectionMatrix();
     }
   }
@@ -5636,7 +5718,7 @@ export class RepublicCommandoMission {
     let meleeGunY = 0;
     let meleeGunRz = 0;
     if (this.meleeT > 0) {
-      const mu = clamp(1 - this.meleeT / 0.34, 0, 1);
+      const mu = clamp(1 - this.meleeT / 0.44, 0, 1);
       const env = Math.sin(mu * Math.PI);
       meleeGunX = 0.16 * env;
       meleeGunY = -0.15 * env;
@@ -5692,7 +5774,7 @@ export class RepublicCommandoMission {
     // Punchy Wrist Vibroblade choreography: coiled windup -> blazing diagonal whip-cut -> clean recovery
     if (this.meleeT > 0) {
       this.vmBladeGroup.visible = true;
-      const u = clamp(1 - this.meleeT / 0.34, 0, 1);
+      const u = clamp(1 - this.meleeT / 0.44, 0, 1);
       if (u < 0.24) {
         // Coiled windup back-left
         const k = u / 0.24;

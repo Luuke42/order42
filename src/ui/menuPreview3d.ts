@@ -1,17 +1,19 @@
 import * as THREE from 'three';
+import { applyPbrSurface } from '../world/pbrMaterials';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { assetUrl } from '../core/assetUrl';
 import { getBestGamepad, readGamepadState } from '../core/input';
 import {
   animateAstromechDome,
   attachCapitalEngineGlows,
+  attachVultureWalkerStance,
   buildFotgFighterMesh,
-  buildVenatorDorsalHangar,
   cloneFotgAnimatedModel,
   cloneFotgModel,
   type FiresprayLivery,
   type FotgModelKey,
   loadFotgAnimatedModel,
+  loadFotgHangarAsset,
   loadFotgModel,
   preloadFotgModels,
 } from '../entities/fotgModels';
@@ -39,16 +41,16 @@ import {
   ScoutTrooperSkin,
   ThrawnSkin,
 } from '../entities/campaignChars';
-import { buildBlasterRifle, buildStormtrooperHelmet } from '../entities/characterGear';
 import { Saber } from '../entities/humanoid';
 import { buildAirspeederMesh, type AirspeederId } from '../modes/coruscantSpeeder';
 import { createTythonPlanet } from '../fx/celestialBodies';
 import { getPodracerSpec, type PodracerId } from '../vehicles/hover';
+import { clonePodracerParts, loadPodracerModel } from '../entities/podracerModels';
 import type { ShipVariant } from '../vehicles/ship';
 import type { AssaultEra, AssaultFaction, AssaultMapId } from '../modes/starshipAssault';
 
 // ============================================================================
-// Showcase Catalog (5 Categories, 82 Entries - STRICTLY ZERO SPOILERS)
+// Showcase Catalog (5 Categories, 83 Entries - STRICTLY ZERO SPOILERS)
 // ============================================================================
 
 export type ShowcaseCategoryId = 'starfighters' | 'walkers' | 'speeders' | 'troopers' | 'capitals';
@@ -74,7 +76,6 @@ export interface ShowcaseItem {
     | 'ship'
     | 'fotg_model'
     | 'atte'
-    | 'venator_hangar'
     | 'speeder_glb'
     | 'speeder_bike'
     | 'podracer'
@@ -82,16 +83,17 @@ export interface ShowcaseItem {
     | 'delta_commando'
     | 'clone_guard'
     | 'clone_p1_aotc'
-    | 'stormtrooper'
     | 'scout_trooper'
     | 'thrawn'
     | 'rc_droid'
     | 'geonosian'
     | 'chiss_inquisitor'
+    | 'astromech'
     | 'dc17m';
   shipVariant?: ShipVariant;
   livery?: FiresprayLivery;
   fotgKey?: FotgModelKey;
+  astromechKey?: 'droid_r2' | 'droid_r5';
   speederId?: AirspeederId;
   podracerId?: PodracerId;
   cloneVariant?: 'clone_p1' | 'clone_p2';
@@ -132,7 +134,7 @@ export const SHOWCASE_CATEGORIES: readonly ShowcaseCategoryMeta[] = [
   {
     id: 'starfighters',
     name: 'Starfighters',
-    subtitle: '34 Republic, CIS, Rebel & Imperial craft',
+    subtitle: '41 Republic, CIS, Rebel & Imperial craft',
     accent: '#68dcff',
     heroItemId: 'ship_starfighter',
   },
@@ -185,6 +187,7 @@ const SFOIL_VARIANTS = new Set<ShipVariant>([
 function shipFeatures(v: ShipVariant): ShowcaseFeatureId[] {
   const f: ShowcaseFeatureId[] = [];
   if (SFOIL_VARIANTS.has(v)) f.push('sfoils');
+  if (v === 'vulture' || v === 'vulture_tpm') f.push('action');
   if (v === 'snowspeeder') f.push('airbrakes');
   if (v !== 'snowspeeder') f.push('engines');
   if (
@@ -235,12 +238,14 @@ const STARFIGHTER_DEFS: readonly {
   { variant: 'z95', name: 'Z-95 Headhunter', faction: 'Galactic Republic', role: 'Multi-Role Starfighter', credit: FOTG_CREDIT },
   { variant: 'n1', name: 'Naboo N-1 Starfighter', faction: 'Royal Naboo / Republic', role: 'Chromium Space Patrol Fighter', credit: FOTG_CREDIT },
   { variant: 'delta7', name: 'Delta-7 Aethersprite', faction: 'Jedi Order', role: 'Jedi Starfighter', credit: '3D Model: "Delta-7" by DrEgguin (Sketchfab, CC BY 4.0) & FotG cockpit' },
+  { variant: 'delta7b', name: "Anakin's Delta-7B Aethersprite", faction: 'Jedi Order / Republic', role: 'Clone Wars Jedi Starfighter', credit: '3D Model: Delta-7B Jedi Interceptor + articulated R2-D2 socket & FotG cockpit' },
   { variant: 'eta2_anakin', name: 'Eta-2 Actis (Anakin)', faction: 'Jedi Order', role: 'Jedi Interceptor (Yellow)', credit: '3D Model: "Eta-2" by Rowen Halpern (Sketchfab, CC BY 4.0) & FotG cockpit' },
   { variant: 'eta2_obiwan', name: 'Eta-2 Actis (Obi-Wan)', faction: 'Jedi Order', role: 'Jedi Interceptor (Crimson)', credit: '3D Model: "Eta-2" by Rowen Halpern (Sketchfab, CC BY 4.0) & FotG cockpit' },
   { variant: 'eta2_ahsoka', name: 'Eta-2 Actis (Ahsoka Tano)', faction: 'Jedi Order', role: 'Clone Wars Jedi Interceptor', credit: '3D Model: "Eta-2" by Rowen Halpern (CC BY 4.0), Ahsoka Clone Wars livery' },
   { variant: 'eta2_mace', name: 'Eta-2 Actis (Mace Windu)', faction: 'Jedi Order', role: 'Amethyst Jedi Master Interceptor', credit: '3D Model: "Eta-2" by Rowen Halpern (CC BY 4.0), Mace Windu Royal Amethyst livery' },
   { variant: 'eta2_mustafar', name: 'Eta-2 Actis (Anakin Mustafar)', faction: 'Jedi Order', role: 'Mustafar Emerald-Green Interceptor', credit: '3D Model: "Eta-2" by Rowen Halpern (CC BY 4.0), Anakin Episode III Mustafar livery' },
-  { variant: 'eta2_utapau', name: 'Eta-2 Actis (Obi-Wan Utapau)', faction: 'Jedi Order', role: 'Utapau Cobalt-Blue Interceptor', credit: '3D Model: "Eta-2" by Rowen Halpern (CC BY 4.0), Obi-Wan Utapau Blue livery' },
+  { variant: 'eta2_utapau', name: 'Eta-2 Actis (Obi-Wan Utapau)', faction: 'Jedi Order', role: 'Utapau Slate-Blue Interceptor', credit: '3D Model: "Eta-2" by Rowen Halpern (CC BY 4.0), Obi-Wan Utapau Blue livery' },
+  { variant: 'eta2_yoda', name: "Yoda's Custom Eta-2 Starfighter", faction: 'Jedi Order', role: 'Grand Master Interceptor', credit: '3D Model: Custom Yoda Eta-2 Starfighter + articulated R2-D2 socket & FotG cockpit' },
   { variant: 'laat', name: 'LAAT/i Coruscant Guard Gunship', faction: 'Galactic Republic', role: 'Heavy Assault Gunship', credit: '3D Model: "Laat Coruscant Corps" by Just Ryk (sketchfab.com/dryk4085, CC BY 4.0)' },
   { variant: 'vulture', name: 'Vulture-Class Droid Fighter', faction: 'Separatist Alliance', role: 'Swarm Droid Starfighter', credit: FOTG_CREDIT },
   { variant: 'vulture_tpm', name: 'Vulture Droid (Trade Federation)', faction: 'Trade Federation', role: 'Episode I Naboo Droid Fighter', credit: FOTG_CREDIT },
@@ -264,6 +269,7 @@ export const SHOWCASE_ITEMS: readonly ShowcaseItem[] = [
       shipVariant: s.variant,
       livery: s.livery,
       features: shipFeatures(s.variant),
+      actionLabel: s.variant === 'vulture' || s.variant === 'vulture_tpm' ? 'Walker Mode' : undefined,
     }),
   ),
 
@@ -369,9 +375,9 @@ export const SHOWCASE_ITEMS: readonly ShowcaseItem[] = [
     name: 'CIS Vulture Walker',
     faction: 'Separatist Alliance',
     role: 'Articulated Ground-Mode Droid Starfighter',
-    credit: '3D Model: "Vulture Droid" by A308 Digital (Sketchfab, CC BY 4.0)',
+    credit: '3D Model: Fate of the Galaxy (articulated Vulture Droid walker)',
     kind: 'fotg_model',
-    fotgKey: 'vulture_walker',
+    fotgKey: 'vulture',
     features: ['action'],
     actionLabel: 'Prowl Stance',
   },
@@ -440,7 +446,7 @@ export const SHOWCASE_ITEMS: readonly ShowcaseItem[] = [
     name: "Anakin's Podracer",
     faction: 'Tatooine Boonta Eve',
     role: 'Radon-Ulzer 620C Custom Twin-Turbine',
-    credit: '3D Model: Escape Order 42 Procedural Podracer Craft',
+    credit: '3D Model: Custom AAA Radon-Ulzer 620C Podracer GLB',
     kind: 'podracer',
     podracerId: 'anakin',
     features: ['engines', 'action'],
@@ -452,7 +458,7 @@ export const SHOWCASE_ITEMS: readonly ShowcaseItem[] = [
     name: "Sebulba's Podracer",
     faction: 'Malastare / Dug Champion',
     role: 'Collor Pondrat Plug-F Mammoth Split-X',
-    credit: '3D Model: Escape Order 42 Procedural Podracer Craft',
+    credit: '3D Model: Custom AAA Plug-F Mammoth Podracer GLB',
     kind: 'podracer',
     podracerId: 'sebulba',
     features: ['engines', 'action'],
@@ -479,6 +485,30 @@ export const SHOWCASE_ITEMS: readonly ShowcaseItem[] = [
     credit: '3D Model: Escape Order 42 Procedural Podracer Craft',
     kind: 'podracer',
     podracerId: 'gasgano',
+    features: ['engines', 'action'],
+    actionLabel: 'Energy Binder Surge',
+  },
+  {
+    id: 'pod_teemto',
+    category: 'speeders',
+    name: "Teemto Pagalies's Podracer",
+    faction: 'Moonus Mandel / Veknoid Racer',
+    role: 'IPG-X1131 Longtail Gyro-Ring Podracer',
+    credit: '3D Model: Custom AAA IPG-X1131 Longtail Podracer GLB',
+    kind: 'podracer',
+    podracerId: 'teemto',
+    features: ['engines', 'action'],
+    actionLabel: 'Energy Binder Surge',
+  },
+  {
+    id: 'pod_bumpy',
+    category: 'speeders',
+    name: "Ark 'Bumpy' Roose's Podracer",
+    faction: 'Sump / Boonta Eve Classic',
+    role: 'Vokoff-Strood Plug-8G 927 Cluster Array',
+    credit: '3D Model: Custom AAA Plug-8G 927 Cluster Podracer GLB',
+    kind: 'podracer',
+    podracerId: 'bumpy',
     features: ['engines', 'action'],
     actionLabel: 'Energy Binder Surge',
   },
@@ -579,17 +609,6 @@ export const SHOWCASE_ITEMS: readonly ShowcaseItem[] = [
     actionLabel: 'Combat Stance',
   },
   {
-    id: 'char_stormtrooper',
-    category: 'troopers',
-    name: 'Imperial Stormtrooper',
-    faction: 'Galactic Empire',
-    role: 'Imperial Shock Infantry (E-11)',
-    credit: '3D Model: Escape Order 42 Plastoid Armor & E-11 Carbine',
-    kind: 'stormtrooper',
-    features: ['action'],
-    actionLabel: 'Combat Stance',
-  },
-  {
     id: 'char_scout_trooper',
     category: 'troopers',
     name: 'Imperial Scout Trooper',
@@ -636,6 +655,30 @@ export const SHOWCASE_ITEMS: readonly ShowcaseItem[] = [
     actionLabel: 'Wrist-Cannon Stance',
   },
   {
+    id: 'char_r2d2',
+    category: 'troopers',
+    name: 'R2-D2 Astromech Droid',
+    faction: 'Galactic Republic / Rebel Alliance',
+    role: 'Industrial Automaton R2-Series Astromech',
+    credit: '3D Model: R2-D2 Astromech (Articulated PBR & Holographic Optics)',
+    kind: 'astromech',
+    astromechKey: 'droid_r2',
+    features: ['action'],
+    actionLabel: 'Alert Scan',
+  },
+  {
+    id: 'char_r5d4',
+    category: 'troopers',
+    name: 'R5-D4 Astromech Droid',
+    faction: 'Tatooine / Rebel Alliance',
+    role: 'Industrial Automaton R5-Series Astromech',
+    credit: '3D Model: R5-D4 Astromech (3D Scan Remaster & Articulated Cone Head)',
+    kind: 'astromech',
+    astromechKey: 'droid_r5',
+    features: ['action'],
+    actionLabel: 'Bad Motivator',
+  },
+  {
     id: 'char_geonosian',
     category: 'troopers',
     name: 'Geonosian Hive Warrior',
@@ -673,11 +716,11 @@ export const SHOWCASE_ITEMS: readonly ShowcaseItem[] = [
   {
     id: 'cap_venator',
     category: 'capitals',
-    name: 'Venator (Open Hangar)',
+    name: 'Venator-class Star Destroyer',
     faction: 'Galactic Republic',
-    role: 'Jedi Cruiser w/ Dorsal Launch Bay',
+    role: 'Republic Jedi Cruiser',
     credit: FOTG_CREDIT,
-    kind: 'venator_hangar',
+    kind: 'fotg_model',
     fotgKey: 'venator',
     features: ['engines'],
   },
@@ -698,7 +741,7 @@ export const SHOWCASE_ITEMS: readonly ShowcaseItem[] = [
     name: 'Executor Super Star Destroyer',
     faction: 'Galactic Empire',
     role: '19 km Dreadnought Command Ship',
-    credit: '3D Model: "Executor-Class Star Destroyer" by Daniel (Sketchfab, CC BY 4.0)',
+    credit: '3D Model: Custom AAA Executor-Class Super Star Destroyer GLB',
     kind: 'fotg_model',
     fotgKey: 'executor',
     features: ['engines'],
@@ -819,7 +862,7 @@ export const SHOWCASE_ITEMS: readonly ShowcaseItem[] = [
     name: 'Death Star II (Endor Orbit)',
     faction: 'Galactic Empire',
     role: 'DS-2 Orbital Battle Station',
-    credit: '3D Model: Death Star II Orbital Station (Sketchfab, CC BY 4.0)',
+    credit: '3D Model: Custom AAA Death Star II Battle Station GLB',
     kind: 'fotg_model',
     fotgKey: 'death_star_ii',
     features: [],
@@ -931,7 +974,7 @@ async function loadShowcaseAutoRigTemplate(
 }
 
 /** Build a detailed standalone 3D Podracer craft matching PODRACER_ROSTER specs. */
-export function buildPodracerDisplayModel(id: PodracerId): {
+export function buildPodracerDisplayModel(id: PodracerId, isMobile = false): {
   root: THREE.Group;
   plumes: THREE.Object3D[];
   binderGroup: THREE.Group;
@@ -942,26 +985,42 @@ export function buildPodracerDisplayModel(id: PodracerId): {
   const plumes: THREE.Object3D[] = [];
   const fans: THREE.Object3D[] = [];
 
-  const primaryM = new THREE.MeshStandardMaterial({
-    color: spec.primaryHex,
-    roughness: 0.38,
-    metalness: 0.62,
-  });
-  const secondaryM = new THREE.MeshStandardMaterial({
-    color: spec.secondaryHex,
-    roughness: 0.42,
-    metalness: 0.55,
-  });
-  const steelM = new THREE.MeshStandardMaterial({
-    color: 0xaab4c2,
-    roughness: 0.30,
-    metalness: 0.86,
-  });
-  const darkM = new THREE.MeshStandardMaterial({
-    color: 0x22262e,
-    roughness: 0.46,
-    metalness: 0.80,
-  });
+  const primaryM = applyPbrSurface(
+    new THREE.MeshStandardMaterial({
+      color: spec.primaryHex,
+      roughness: 0.38,
+      metalness: 0.62,
+    }),
+    'republicArmor',
+    { repeatX: 2, repeatY: 2 },
+  );
+  const secondaryM = applyPbrSurface(
+    new THREE.MeshStandardMaterial({
+      color: spec.secondaryHex,
+      roughness: 0.42,
+      metalness: 0.55,
+    }),
+    'republicArmor',
+    { repeatX: 2, repeatY: 2 },
+  );
+  const steelM = applyPbrSurface(
+    new THREE.MeshStandardMaterial({
+      color: 0xaab4c2,
+      roughness: 0.30,
+      metalness: 0.86,
+    }),
+    'imperialSteel',
+    { repeatX: 2, repeatY: 2 },
+  );
+  const darkM = applyPbrSurface(
+    new THREE.MeshStandardMaterial({
+      color: 0x22262e,
+      roughness: 0.46,
+      metalness: 0.80,
+    }),
+    'imperialDarkSteel',
+    { repeatX: 2, repeatY: 2 },
+  );
   const plumeOuterMat = new THREE.MeshBasicMaterial({
     color: spec.plumeHex,
     transparent: true,
@@ -981,6 +1040,47 @@ export function buildPodracerDisplayModel(id: PodracerId): {
   const span = spec.nacelleSpan;
   const engLen = 3.2 * spec.nacelleScale[2];
   const engRad = 0.56 * spec.nacelleScale[0];
+
+  const glbParts = clonePodracerParts(id, isMobile);
+  const engScale =
+    id === 'sebulba' ? 1.08 : id === 'gasgano' ? 0.94 : 1.0;
+
+  if (glbParts) {
+    const pairs: [number, THREE.Object3D, THREE.Object3D | null][] = [
+      [1, glbParts.engineR, glbParts.fanR],
+      [-1, glbParts.engineL, glbParts.fanL],
+    ];
+    for (const [s, engObj, fanObj] of pairs) {
+      const ng = new THREE.Group();
+      ng.position.set(s * span, 0.25, 2.5);
+      ng.scale.set(spec.nacelleScale[0], spec.nacelleScale[1], spec.nacelleScale[2]);
+      ng.add(engObj);
+      if (fanObj) {
+        const fanPivot = new THREE.Group();
+        fanPivot.position.z = 1.38 * engScale;
+        fanPivot.add(fanObj);
+        ng.add(fanPivot);
+        fans.push(fanPivot);
+      }
+      const pg = new THREE.Group();
+      pg.position.z = -1.85 * engScale;
+      const r = 0.52;
+      const outer = new THREE.Mesh(new THREE.ConeGeometry(r * 0.74, 2.6, 12, 1, true), plumeOuterMat);
+      outer.rotation.x = -Math.PI * 0.5;
+      outer.position.z = -1.3;
+      const core = new THREE.Mesh(new THREE.ConeGeometry(r * 0.36, 1.85, 10, 1, true), plumeCoreMat);
+      core.rotation.x = -Math.PI * 0.5;
+      core.position.z = -0.92;
+      pg.add(outer, core);
+      ng.add(pg);
+      plumes.push(pg);
+      root.add(ng);
+    }
+    const pod = new THREE.Group();
+    pod.position.set(0, 0.0, -3.2);
+    pod.add(glbParts.cockpit);
+    root.add(pod);
+  } else {
 
   const buildNacelle = (xPos: number, yPos: number, zPos: number, radScale = 1): THREE.Group => {
     const ng = new THREE.Group();
@@ -1078,9 +1178,14 @@ export function buildPodracerDisplayModel(id: PodracerId): {
   tailFinR.rotation.z = -0.26;
   pod.add(hull, nose, canopy, tailFinL, tailFinR);
   root.add(pod);
+  }
 
   // Steel control cables linking pod to turbines
-  const cableMat = new THREE.MeshStandardMaterial({ color: 0x5c6674, metalness: 0.85, roughness: 0.35 });
+  const cableMat = applyPbrSurface(
+    new THREE.MeshStandardMaterial({ color: 0x5c6674, metalness: 0.85, roughness: 0.35 }),
+    'imperialSteel',
+    { repeatX: 1, repeatY: 1 },
+  );
   for (const s of [-1, 1] as const) {
     const start = new THREE.Vector3(s * 0.52, 0.05, -2.0);
     const end = new THREE.Vector3(s * span, 0.22, 1.3);
@@ -1126,9 +1231,21 @@ export function buildPodracerDisplayModel(id: PodracerId): {
 /** Build a crisp 3D 74-Z Speeder Bike display model (standalone, no Game dependency). */
 export function buildSpeederBikeDisplayModel(): { root: THREE.Group; plumes: THREE.Object3D[] } {
   const root = new THREE.Group();
-  const brownM = new THREE.MeshStandardMaterial({ color: 0x5c3c24, roughness: 0.52, metalness: 0.35 });
-  const darkM = new THREE.MeshStandardMaterial({ color: 0x22262e, roughness: 0.44, metalness: 0.78 });
-  const steelM = new THREE.MeshStandardMaterial({ color: 0x8a94a2, roughness: 0.34, metalness: 0.85 });
+  const brownM = applyPbrSurface(
+    new THREE.MeshStandardMaterial({ color: 0x5c3c24, roughness: 0.52, metalness: 0.35 }),
+    'republicArmor',
+    { repeatX: 2, repeatY: 2 },
+  );
+  const darkM = applyPbrSurface(
+    new THREE.MeshStandardMaterial({ color: 0x22262e, roughness: 0.44, metalness: 0.78 }),
+    'imperialDarkSteel',
+    { repeatX: 2, repeatY: 2 },
+  );
+  const steelM = applyPbrSurface(
+    new THREE.MeshStandardMaterial({ color: 0x8a94a2, roughness: 0.34, metalness: 0.85 }),
+    'imperialSteel',
+    { repeatX: 2, repeatY: 2 },
+  );
   const glowM = new THREE.MeshBasicMaterial({ color: 0x58eaff });
 
   const spine = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.24, 2.2), darkM);
@@ -1178,77 +1295,6 @@ export function buildSpeederBikeDisplayModel(): { root: THREE.Group; plumes: THR
   root.add(plume);
 
   return { root, plumes: [plume] };
-}
-
-/** Build a clean standalone Imperial Stormtrooper display model with plastoid armor, helmet & E-11 blaster. */
-function buildStormtrooperDisplayModel(): { root: THREE.Group; armR: THREE.Group; armL: THREE.Group } {
-  const root = new THREE.Group();
-  const whiteM = new THREE.MeshStandardMaterial({ color: 0xf0f4f8, roughness: 0.24, metalness: 0.14 });
-  const undersuitM = new THREE.MeshStandardMaterial({ color: 0x16181e, roughness: 0.78, metalness: 0.08 });
-  const beltM = new THREE.MeshStandardMaterial({ color: 0xe6ecf4, roughness: 0.34, metalness: 0.12 });
-
-  // Legs
-  for (const s of [-1, 1] as const) {
-    const leg = new THREE.Group();
-    leg.position.set(s * 0.115, 0.45, 0);
-    const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.082, 0.072, 0.42, 10), whiteM);
-    thigh.position.y = 0.20;
-    const knee = new THREE.Mesh(new THREE.SphereGeometry(0.072, 10, 8), undersuitM);
-    const shin = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.064, 0.42, 10), whiteM);
-    shin.position.y = -0.22;
-    const boot = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.09, 0.24), whiteM);
-    boot.position.set(0, -0.41, 0.04);
-    leg.add(thigh, knee, shin, boot);
-    root.add(leg);
-  }
-
-  // Pelvis, Belt & Chestplate
-  const pelvis = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.16, 0.22), whiteM);
-  pelvis.position.y = 0.90;
-  const belt = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.07, 0.24), beltM);
-  belt.position.y = 0.99;
-  const abdomen = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.14, 0.22, 12), undersuitM);
-  abdomen.position.y = 1.09;
-  const chest = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.34, 0.26), whiteM);
-  chest.position.y = 1.32;
-  const backPack = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.30, 0.10), whiteM);
-  backPack.position.set(0, 1.32, -0.16);
-  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.075, 0.10, 10), undersuitM);
-  neck.position.y = 1.52;
-  root.add(pelvis, belt, abdomen, chest, backPack, neck);
-
-  // Helmet
-  const helmet = buildStormtrooperHelmet();
-  helmet.position.set(0, 1.66, 0);
-  root.add(helmet);
-
-  // Arms + E-11 Blaster
-  const makeArm = (s: -1 | 1): THREE.Group => {
-    const ag = new THREE.Group();
-    ag.position.set(s * 0.24, 1.42, 0);
-    const pauldron = new THREE.Mesh(new THREE.SphereGeometry(0.092, 10, 8), whiteM);
-    const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.056, 0.28, 10), whiteM);
-    upper.position.y = -0.15;
-    const elbow = new THREE.Mesh(new THREE.SphereGeometry(0.054, 8, 8), undersuitM);
-    elbow.position.y = -0.30;
-    const fore = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.048, 0.26, 10), whiteM);
-    fore.position.set(0, -0.43, 0.06);
-    fore.rotation.x = -0.35;
-    ag.add(pauldron, upper, elbow, fore);
-    return ag;
-  };
-  const armL = makeArm(1);
-  const armR = makeArm(-1);
-  const rifle = buildBlasterRifle();
-  rifle.position.set(0.02, -0.48, 0.22);
-  rifle.rotation.set(0.08, 0.15, 0);
-  armR.add(rifle);
-  armR.rotation.x = -0.58;
-  armL.rotation.x = -0.42;
-  armL.rotation.z = -0.18;
-  root.add(armL, armR);
-
-  return { root, armR, armL };
 }
 
 /** Build a procedural CanvasTexture planetary sphere (zero external AI card dependency). */
@@ -1573,7 +1619,7 @@ export async function buildPlanetDiorama(
     }
     const arc = new THREE.Mesh(
       new THREE.SphereGeometry(5.8, 36, 24),
-      new THREE.MeshStandardMaterial({ color: 0x1b4e86, roughness: 0.65, metalness: 0.1 }),
+      applyPbrSurface(new THREE.MeshStandardMaterial({ color: 0x1b4e86, roughness: 0.65, metalness: 0.1 }), 'jediMarble', { repeatX: 4, repeatY: 2 }),
     );
     arc.position.set(0, -6.9, -1.6);
     root.add(arc);
@@ -1600,7 +1646,7 @@ export async function buildPlanetDiorama(
     }
     const moon = new THREE.Mesh(
       new THREE.SphereGeometry(5.8, 36, 24),
-      new THREE.MeshStandardMaterial({ color: 0x1e663d, roughness: 0.72, metalness: 0.08 }),
+      applyPbrSurface(new THREE.MeshStandardMaterial({ color: 0x1e663d, roughness: 0.72, metalness: 0.08 }), 'jediMarble', { repeatX: 4, repeatY: 2 }),
     );
     moon.position.set(0, -6.9, -1.6);
     root.add(moon);
@@ -1663,7 +1709,11 @@ export async function buildPlanetDiorama(
   const orbiters: { node: THREE.Object3D; r: number; spd: number; phase: number; y: number }[] = [];
 
   if (mapId === 'hoth') {
-    const moonMat = new THREE.MeshStandardMaterial({ color: 0xb8c8d8, roughness: 0.85, metalness: 0.05 });
+    const moonMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0xb8c8d8, roughness: 0.85, metalness: 0.05 }),
+      'jediMarble',
+      { repeatX: 2, repeatY: 2 },
+    );
     for (let i = 0; i < 3; i++) {
       const m = new THREE.Mesh(new THREE.SphereGeometry(0.14 + i * 0.04, 14, 12), moonMat);
       root.add(m);
@@ -1685,7 +1735,7 @@ export async function buildPlanetDiorama(
     root.add(gateRing);
     const gateNode = new THREE.Mesh(
       new THREE.TorusGeometry(0.24, 0.05, 8, 24),
-      new THREE.MeshStandardMaterial({ color: 0x9aa8b8, metalness: 0.72, roughness: 0.35 }),
+      applyPbrSurface(new THREE.MeshStandardMaterial({ color: 0x9aa8b8, metalness: 0.72, roughness: 0.35 }), 'imperialSteel', { repeatX: 2, repeatY: 1 }),
     );
     root.add(gateNode);
     orbiters.push({ node: gateNode, r: 2.38, spd: 0.45, phase: 0.6, y: 0.35 });
@@ -1693,11 +1743,11 @@ export async function buildPlanetDiorama(
     const cc = new THREE.Group();
     const disc = new THREE.Mesh(
       new THREE.CylinderGeometry(0.42, 0.24, 0.14, 24),
-      new THREE.MeshStandardMaterial({ color: 0xf4eee4, roughness: 0.38, metalness: 0.32 }),
+      applyPbrSurface(new THREE.MeshStandardMaterial({ color: 0xf4eee4, roughness: 0.38, metalness: 0.32 }), 'republicArmor', { repeatX: 2, repeatY: 2 }),
     );
     const spire = new THREE.Mesh(
       new THREE.ConeGeometry(0.08, 0.78, 12),
-      new THREE.MeshStandardMaterial({ color: 0xd8d2c8, roughness: 0.42, metalness: 0.48 }),
+      applyPbrSurface(new THREE.MeshStandardMaterial({ color: 0xd8d2c8, roughness: 0.42, metalness: 0.48 }), 'imperialSteel', { repeatX: 2, repeatY: 2 }),
     );
     spire.rotation.x = Math.PI;
     spire.position.y = -0.44;
@@ -1733,7 +1783,7 @@ export async function buildPlanetDiorama(
   } else if (mapId === 'death_star') {
     const dishRim = new THREE.Mesh(
       new THREE.TorusGeometry(0.46, 0.04, 8, 28),
-      new THREE.MeshStandardMaterial({ color: 0x404650, metalness: 0.72, roughness: 0.4 }),
+      applyPbrSurface(new THREE.MeshStandardMaterial({ color: 0x404650, metalness: 0.72, roughness: 0.4 }), 'imperialDarkSteel', { repeatX: 2, repeatY: 1 }),
     );
     dishRim.position.set(0.0, 0.72, radius * 0.88);
     dishRim.rotation.x = -0.38;
@@ -1796,6 +1846,11 @@ export async function buildShowcaseModel(
     if (v === 'firespray') {
       await loadFotgModel('firespray', isMobile, base);
     }
+    if (v === 'starfighter' || v === 'n1' || v === 'delta7b' || v === 'eta2_anakin' || v === 'eta2_mustafar' || v === 'eta2_yoda') {
+      await loadFotgHangarAsset('droid_r2', isMobile);
+    } else if (v === 'ywing') {
+      await loadFotgHangarAsset('droid_r5', isMobile);
+    }
     const built = buildFotgFighterMesh(v, false, item.livery) ?? buildRogueLiteFighterMesh(v);
     for (const f of built.muzzleFlashes) f.visible = false;
     for (const p of built.plumes) {
@@ -1827,17 +1882,27 @@ export async function buildShowcaseModel(
         animateAstromechDome(domeRef, dt, st.enginesLit);
       };
     }
-    root.add(built.model);
-  } else if (item.kind === 'venator_hangar') {
-    await loadFotgModel('venator', isMobile, base);
-    const ven = cloneFotgModel('venator');
-    if (ven) {
-      const hangar = buildVenatorDorsalHangar(isMobile);
-      ven.add(hangar.group);
-      capitalGlowGroup = attachCapitalEngineGlows(ven, 'venator', { color: 0x5cd8ff, plumeLen: 2.2, flares: !isMobile });
-      if (capitalGlowGroup) capitalGlowGroup.visible = false;
-      root.add(ven);
+    if ((v === 'vulture' || v === 'vulture_tpm') && built.model.children[0]) {
+      const vultureRig = attachVultureWalkerStance(built.model, built.model.children[0], built.gearHeight);
+      if (vultureRig) {
+        let stanceK = 0;
+        let walkPhase = 0;
+        let walkAmp = 0;
+        vultureRig.setStance(0, 0, 0, 0);
+        animate = (dt, t, st) => {
+          const target = st.actionActive ? 1 : 0;
+          const step = dt / (target ? 1.15 : 0.80);
+          stanceK = target ? Math.min(1, stanceK + step) : Math.max(0, stanceK - step);
+          const wantWalk = target && stanceK > 0.72 ? 1 : 0;
+          walkAmp += (wantWalk - walkAmp) * (1 - Math.exp(-5 * dt));
+          if (walkAmp > 0.01) walkPhase += dt * 3.6 * walkAmp;
+          vultureRig.setStance(stanceK, t, walkPhase, walkAmp);
+          const allowPlume = st.enginesLit && stanceK < 0.35;
+          for (const p of plumes) p.visible = allowPlume;
+        };
+      }
     }
+    root.add(built.model);
   } else if (item.kind === 'atte') {
     await loadFotgAnimatedModel('atte', isMobile, base);
     const rig = createAtTeRig();
@@ -1890,7 +1955,8 @@ export async function buildShowcaseModel(
       sb.root.rotation.z = st.actionActive ? Math.sin(t * 3.6) * 0.14 : 0;
     };
   } else if (item.kind === 'podracer' && item.podracerId) {
-    const pod = buildPodracerDisplayModel(item.podracerId);
+    await loadPodracerModel(item.podracerId, isMobile);
+    const pod = buildPodracerDisplayModel(item.podracerId, isMobile);
     for (const p of pod.plumes) {
       p.visible = false;
       plumes.push(p);
@@ -1930,9 +1996,9 @@ export async function buildShowcaseModel(
       saber.vaapadIntensity = st.actionActive ? 0.55 : 0;
       saber.update(dt, true, false);
       saber.group.rotation.set(
-        st.actionActive ? 0.62 + Math.sin(t * 3.2) * 0.16 : 0.28 + Math.sin(t * 1.4) * 0.04,
-        st.actionActive ? -0.18 + Math.sin(t * 2.2) * 0.24 : 0.06,
-        st.actionActive ? -0.44 + Math.cos(t * 2.6) * 0.12 : -0.22,
+        st.actionActive ? 0.62 + Math.sin(t * 1.65) * 0.12 : 0.28 + Math.sin(t * 0.85) * 0.035,
+        st.actionActive ? -0.18 + Math.sin(t * 1.15) * 0.16 : 0.06,
+        st.actionActive ? -0.44 + Math.cos(t * 1.35) * 0.09 : -0.22,
       );
     };
   } else if (item.kind === 'delta_commando' && item.commandoId) {
@@ -1994,14 +2060,6 @@ export async function buildShowcaseModel(
     animate = (dt, t, st) => {
       p1.syncPose(t, st.actionActive ? 'shoot' : 'walk', dt);
     };
-  } else if (item.kind === 'stormtrooper') {
-    const stModel = buildStormtrooperDisplayModel();
-    root.add(stModel.root);
-    animate = (_dt, t, st) => {
-      stModel.armR.rotation.x = st.actionActive ? -1.18 + Math.sin(t * 6.5) * 0.08 : -0.58 + Math.sin(t * 1.6) * 0.04;
-      stModel.armL.rotation.x = st.actionActive ? -0.95 + Math.sin(t * 6.5) * 0.04 : -0.42 + Math.sin(t * 1.6) * 0.03;
-      stModel.root.position.y = Math.sin(t * 2.2) * 0.012;
-    };
   } else if (item.kind === 'scout_trooper') {
     const scout = new ScoutTrooperSkin(isMobile);
     await scout.ready;
@@ -2041,8 +2099,8 @@ export async function buildShowcaseModel(
       animate = (dt, t, st) => {
         rig.update(t, st.actionActive ? 'attack' : 'idle', dt, {
           rifleStyle: 'feral',
-          headYaw: Math.sin(t * 2.4) * 0.22,
-          headPitch: st.actionActive ? -0.14 : Math.sin(t * 1.4) * 0.08,
+          headYaw: Math.sin(t * 1.4) * 0.18,
+          headPitch: st.actionActive ? -0.14 : Math.sin(t * 0.85) * 0.06,
         });
       };
     }
@@ -2054,6 +2112,33 @@ export async function buildShowcaseModel(
     animate = (dt, t, st) => {
       inq.syncPose(t, st.actionActive ? 'attack_top' : 'idle', dt);
     };
+  } else if (item.kind === 'astromech' && item.astromechKey) {
+    const droid = await loadFotgHangarAsset(item.astromechKey, isMobile);
+    if (droid) {
+      root.add(droid);
+      const dome = droid.getObjectByName('AstromechDome') ?? null;
+      astromechDome = dome;
+      const isR5 = item.astromechKey === 'droid_r5';
+      animate = (dt, t, st) => {
+        if (dome) animateAstromechDome(dome, dt, st.actionActive);
+        if (st.actionActive) {
+          if (isR5) {
+            // Iconic R5-D4 sputtering motivator jitter
+            droid.rotation.z = Math.sin(t * 28) * 0.032;
+            droid.rotation.x = Math.cos(t * 23) * 0.024;
+            droid.position.y = Math.abs(Math.sin(t * 14)) * 0.018;
+          } else {
+            // Excited R2-D2 rocking chirp tilt
+            droid.rotation.z = Math.sin(t * 5.6) * 0.075;
+            droid.rotation.x = Math.cos(t * 3.8) * 0.035;
+            droid.position.y = 0;
+          }
+        } else {
+          droid.rotation.set(0, 0, 0);
+          droid.position.y = 0;
+        }
+      };
+    }
   } else if (item.kind === 'dc17m') {
     const gun = await loadDc17mGlb();
     if (gun) {
@@ -2139,6 +2224,23 @@ export async function buildShowcaseModel(
             turretYaw: st.actionActive ? Math.sin(t * 0.9) * 0.85 : 0,
             barrelPitch: st.actionActive ? -0.06 + Math.sin(t * 1.5) * 0.14 : 0,
           });
+        };
+      }
+    } else if (item.id === 'ground_vulture_walker') {
+      const m = cloneFotgModel('vulture');
+      if (m) {
+        const craft = new THREE.Group();
+        craft.add(m);
+        root.add(craft);
+        const rig = attachVultureWalkerStance(root, craft, 0.0);
+        rig?.setStance(1, 0, 0, 0);
+        let walkPhase = 0;
+        let walkAmp = 0;
+        animate = (dt, t, st) => {
+          const wantWalk = st.actionActive ? 1 : 0;
+          walkAmp += (wantWalk - walkAmp) * (1 - Math.exp(-6 * dt));
+          if (walkAmp > 0.01) walkPhase += dt * 3.8 * walkAmp;
+          rig?.setStance(1, t, walkPhase, walkAmp);
         };
       }
     } else {
@@ -2423,6 +2525,7 @@ export class MenuPreview3D {
   private isMobile: boolean;
   private spinEnabled = true;
   private spinVel = 0.42;
+  private gpuReleasedForGame = false;
   private mountedContainer: HTMLElement | null = null;
   private thumbCache = new Map<string, string>();
   private thumbQueue: Promise<void> = Promise.resolve();
@@ -2510,33 +2613,58 @@ export class MenuPreview3D {
   }
 
   private ensureRenderer(): THREE.WebGLRenderer | null {
+    if (this.isMobile && this.gpuReleasedForGame) return null;
     if (this.renderer) return this.renderer;
     try {
       const r = new THREE.WebGLRenderer({
         canvas: this.canvas,
         antialias: !this.isMobile,
         alpha: false,
-        powerPreference: 'high-performance',
+        powerPreference: this.isMobile ? 'default' : 'high-performance',
       });
-      r.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.isMobile ? 1.25 : 1.5));
+      r.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.isMobile ? 0.85 : 1.5));
       r.outputColorSpace = THREE.SRGBColorSpace;
       r.toneMapping = THREE.ACESFilmicToneMapping;
       r.toneMappingExposure = 1.12;
-      if (!this.envMap) {
+      if (!this.isMobile && !this.envMap) {
         try {
+          const w = 512;
+          const h = 256;
           const envCanvas = document.createElement('canvas');
-          envCanvas.width = 128;
-          envCanvas.height = 64;
+          envCanvas.width = w;
+          envCanvas.height = h;
           const ctx = envCanvas.getContext('2d');
           if (ctx) {
-            const grad = ctx.createLinearGradient(0, 0, 0, 64);
-            grad.addColorStop(0.0, '#cce6ff');
-            grad.addColorStop(0.32, '#5a94c8');
-            grad.addColorStop(0.52, '#28364e');
-            grad.addColorStop(0.75, '#141d2e');
-            grad.addColorStop(1.0, '#090e18');
+            const grad = ctx.createLinearGradient(0, 0, 0, h);
+            grad.addColorStop(0.0, '#0e1726');
+            grad.addColorStop(0.28, '#22344c');
+            grad.addColorStop(0.46, '#58789e');
+            grad.addColorStop(0.51, '#9cc2e6');
+            grad.addColorStop(0.57, '#2c3a4c');
+            grad.addColorStop(0.78, '#141c28');
+            grad.addColorStop(1.0, '#070b14');
             ctx.fillStyle = grad;
-            ctx.fillRect(0, 0, 128, 64);
+            ctx.fillRect(0, 0, w, h);
+
+            const drawStudioSpot = (cx: number, cy: number, rad: number, inner: string, outer: string) => {
+              const rg = ctx.createRadialGradient(cx, cy, 0, cx, cy, rad);
+              rg.addColorStop(0, inner);
+              rg.addColorStop(1, outer);
+              ctx.fillStyle = rg;
+              ctx.fillRect(cx - rad, cy - rad, rad * 2, rad * 2);
+            };
+            // 4 broad overhead Venator hangar / ILM studio ceiling softboxes for crisp curved canopy & titanium highlights
+            for (const lxFrac of [0.14, 0.38, 0.64, 0.88]) {
+              drawStudioSpot(lxFrac * w, 54, 74, 'rgba(255,253,248,0.98)', 'rgba(140,185,235,0)');
+            }
+            // Twin key overhead studio strip glows (smooth vertical falloff, zero PMREM stippling)
+            for (const kx of [w * 0.34, w * 0.68]) {
+              drawStudioSpot(kx, 46, 34, 'rgba(255,255,255,1.0)', 'rgba(210,232,255,0)');
+            }
+            // Magnetic hangar portal cyan horizon glow & warm key rim bounce
+            drawStudioSpot(256, 126, 140, 'rgba(170,228,255,0.72)', 'rgba(48,108,168,0)');
+            drawStudioSpot(96, 132, 105, 'rgba(255,232,202,0.44)', 'rgba(72,82,96,0)');
+
             const equirect = new THREE.CanvasTexture(envCanvas);
             equirect.mapping = THREE.EquirectangularReflectionMapping;
             equirect.colorSpace = THREE.SRGBColorSpace;
@@ -2931,6 +3059,7 @@ export class MenuPreview3D {
 
   public show(spec: MenuPreviewSpec): void {
     if (this.showcaseActive) return;
+    if (this.isMobile && this.gpuReleasedForGame) return;
     const key = JSON.stringify(spec);
     this.syncVisible();
     if (key === this.currentKey) return;
@@ -3121,8 +3250,9 @@ export class MenuPreview3D {
       }
 
       if (spec.kind === 'podracer') {
-        const pod = buildPodracerDisplayModel(spec.id);
+        await loadPodracerModel(spec.id, mob);
         if (tok !== this.loadToken) return;
+        const pod = buildPodracerDisplayModel(spec.id, mob);
         this.mountNormalized(pod.root, true, 2.3);
         this.activeAnimate = (dt, t) => {
           for (const f of pod.fans) f.rotation.z += dt * 10;
@@ -3212,11 +3342,15 @@ export class MenuPreview3D {
         const grp = new THREE.Group();
         const monolith = new THREE.Mesh(
           new THREE.BoxGeometry(1.05, 3.6, 0.52),
-          new THREE.MeshStandardMaterial({
-            color: 0x12101a,
-            roughness: 0.28,
-            metalness: 0.65,
-          }),
+          applyPbrSurface(
+            new THREE.MeshStandardMaterial({
+              color: 0x12101a,
+              roughness: 0.28,
+              metalness: 0.65,
+            }),
+            'sithObsidian',
+            { repeatX: 2, repeatY: 4 },
+          ),
         );
         monolith.position.set(0, 1.8, -1.15);
         const runeGlow = new THREE.Mesh(
@@ -3230,7 +3364,7 @@ export class MenuPreview3D {
         runeGlow.position.set(0, 1.85, -1.15);
         const plinth = new THREE.Mesh(
           new THREE.CylinderGeometry(1.55, 1.85, 0.24, 16),
-          new THREE.MeshStandardMaterial({ color: 0x242834, roughness: 0.72, metalness: 0.35 }),
+          applyPbrSurface(new THREE.MeshStandardMaterial({ color: 0x242834, roughness: 0.72, metalness: 0.35 }), 'imperialDarkSteel', { repeatX: 2, repeatY: 2 }),
         );
         plinth.position.y = -0.12;
         grp.add(monolith, runeGlow, plinth);
@@ -3261,8 +3395,8 @@ export class MenuPreview3D {
             saber.group.position.copy(handWorld);
           }
           saber.update(dt, true, false);
-          saber.group.rotation.set(0.56 + Math.sin(t * 2.4) * 0.12, -0.16 + Math.sin(t * 1.8) * 0.14, -0.38);
-          runeGlow.scale.x = 0.88 + Math.sin(t * 3.4) * 0.14;
+          saber.group.rotation.set(0.56 + Math.sin(t * 1.35) * 0.09, -0.16 + Math.sin(t * 1.05) * 0.10, -0.38);
+          runeGlow.scale.x = 0.88 + Math.sin(t * 2.1) * 0.10;
         };
         return;
       }
@@ -3322,10 +3456,10 @@ export class MenuPreview3D {
         if (this.showcaseAutoResumeT <= 0) this.showcaseAutoSpin = true;
       }
       if (this.showcaseAutoSpin) {
-        this.showcaseTargetYaw += 0.34 * dt;
+        this.showcaseTargetYaw += 0.22 * dt;
       }
 
-      const dampK = 1 - Math.exp(-11 * dt);
+      const dampK = 1 - Math.exp(-8.5 * dt);
       this.showcaseYaw += (this.showcaseTargetYaw - this.showcaseYaw) * dampK;
       this.showcasePitch += (this.showcaseTargetPitch - this.showcasePitch) * dampK;
       this.showcaseDist += (this.showcaseTargetDist - this.showcaseDist) * dampK;
@@ -3434,12 +3568,36 @@ export class MenuPreview3D {
     this.raf = requestAnimationFrame(this.tick);
   };
 
-  public dispose(): void {
+  public releaseGpuResources(lockForMobile = false): void {
     this.running = false;
     cancelAnimationFrame(this.raf);
+    this.raf = 0;
+    if (lockForMobile) {
+      this.gpuReleasedForGame = true;
+    }
+    this.clearHolder();
+    this.currentKey = '';
+    this.thumbCache.clear();
+    this.scene.environment = null;
     this.envMap?.dispose();
     this.envMap = null;
-    this.renderer?.dispose();
-    this.renderer = null;
+    if (this.renderer) {
+      const r = this.renderer;
+      this.renderer = null;
+      let gl: WebGLRenderingContext | WebGL2RenderingContext | null = null;
+      try {
+        gl = r.getContext();
+      } catch {}
+      try {
+        r.dispose();
+      } catch {}
+      try {
+        gl?.getExtension('WEBGL_lose_context')?.loseContext();
+      } catch {}
+    }
+  }
+
+  public dispose(): void {
+    this.releaseGpuResources(true);
   }
 }

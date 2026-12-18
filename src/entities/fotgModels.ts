@@ -5,6 +5,8 @@ import { clone as skeletonClone } from 'three/examples/jsm/utils/SkeletonUtils.j
 import type { ShipVariant } from '../vehicles/ship';
 import type { BuiltShipMesh, FoilPivot } from './shipMeshes';
 import { buildStaticHangarCloneGuard } from './cloneTrooper';
+import { withGlbCacheBust } from '../core/assetUrl';
+import { applyPbrSurface, setPbrQualityTier } from '../world/pbrMaterials';
 
 export type FotgModelKey =
   | 'starfighter'
@@ -28,12 +30,14 @@ export type FotgModelKey =
   | 'delta7'
   | 'delta7_yellow'
   | 'delta7_blue'
+  | 'delta7b'
   | 'eta2_anakin'
   | 'eta2_obiwan'
   | 'eta2_ahsoka'
   | 'eta2_mace'
   | 'eta2_mustafar'
   | 'eta2_utapau'
+  | 'eta2_yoda'
   | 'firespray_jango'
   | 'vulture'
   | 'vulture_tpm'
@@ -107,6 +111,7 @@ const MODEL_FILES: Record<FotgModelKey, string> = {
   delta7: 'delta7.glb',
   delta7_yellow: 'delta7.glb',
   delta7_blue: 'delta7.glb',
+  delta7b: 'delta7b.glb',
   eta2_anakin: 'eta2_anakin.glb',
   eta2_obiwan: 'eta2_obiwan.glb',
   // Ahsoka, Mustafar Green, Utapau Blue, and Mace fly canonical Eta-2 airframes repainted at load time; Jango shares Slave I hull
@@ -114,6 +119,7 @@ const MODEL_FILES: Record<FotgModelKey, string> = {
   eta2_mace: 'eta2_anakin.glb',
   eta2_mustafar: 'eta2_obiwan.glb',
   eta2_utapau: 'eta2_obiwan.glb',
+  eta2_yoda: 'eta2_yoda.glb',
   firespray_jango: 'firespray.glb',
   vulture: 'vulture.glb',
   vulture_tpm: 'vulture.glb',
@@ -217,6 +223,7 @@ export type FotgHangarAssetKey =
   | 'hangar_light'
   | 'landing_platform'
   | 'droid_r2'
+  | 'droid_r5'
   | 'droid_gonk'
   | 'droid_wed';
 
@@ -230,6 +237,7 @@ const HANGAR_ASSET_FILES: Record<FotgHangarAssetKey, string> = {
   hangar_light: 'hangar_light.glb',
   landing_platform: 'landing_platform.glb',
   droid_r2: 'droid_r2.glb',
+  droid_r5: 'droid_r5.glb',
   droid_gonk: 'droid_gonk.glb',
   droid_wed: 'droid_wed.glb',
 };
@@ -243,6 +251,106 @@ export function setFotgBaseUrl(base: string): void {
 }
 let coruscantTex: THREE.Texture | null = null;
 let loaded = false;
+let _ultraLowMode = false;
+let _mobileLoadChain: Promise<void> = Promise.resolve();
+
+export function setFotgUltraLowMode(on: boolean): void {
+  _ultraLowMode = on;
+  if (on) setPbrQualityTier(true, true);
+}
+
+export function isFotgUltraLowMode(): boolean {
+  return _ultraLowMode;
+}
+
+export function runSerializedMobile<T>(useQueue: boolean, fn: () => Promise<T>): Promise<T> {
+  if (!useQueue) return fn();
+  const prev = _mobileLoadChain;
+  let release!: () => void;
+  _mobileLoadChain = new Promise<void>((r) => {
+    release = r;
+  });
+  return prev.then(async () => {
+    try {
+      return await fn();
+    } finally {
+      await new Promise<void>((r) => setTimeout(r, 0));
+      release();
+    }
+  });
+}
+
+export function disposeTextureCompletely(tex: THREE.Texture | null | undefined): void {
+  if (!tex || tex.userData?.sharedPbrSingleton) return;
+  const img = tex.image as { close?: () => void } | null | undefined;
+  if (img && typeof img.close === 'function') {
+    try {
+      img.close();
+    } catch {}
+  }
+  try {
+    tex.dispose();
+  } catch {}
+}
+
+export function stripSecondaryPbrMapsOnMobile(sm: THREE.MeshStandardMaterial, aggressive: boolean): void {
+  const disposeField = (tex: THREE.Texture | null): null => {
+    if (tex) disposeTextureCompletely(tex);
+    return null;
+  };
+  if (aggressive) {
+    sm.normalMap = disposeField(sm.normalMap);
+    sm.roughnessMap = disposeField(sm.roughnessMap);
+    sm.metalnessMap = disposeField(sm.metalnessMap);
+    sm.aoMap = disposeField(sm.aoMap);
+    sm.bumpMap = disposeField(sm.bumpMap);
+  } else {
+    sm.roughnessMap = disposeField(sm.roughnessMap);
+    sm.metalnessMap = disposeField(sm.metalnessMap);
+    sm.aoMap = disposeField(sm.aoMap);
+  }
+}
+
+export function disposeObjectTree(root: THREE.Object3D | null | undefined): void {
+  if (!root) return;
+  const seenTex = new Set<THREE.Texture>();
+  const seenMat = new Set<THREE.Material>();
+  const seenGeo = new Set<THREE.BufferGeometry>();
+  root.traverse((obj) => {
+    const m = obj as THREE.Mesh;
+    if (!m.isMesh) return;
+    if (m.geometry && !seenGeo.has(m.geometry)) {
+      seenGeo.add(m.geometry);
+      try {
+        m.geometry.dispose();
+      } catch {}
+    }
+    const mats = Array.isArray(m.material) ? m.material : [m.material];
+    for (const mat of mats) {
+      if (!mat || seenMat.has(mat)) continue;
+      seenMat.add(mat);
+      const sm = mat as THREE.MeshStandardMaterial;
+      for (const tex of [sm.map, sm.normalMap, sm.roughnessMap, sm.metalnessMap, sm.emissiveMap, sm.aoMap, sm.bumpMap]) {
+        if (tex && !seenTex.has(tex)) {
+          seenTex.add(tex);
+          disposeTextureCompletely(tex);
+        }
+      }
+      try {
+        mat.dispose();
+      } catch {}
+    }
+  });
+}
+
+export function evictFotgModelsExcept(keep: ReadonlySet<FotgModelKey>): void {
+  for (const k of Object.keys(cache) as FotgModelKey[]) {
+    if (keep.has(k)) continue;
+    const tpl = cache[k];
+    delete cache[k];
+    if (tpl) disposeObjectTree(tpl);
+  }
+}
 
 const COCKPIT_FILES: Partial<Record<ShipVariant, string>> = {
   starfighter: 'starfighter.glb',
@@ -259,12 +367,14 @@ const COCKPIT_FILES: Partial<Record<ShipVariant, string>> = {
   z95: 'z95.glb',
   n1: 'n1.glb',
   delta7: 'delta7.glb',
+  delta7b: 'delta7.glb',
   eta2_anakin: 'eta2_anakin.glb',
   eta2_obiwan: 'eta2_obiwan.glb',
   eta2_ahsoka: 'eta2_obiwan.glb',
   eta2_mace: 'eta2_anakin.glb',
   eta2_mustafar: 'eta2_obiwan.glb',
   eta2_utapau: 'eta2_obiwan.glb',
+  eta2_yoda: 'eta2_anakin.glb',
   tie_fighter: 'tie_interceptor.glb',
   tie_interceptor: 'tie_interceptor.glb',
   tie_bomber: 'tie_bomber.glb',
@@ -425,7 +535,7 @@ const _aztecHookedMats = new WeakSet<THREE.Material>();
 const _shipMetalHookedMats = new WeakSet<THREE.Material>();
 const _skipTierObjects = new WeakSet<THREE.Object3D>();
 const _skipTierMaterials = new WeakSet<THREE.Material>();
-const _downscaledTextures = new WeakSet<THREE.Texture>();
+const _downscaledMaxDim = new WeakMap<THREE.Texture, number>();
 
 export function protectCustomShaderMaterial<T extends THREE.Material>(mat: T): T {
   _skipTierMaterials.add(mat);
@@ -626,7 +736,7 @@ function getBrushedMetalDetailTexture(): THREE.DataTexture {
  * - Triplanar longitudinal brushed-durasteel micro-grain & geometric bevel edge burnishing
  * - Anodized gunmetal F0 floor on dark TIE solar grilles & dual-lobe grazing metallic Fresnel luster
  */
-export type ShipMetalProfile = 'weathered' | 'alloy' | 'chrome' | 'anodized';
+export type ShipMetalProfile = 'weathered' | 'alloy' | 'chrome' | 'anodized' | 'jedi_pbr';
 export type CockpitCanopyStyle = 'bubble_hoop' | 'trapezoid' | 'tie_octagonal';
 
 export function getCockpitCanopyStyle(variant: ShipVariant): CockpitCanopyStyle {
@@ -636,6 +746,7 @@ export function getCockpitCanopyStyle(variant: ShipVariant): CockpitCanopyStyle 
     variant === 'vwing' ||
     variant === 'n1' ||
     variant === 'delta7' ||
+    variant === 'delta7b' ||
     variant === 'cloud_car' ||
     variant === 'nantex' ||
     variant.startsWith('eta2_')
@@ -910,6 +1021,84 @@ function enhanceGlbCockpitGlassMaterial(sm: THREE.MeshStandardMaterial, style: C
   sm.needsUpdate = true;
 }
 
+/**
+ * Film-grade curved smoked aerospace canopy glass for exterior Jedi Interceptors & Starfighters:
+ * deep smoked obsidian slate tint with crisp dielectric Schlick Fresnel clearcoat sheen,
+ * bright curved overhead hangar/sunlight specular strips, and transparent head-on cockpit view.
+ */
+function enhanceExteriorCanopyGlassMaterial(sm: THREE.MeshStandardMaterial): void {
+  _skipTierMaterials.add(sm);
+  sm.color.setRGB(0.032, 0.050, 0.076);
+  sm.roughness = 0.035;
+  sm.metalness = 0.14;
+  sm.transparent = true;
+  sm.opacity = 0.70;
+  sm.depthWrite = false;
+  sm.side = THREE.FrontSide;
+  sm.envMapIntensity = 3.2;
+  sm.customProgramCacheKey = () => 'eo42-jedi-ext-glass-v1';
+  sm.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vGlassWorldPos;
+        varying vec3 vGlassWorldNorm;`,
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vec4 eo42GlassW = modelMatrix * vec4(transformed, 1.0);
+        mat3 eo42GlassM3 = mat3(modelMatrix[0].xyz, modelMatrix[1].xyz, modelMatrix[2].xyz);
+        vGlassWorldPos = eo42GlassW.xyz;
+        vGlassWorldNorm = normalize(eo42GlassM3 * normal);`,
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vGlassWorldPos;
+        varying vec3 vGlassWorldNorm;`,
+      )
+      .replace(
+        '#include <dithering_fragment>',
+        `{
+          vec3 gWPos = vGlassWorldPos;
+          vec3 gV = normalize(cameraPosition - gWPos);
+          vec3 gN = normalize(vGlassWorldNorm);
+          vec3 gNf = dot(gN, gV) >= 0.0 ? gN : -gN;
+          float gNdv = clamp(abs(dot(gN, gV)), 0.0, 1.0);
+          vec3 gR = reflect(-gV, gNf);
+
+          // Dielectric clearcoat Schlick Fresnel (low head-on opacity, mirror-gloss grazing curves)
+          float gFres = 0.06 + 0.94 * pow(1.0 - gNdv, 3.6);
+
+          // Curved overhead hangar / sky light-strip reflection across canopy bubble
+          float gOverheadBand = smoothstep(0.18, 0.78, gR.y) * (0.65 + 0.35 * smoothstep(0.25, 0.85, abs(sin(gR.x * 3.2 + gR.z * 2.1))));
+          vec3 gStripCol = vec3(0.86, 0.93, 1.0) * (gOverheadBand * (0.14 + 0.56 * gFres));
+
+          // Razor-sharp curved crown specular flare + aerospace clearcoat sweep
+          vec3 gKeyDir = normalize(vec3(0.45, 0.78, 0.42));
+          vec3 gH = normalize(gKeyDir + gV);
+          float gHdn = max(dot(gNf, gH), 0.0);
+          float gSpecTight = pow(gHdn, 160.0) * 1.15;
+          float gSpecBroad = pow(gHdn, 22.0) * 0.24;
+          vec3 gSpecCol = vec3(1.0, 0.98, 0.94) * (gSpecTight + gSpecBroad) * (0.45 + 0.55 * gFres);
+
+          // Cool cyan-silver horizon rim reflection on curved side panes
+          float gHorizonRim = pow(1.0 - abs(gR.y), 3.0) * 0.16 * (0.30 + 0.70 * gFres);
+          vec3 gRimCol = vec3(0.55, 0.78, 1.0) * gHorizonRim;
+
+          gl_FragColor.rgb += gStripCol + gSpecCol + gRimCol;
+          gl_FragColor.a = clamp(0.46 + gFres * 0.48 + gSpecTight * 0.35 + gOverheadBand * gFres * 0.22, 0.44, 0.95);
+        }
+        #include <dithering_fragment>`,
+      );
+  };
+  sm.needsUpdate = true;
+}
+
 export function attachStarshipMetalShader(
   sm: THREE.MeshStandardMaterial,
   objGrainScale: number,
@@ -927,20 +1116,23 @@ export function attachStarshipMetalShader(
   const profile: ShipMetalProfile =
     typeof profileOrChrome === 'boolean' ? (profileOrChrome ? 'chrome' : 'alloy') : profileOrChrome;
   const isChromeCraft = profile === 'chrome';
-  // uRoughProfile: 0.0 = Republic satin alloy (ARC-170) / Naboo chrome (N-1), 1.0 = Crisp rough weathered Rebel armor (X-Wing), 0.55 = Imperial cold satin steel
+  const isJediPbr = profile === 'jedi_pbr';
+  // uRoughProfile: 0.0 = Republic satin alloy (ARC-170) / Naboo chrome (N-1) / Jedi PBR, 1.0 = Crisp rough weathered Rebel armor (X-Wing), 0.55 = Imperial cold satin steel
   const roughProfileVal = profile === 'weathered' ? 1.0 : profile === 'anodized' ? 0.55 : 0.0;
   const grainScaleUniform = { value: objGrainScale };
   const chromeFlagUniform = { value: isChromeCraft ? 1.0 : 0.0 };
+  const jediPbrUniform = { value: isJediPbr ? 1.0 : 0.0 };
   const roughProfileUniform = { value: roughProfileVal };
   const ckStyleId = cockpitCanopyStyle === 'bubble_hoop' ? 0 : cockpitCanopyStyle === 'trapezoid' ? 1 : cockpitCanopyStyle === 'tie_octagonal' ? 2 : -1;
   const keyStr = `${objGrainScale.toFixed(3)}-${profile}${cockpitCanopyStyle ? `-ck-${cockpitCanopyStyle}` : ''}`;
 
-  sm.customProgramCacheKey = () => `eo42-starship-metal-pbr-v5-${keyStr}`;
+  sm.customProgramCacheKey = () => `eo42-starship-metal-pbr-v6-${keyStr}`;
   sm.onBeforeCompile = (shader) => {
     shader.uniforms.uBrushMetalTex = { value: getBrushedMetalDetailTexture() };
     shader.uniforms.uMetalGrainScale = grainScaleUniform;
     shader.uniforms.uShipMetalStrength = _shipMetalStrength;
     shader.uniforms.uIsChromeCraft = chromeFlagUniform;
+    shader.uniforms.uIsJediPbr = jediPbrUniform;
     shader.uniforms.uRoughProfile = roughProfileUniform;
     if (cockpitCanopyStyle) {
       shader.uniforms.uCkSunDir = COCKPIT_LIGHT_UNIFORMS.uCkSunDir;
@@ -994,6 +1186,7 @@ export function attachStarshipMetalShader(
         uniform float uMetalGrainScale;
         uniform float uShipMetalStrength;
         uniform float uIsChromeCraft;
+        uniform float uIsJediPbr;
         uniform float uRoughProfile;
         varying vec3 vMetalObjPos;
         varying vec3 vMetalObjNorm;${
@@ -1037,7 +1230,13 @@ export function attachStarshipMetalShader(
         float eo42Sat = eo42Chroma / max(eo42MaxC, 1e-4);
         float eo42ChromeMask = 0.0;
 
-        if (uShipMetalStrength > 0.01) {
+        if (uShipMetalStrength > 0.01 && uIsJediPbr > 0.5) {
+          // Preserve authored Jedi PBR roughnessMap & metalnessMap; add crisp close-range triplanar anisotropic shimmer
+          float cleanMetalFade = 1.0 - smoothstep(0.68, 0.85, roughnessFactor);
+          float jediRoughDelta = ((eo42Brush.r - 0.5) * 0.036 + (eo42Brush.g - 0.5) * 0.028) * eo42BrushFade * cleanMetalFade;
+          roughnessFactor = clamp(roughnessFactor + jediRoughDelta, 0.09, 0.90);
+          diffuseColor.rgb *= 1.0 + (eo42Brush.r - 0.5) * 0.048 * eo42BrushFade;
+        } else if (uShipMetalStrength > 0.01) {
           // Separate carbon blast-scorch / exhaust soot from painted military alloy & exposed bare mechanical steel
           float sootMask = smoothstep(0.74, 0.86, roughnessFactor) * (1.0 - smoothstep(0.05, 0.24, eo42Lum));
           float bareAlloy = clamp(
@@ -1118,18 +1317,31 @@ export function attachStarshipMetalShader(
         '#include <normal_fragment_maps>',
         `#include <normal_fragment_maps>
         if (uShipMetalStrength > 0.01) {
-          // Suppress 8x8 JPEG DCT mosquito noise on smooth chrome/alloy while boosting crisp panel seams & rivets on weathered X-Wing hulls!
           vec3 nmDelta = normal - eo42BaseNorm;
-          float nmMag = length(nmDelta);
-          float gateGain = mix(0.88, 1.24, uRoughProfile);
-          float cleanGate = smoothstep(mix(0.026, 0.018, uRoughProfile), mix(0.095, 0.068, uRoughProfile), nmMag) * mix(gateGain, 0.25, eo42ChromeMask);
-          normal = normalize(eo42BaseNorm + nmDelta * cleanGate);
+          if (uIsJediPbr > 0.5) {
+            // Preserve fine synthesized procedural panel seams, rivets, and brushed grain without JPEG gating
+            normal = normalize(eo42BaseNorm + nmDelta * 1.12);
+          } else {
+            // Suppress 8x8 JPEG DCT mosquito noise on smooth chrome/alloy while boosting crisp panel seams & rivets on weathered X-Wing hulls!
+            float nmMag = length(nmDelta);
+            float gateGain = mix(0.88, 1.24, uRoughProfile);
+            float cleanGate = smoothstep(mix(0.026, 0.018, uRoughProfile), mix(0.095, 0.068, uRoughProfile), nmMag) * mix(gateGain, 0.25, eo42ChromeMask);
+            normal = normalize(eo42BaseNorm + nmDelta * cleanGate);
+          }
         }`,
       )
       .replace(
         '#include <lights_physical_fragment>',
         `#include <lights_physical_fragment>
-        if (uShipMetalStrength > 0.01) {
+        if (uShipMetalStrength > 0.01 && uIsJediPbr > 0.5) {
+          // Aerospace lacquer F0 on satin painted panels + high conductor F0 on brushed titanium plates, suppressed inside matte soot
+          float sootCalm = 1.0 - smoothstep(0.65, 0.84, material.roughness);
+          vec3 lacquerF0 = mix(vec3(0.068), vec3(0.110), clamp(eo42Sat * 1.2, 0.0, 1.0));
+          float condLum = smoothstep(0.05, 0.34, eo42Lum);
+          vec3 tiSteelF0 = mix(vec3(0.62), vec3(0.86), condLum) * vec3(0.95, 0.98, 1.04);
+          vec3 jediSpecF0 = mix(lacquerF0, tiSteelF0, metalnessFactor) * mix(0.38, 1.0, sootCalm);
+          material.specularColor = mix(material.specularColor, max(material.specularColor, jediSpecF0), uShipMetalStrength * 0.86);
+        } else if (uShipMetalStrength > 0.01) {
           // Physical conductor F0 on alloy/chrome (ARC-170, N-1) vs restrained matte-armor F0 on weathered painted Rebel craft (X-Wing)!
           vec3 hueNorm = diffuseColor.rgb / max(eo42MaxC, 0.08);
           float f0Scale = mix(0.58, 0.24, uRoughProfile);
@@ -1155,8 +1367,8 @@ export function attachStarshipMetalShader(
           float smoothnessM = clamp(1.0 - roughnessFactor, 0.0, 1.0);
           float fresnelM = pow(1.0 - ndvM, 3.6) * (0.30 + 0.70 * smoothnessM);
           vec3 metalTint = mix(vec3(0.80, 0.87, 0.96), max(diffuseColor.rgb, vec3(0.30, 0.33, 0.38)), 0.45);
-          float rimWeight = mix(0.24, 0.065, uRoughProfile);
-          float dirSpecBoost = mix(0.28, 0.06, uRoughProfile);
+          float rimWeight = mix(mix(0.24, 0.065, uRoughProfile), 0.34, uIsJediPbr);
+          float dirSpecBoost = mix(mix(0.28, 0.06, uRoughProfile), 0.36, uIsJediPbr);
           reflectedLight.indirectSpecular += metalTint * (fresnelM * rimWeight * uShipMetalStrength);
           reflectedLight.directSpecular *= 1.0 + dirSpecBoost * smoothnessM * uShipMetalStrength;
         }${
@@ -1300,7 +1512,7 @@ export function attachAztecDetailShader(sm: THREE.MeshStandardMaterial, objTileF
  */
 function attachExecutorHullShader(
   sm: THREE.MeshStandardMaterial,
-  role: 'armor' | 'cityscape' | 'trench',
+  role: 'armor' | 'trim' | 'cityscape' | 'trench',
 ): void {
   if (_aztecHookedMats.has(sm)) return;
   _aztecHookedMats.add(sm);
@@ -1312,25 +1524,30 @@ function attachExecutorHullShader(
   sm.roughnessMap = null;
   sm.side = THREE.DoubleSide;
   if (role === 'armor') {
-    sm.color.setHex(0xc4cedb);
-    sm.metalness = 0.34;
+    sm.color.setHex(0xaab4c2);
+    sm.metalness = 0.30;
     sm.roughness = 0.48;
-    sm.envMapIntensity = 1.08;
+    sm.envMapIntensity = 1.0;
+  } else if (role === 'trim') {
+    sm.color.setHex(0x5a6574);
+    sm.metalness = 0.42;
+    sm.roughness = 0.48;
+    sm.envMapIntensity = 0.98;
   } else if (role === 'cityscape') {
-    // Faithful ILM studio model: cool light-medium warship steel-grey cityscape rather than flat black silhouettes
-    sm.color.setHex(0x9aa6b6);
+    // Faithful ILM studio model: slate-grey superstructure contrasting cleanly without black crush
+    sm.color.setHex(0x727e8e);
     sm.metalness = 0.32;
-    sm.roughness = 0.52;
-    sm.envMapIntensity = 0.96;
+    sm.roughness = 0.54;
+    sm.envMapIntensity = 0.94;
   } else {
-    sm.color.setHex(0x4b5666);
+    sm.color.setHex(0x3e4756);
     sm.metalness = 0.40;
-    sm.roughness = 0.56;
+    sm.roughness = 0.58;
     sm.envMapIntensity = 0.88;
   }
 
-  const roleCode = role === 'armor' ? '0.0' : role === 'cityscape' ? '1.0' : '2.0';
-  sm.customProgramCacheKey = () => `eo42-executor-ilm-pbr-v1-${role}`;
+  const roleCode = role === 'armor' ? '0.0' : role === 'cityscape' ? '1.0' : role === 'trench' ? '2.0' : '3.0';
+  sm.customProgramCacheKey = () => `eo42-executor-ilm-pbr-v2-${role}`;
   sm.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -1399,26 +1616,36 @@ function attachExecutorHullShader(
         // 3. Fine hatch & greeble micro-plating (crisp during low-altitude trench runs)
         float execFineAA = 1.0 - smoothstep(0.16, 0.85, execFw);
         vec3 execFine = execFineAA > 0.01 ? execTriSample(execP * vec3(1.0, 1.35, 1.0) + vec3(9.2, 2.3, 5.1), execN, vec2(1.15, 2.4), 0.22) : vec3(0.5, 1.0, 0.0);
+        // 4. Ultra-close-up micro-panel & maintenance hatch seams (razor sharp 5-20 m from hull)
+        float execMicroAA = 1.0 - smoothstep(0.05, 0.30, execFw);
+        vec3 execMicro = execMicroAA > 0.01 ? execTriSample(execP + vec3(1.9, 5.7, 3.3), execN, vec2(0.32, 0.72), 0.24) : vec3(0.5, 1.0, 0.0);
 
         float macroTone = 0.88 + execMacro.x * 0.24;
         float medTone = mix(1.0, 0.86 + execMed.x * 0.28, execMedAA * 0.88);
         float fineTone = mix(1.0, 0.90 + execFine.x * 0.20, execFineAA * 0.65);
-        float seamDark = mix(0.80, 1.0, execMacro.y) * mix(1.0, mix(0.84, 1.0, execMed.y), execMedAA) * mix(1.0, mix(0.90, 1.0, execFine.y), execFineAA);
-        diffuseColor.rgb *= macroTone * medTone * fineTone * seamDark;
+        float microTone = mix(1.0, 0.90 + execMicro.x * 0.20, execMicroAA * 0.75);
+        float seamDark =
+          mix(0.80, 1.0, execMacro.y) *
+          mix(1.0, mix(0.84, 1.0, execMed.y), execMedAA) *
+          mix(1.0, mix(0.90, 1.0, execFine.y), execFineAA) *
+          mix(1.0, mix(0.88, 1.0, execMicro.y), execMicroAA);
+        diffuseColor.rgb *= macroTone * medTone * fineTone * microTone * seamDark;
 
         float execWallMask = 1.0 - smoothstep(0.45, 0.72, abs(execN.y));
-        if (execRole < 0.5) {
-          // Subtle bow/wingtip weathering streak & edge depth accent along outer wedge slopes
-          float ridgeAccent = smoothstep(0.0, 5.5, abs(execP.x)) * (0.94 + 0.06 * smoothstep(2.0, 9.0, execP.y));
-          diffuseColor.rgb *= ridgeAccent;
+        if (execRole < 0.5 || execRole > 2.5) {
+          // Longitudinal bow-to-stern warship armor tonal striping & subtle wing edge depth accent
+          float streakH = execHash21(vec2(floor(execP.x * 0.42), floor(execP.z * 0.05)));
+          float stripK = mix(0.96, 1.04, streakH);
+          float ridgeAccent = execRole < 0.5 ? (0.94 + 0.06 * smoothstep(0.0, 5.5, abs(execP.x))) * (0.94 + 0.06 * smoothstep(2.0, 9.0, execP.y)) : 0.96;
+          diffuseColor.rgb *= stripK * ridgeAccent;
         } else if (execRole < 1.5) {
           // Cityscape horizontal floor deck tiers on skyscraper walls + top roof recess AO
-          float deckBands = mix(1.0, 0.82 + 0.28 * step(0.46, fract(execP.y * 1.45)), execWallMask * (1.0 - smoothstep(0.6, 3.2, execFw)));
-          float cityBasinAO = mix(0.80, 1.0, smoothstep(-3.0, 10.5, execP.y));
+          float deckBands = mix(1.0, 0.80 + 0.30 * step(0.44, fract(execP.y * 1.65)), execWallMask * (1.0 - smoothstep(0.6, 3.2, execFw)));
+          float cityBasinAO = mix(0.76, 1.0, smoothstep(-3.0, 12.0, execP.y));
           diffuseColor.rgb *= deckBands * cityBasinAO;
         } else {
           // Equatorial trench vertical rib bulkheads & recessed structural shadow
-          float rib = mix(1.0, 0.78 + 0.24 * step(0.55, fract((execP.z + execP.x) * 0.42)), execWallMask * execMedAA);
+          float rib = mix(1.0, 0.76 + 0.26 * step(0.54, fract((execP.z + execP.x) * 0.48)), execWallMask * execMedAA);
           diffuseColor.rgb *= rib;
         }`,
       )
@@ -1427,49 +1654,50 @@ function attachExecutorHullShader(
         `#include <metalnessmap_fragment>
         float panelVar = clamp((execMacro.x - 0.5) * 0.85 + (execMed.x - 0.5) * 0.65 * execMedAA, -0.35, 0.35);
         metalnessFactor = clamp(metalnessFactor + panelVar * 0.18, 0.24, 0.56);
-        float baseR = execRole < 0.5 ? 0.47 : execRole < 1.5 ? 0.52 : 0.58;
-        roughnessFactor = clamp(baseR - panelVar * 0.18 + (1.0 - execMacro.y) * 0.16, 0.34, 0.78);`,
+        float baseR = execRole < 0.5 ? 0.47 : execRole > 2.5 ? 0.46 : execRole < 1.5 ? 0.52 : 0.58;
+        roughnessFactor = clamp(baseR - panelVar * 0.18 + (1.0 - execMacro.y) * 0.16, 0.32, 0.78);`,
       )
       .replace(
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
         if (execRole > 0.5 && execRole < 1.5) {
-          float winAA = 1.0 - smoothstep(1.1, 4.4, execFw);
+          float winAA = 1.0 - smoothstep(0.85, 3.6, execFw);
           if (execWallMask > 0.05 && winAA > 0.01) {
             float uCoord = abs(execN.x) > abs(execN.z) ? execP.z : execP.x;
-            vec2 wCell = floor(vec2(uCoord * 1.15, execP.y * 1.85));
-            vec2 wFrac = fract(vec2(uCoord * 1.15, execP.y * 1.85));
-            float wSeed = execHash21(wCell + vec2(floor(execP.x * 0.15), floor(execP.z * 0.08)));
-            float wBox = step(0.24, wFrac.x) * step(wFrac.x, 0.76) * step(0.28, wFrac.y) * step(wFrac.y, 0.72);
-            float wOn = step(0.84, wSeed) * wBox * execWallMask * winAA;
-            vec3 winCol = mix(vec3(0.76, 0.90, 1.0), vec3(1.0, 0.85, 0.64), step(0.94, wSeed));
-            totalEmissiveRadiance += winCol * (wOn * 0.82);
+            vec2 wCell = floor(vec2(uCoord * 1.45, execP.y * 2.25));
+            vec2 wFrac = fract(vec2(uCoord * 1.45, execP.y * 2.25));
+            float wSeed = execHash21(wCell + vec2(floor(execP.x * 0.18), floor(execP.z * 0.11)));
+            float wBox = step(0.22, wFrac.x) * step(wFrac.x, 0.78) * step(0.30, wFrac.y) * step(wFrac.y, 0.70);
+            float wOn = step(0.85, wSeed) * wBox * execWallMask * winAA;
+            vec3 winCol = mix(vec3(0.76, 0.90, 1.0), vec3(1.0, 0.84, 0.60), step(0.93, wSeed));
+            totalEmissiveRadiance += winCol * (wOn * 0.88);
           }
-        } else if (execRole > 1.5) {
-          float trAA = 1.0 - smoothstep(1.0, 4.2, execFw);
-          if (execWallMask > 0.1 && trAA > 0.01 && execP.y > -10.8 && execP.y < -2.2) {
-            vec2 tCell = floor(vec2(execP.z * 0.48, execP.y * 1.1));
-            vec2 tFrac = fract(vec2(execP.z * 0.48, execP.y * 1.1));
+        } else if (execRole > 1.5 && execRole < 2.5) {
+          float trAA = 1.0 - smoothstep(0.95, 4.0, execFw);
+          if (execWallMask > 0.1 && trAA > 0.01 && execP.y > -6.4 && execP.y < -0.9) {
+            vec2 tCell = floor(vec2(execP.z * 0.56, execP.y * 1.25));
+            vec2 tFrac = fract(vec2(execP.z * 0.56, execP.y * 1.25));
             float tSeed = execHash21(tCell);
-            float slit = step(0.18, tFrac.x) * step(tFrac.x, 0.82) * step(0.38, tFrac.y) * step(tFrac.y, 0.62);
-            float slitOn = step(0.91, tSeed) * slit * execWallMask * trAA;
-            totalEmissiveRadiance += vec3(0.68, 0.90, 1.0) * (slitOn * 0.75);
+            float slit = step(0.18, tFrac.x) * step(tFrac.x, 0.82) * step(0.36, tFrac.y) * step(tFrac.y, 0.64);
+            float slitOn = step(0.90, tSeed) * slit * execWallMask * trAA;
+            vec3 tCol = mix(vec3(0.68, 0.90, 1.0), vec3(1.0, 0.82, 0.56), step(0.96, tSeed));
+            totalEmissiveRadiance += tCol * (slitOn * 0.82);
           }
         }`,
       )
       .replace(
         '#include <normal_fragment_maps>',
         `#include <normal_fragment_maps>
-        float bevelH = execMacro.z * 0.62 + execMed.z * 0.38 * execMedAA;
+        float bevelH = execMacro.z * 0.48 + execMed.z * 0.28 * execMedAA + execFine.z * 0.16 * execFineAA + execMicro.z * 0.10 * execMicroAA;
         vec3 exDpdx = dFdx(vViewPosition);
         vec3 exDpdy = dFdy(vViewPosition);
-        float exDhdx = clamp(dFdx(bevelH), -0.08, 0.08);
-        float exDhdy = clamp(dFdy(bevelH), -0.08, 0.08);
+        float exDhdx = clamp(dFdx(bevelH), -0.09, 0.09);
+        float exDhdy = clamp(dFdy(bevelH), -0.09, 0.09);
         vec3 exR1 = cross(exDpdy, normal);
         vec3 exR2 = cross(normal, exDpdx);
         float exDet = dot(exDpdx, exR1);
         vec3 exGrad = sign(exDet) * (exDhdx * exR1 + exDhdy * exR2);
-        normal = normalize(abs(exDet) * normal - exGrad * (0.14 + 0.06 * execMedAA));`,
+        normal = normalize(abs(exDet) * normal - exGrad * (0.24 + 0.12 * execMedAA + 0.08 * execFineAA));`,
       )
       .replace(
         '#include <lights_fragment_end>',
@@ -1478,6 +1706,113 @@ function attachExecutorHullShader(
         float exSmooth = clamp(1.0 - roughnessFactor, 0.0, 1.0);
         float exRim = pow(1.0 - exNdv, 3.8) * (0.36 + 0.56 * exSmooth);
         reflectedLight.indirectSpecular += diffuseColor.rgb * (exRim * 0.26) + vec3(0.76, 0.88, 1.0) * (exRim * 0.14);`,
+      );
+  };
+  sm.needsUpdate = true;
+}
+
+/**
+ * Clean triplanar Imperial durasteel hull plating shader for Death Star II (R = 380 m):
+ * crisp panel seams and subtle tone contrast from orbital range with zero UV distortion or idle green glow.
+ */
+function attachDeathStarHullShader(
+  sm: THREE.MeshStandardMaterial,
+  role: 'armor' | 'city' | 'dish' | 'skeleton' | 'trench',
+): void {
+  if (_aztecHookedMats.has(sm)) return;
+  _aztecHookedMats.add(sm);
+  protectCustomShaderMaterial(sm);
+
+  sm.map = null;
+  sm.bumpMap = null;
+  sm.metalnessMap = null;
+  sm.roughnessMap = null;
+  sm.customProgramCacheKey = () => `eo42-ds2-ilm-pbr-v1-${role}`;
+  sm.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vDsObjPos;
+        varying vec3 vDsObjNorm;`,
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vDsObjPos = position;
+        vDsObjNorm = normal;`,
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vDsObjPos;
+        varying vec3 vDsObjNorm;
+
+        float ds2Hash21(vec2 p) {
+          p = fract(p * vec2(214.17, 463.81));
+          p += dot(p, p + 29.43);
+          return fract(p.x * p.y);
+        }
+
+        vec3 ds2PlateSample(vec2 uv, vec2 cellScale, float jitterAmp) {
+          vec2 q = uv / cellScale;
+          vec2 cid = floor(q);
+          vec2 f = fract(q);
+          float h0 = ds2Hash21(cid);
+          float splitU = step(0.45, h0);
+          vec2 subCid = cid + vec2(splitU * step(0.5, f.x), (1.0 - splitU) * step(0.5, f.y)) * 0.41;
+          float tone = ds2Hash21(subCid);
+          vec2 edge = min(f, 1.0 - f);
+          float seam = 1.0 - smoothstep(0.014, 0.052, min(edge.x, edge.y));
+          float ridge = 1.0 - smoothstep(0.0, 0.13, min(edge.x, edge.y));
+          return vec3(0.5 + (tone - 0.5) * jitterAmp, clamp(1.0 - seam, 0.0, 1.0), ridge);
+        }
+
+        vec3 ds2TriSample(vec3 p, vec3 n, vec2 cellScale, float jitterAmp) {
+          vec3 w = pow(abs(n), vec3(4.0));
+          w /= max(w.x + w.y + w.z, 1e-4);
+          vec3 sx = ds2PlateSample(p.zy, cellScale, jitterAmp);
+          vec3 sy = ds2PlateSample(p.xz, cellScale, jitterAmp);
+          vec3 sz = ds2PlateSample(p.xy, cellScale, jitterAmp);
+          return sx * w.x + sy * w.y + sz * w.z;
+        }`,
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        vec3 dsP = vDsObjPos;
+        vec3 dsN = normalize(vDsObjNorm + vec3(1e-5));
+        float dsFw = length(fwidth(dsP));
+        vec3 dsMacro = ds2TriSample(dsP, dsN, vec2(18.0, 26.0), 0.24);
+        float dsMedAA = 1.0 - smoothstep(1.4, 7.5, dsFw);
+        vec3 dsMed = dsMedAA > 0.01 ? ds2TriSample(dsP + vec3(6.3, 3.1, 8.7), dsN, vec2(6.5, 10.5), 0.26) : vec3(0.5, 1.0, 0.0);
+        float macroTone = 0.88 + dsMacro.x * 0.24;
+        float medTone = mix(1.0, 0.88 + dsMed.x * 0.24, dsMedAA * 0.85);
+        float seamK = mix(0.80, 1.0, dsMacro.y) * mix(1.0, mix(0.86, 1.0, dsMed.y), dsMedAA);
+        diffuseColor.rgb *= macroTone * medTone * seamK;`,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+        float dsBevel = dsMacro.z * 0.45 + dsMed.z * 0.24 * dsMedAA;
+        vec3 dsDpdx = dFdx(vViewPosition);
+        vec3 dsDpdy = dFdy(vViewPosition);
+        float dsDhdx = clamp(dFdx(dsBevel), -0.08, 0.08);
+        float dsDhdy = clamp(dFdy(dsBevel), -0.08, 0.08);
+        vec3 dsR1 = cross(dsDpdy, normal);
+        vec3 dsR2 = cross(normal, dsDpdx);
+        float dsDet = dot(dsDpdx, dsR1);
+        vec3 dsGrad = sign(dsDet) * (dsDhdx * dsR1 + dsDhdy * dsR2);
+        normal = normalize(abs(dsDet) * normal - dsGrad * (0.22 + 0.10 * dsMedAA));`,
+      )
+      .replace(
+        '#include <lights_fragment_end>',
+        `#include <lights_fragment_end>
+        float dsNdv = clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0);
+        float dsRim = pow(1.0 - dsNdv, 3.6) * 0.22;
+        reflectedLight.indirectSpecular += diffuseColor.rgb * dsRim + vec3(0.76, 0.86, 0.98) * (dsRim * 0.45);`,
       );
   };
   sm.needsUpdate = true;
@@ -1614,10 +1949,12 @@ export function syncSceneMaterialTier(
   processRoot(sceneRoot);
 }
 
-/** Downscale huge 2K/4K GLB textures on 4 GB phones while keeping trilinear mipmaps + 2x anisotropy for crisp hull markings. */
-function downscaleMobileTexture(tex: THREE.Texture | null | undefined, maxDim: number): void {
-  if (!tex || _downscaledTextures.has(tex)) return;
-  _downscaledTextures.add(tex);
+/** Downscale huge 2K/4K GLB textures on phones while keeping trilinear mipmaps and freeing original ImageBitmap memory. */
+export function downscaleMobileTexture(tex: THREE.Texture | null | undefined, maxDim: number): void {
+  if (!tex) return;
+  const prevMax = _downscaledMaxDim.get(tex);
+  if (prevMax !== undefined && prevMax <= maxDim) return;
+  _downscaledMaxDim.set(tex, maxDim);
   const img = tex.image as { width?: number; height?: number; close?: () => void } | null | undefined;
   if (!img || typeof img.width !== 'number' || typeof img.height !== 'number') return;
   const w = img.width;
@@ -1640,7 +1977,7 @@ function downscaleMobileTexture(tex: THREE.Texture | null | undefined, maxDim: n
     tex.image = c;
     tex.generateMipmaps = true;
     tex.minFilter = THREE.LinearMipmapLinearFilter;
-    tex.anisotropy = 2;
+    tex.anisotropy = _ultraLowMode ? 1 : 2;
     tex.needsUpdate = true;
   } catch {}
 }
@@ -1656,6 +1993,913 @@ export type FiresprayLivery = 'boba' | 'jango';
 export type Delta7Color = 'red' | 'yellow' | 'blue';
 
 type Rgb = readonly [number, number, number];
+
+interface Uv3dBuffer {
+  w: number;
+  h: number;
+  px: Float32Array;
+  py: Float32Array;
+  pz: Float32Array;
+  mask: Uint8Array;
+}
+
+const CANONICAL_REF_MIN: Record<string, { minY: number; minZ: number }> = {
+  Eta2_Body: { minY: -0.52, minZ: -4.12 },
+  Eta2_Wings: { minY: -0.49, minZ: -3.48 },
+  Delta7_hull: { minY: -0.42, minZ: -2.77 },
+  Delta7_other: { minY: -0.57, minZ: -4.64 },
+};
+
+/** Compute hull Y/Z offset relative to exterior GLB coords so cockpits align identically in 3D space. */
+function measureHullCoordShift(root: THREE.Object3D, matName: string): { dy: number; dz: number } {
+  const ref = CANONICAL_REF_MIN[matName];
+  if (!ref) return { dy: 0, dz: 0 };
+  root.updateMatrixWorld(true);
+  let minY = Infinity;
+  let minZ = Infinity;
+  const v = new THREE.Vector3();
+  root.traverse((obj) => {
+    const m = obj as THREE.Mesh;
+    if (!m.isMesh || Array.isArray(m.material) || m.material?.name !== matName) return;
+    if (m.name.startsWith('Wing') || m.name === 'gear') return;
+    const pos = m.geometry.attributes.position;
+    if (!pos) return;
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld);
+      if (v.y < minY) minY = v.y;
+      if (v.z < minZ) minZ = v.z;
+    }
+  });
+  if (!Number.isFinite(minY) || !Number.isFinite(minZ)) return { dy: 0, dz: 0 };
+  const dy = minY - ref.minY;
+  const dz = minZ - ref.minZ;
+  if (Math.abs(dy) < 0.08 && Math.abs(dz) < 0.08) return { dy: 0, dz: 0 };
+  return { dy, dz };
+}
+
+/** Deterministic 2D hash in [0, 1) for crisp panel/rivet synthesis without GC allocations. */
+function jediHash2(ix: number, iy: number, seed: number): number {
+  let h = (Math.imul(ix, 374761393) + Math.imul(iy, 668265263) + Math.imul(seed, 1442695041)) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177) | 0;
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+/** Smooth 2D value noise in [0, 1) for organic airflow soot, paint wear, and patina. */
+function jediValueNoise2(fx: number, fy: number, seed: number): number {
+  const x0 = Math.floor(fx);
+  const y0 = Math.floor(fy);
+  const tx = fx - x0;
+  const ty = fy - y0;
+  const ux = tx * tx * (3 - 2 * tx);
+  const uy = ty * ty * (3 - 2 * ty);
+  const a = jediHash2(x0, y0, seed);
+  const b = jediHash2(x0 + 1, y0, seed);
+  const c = jediHash2(x0, y0 + 1, seed);
+  const d = jediHash2(x0 + 1, y0 + 1, seed);
+  return (a * (1 - ux) + b * ux) * (1 - uy) + (c * (1 - ux) + d * ux) * uy;
+}
+
+/** Lightweight 3-octave 2D fBM noise in [0, 1). */
+function jediFbm2(fx: number, fy: number, seed: number): number {
+  const n0 = jediValueNoise2(fx, fy, seed);
+  const n1 = jediValueNoise2(fx * 2.07 + 13.7, fy * 2.07 - 9.3, seed + 29);
+  const n2 = jediValueNoise2(fx * 4.31 - 5.1, fy * 4.31 + 17.4, seed + 67);
+  return n0 * 0.56 + n1 * 0.29 + n2 * 0.15;
+}
+
+/** Barycentrically rasterize 3D world positions onto UV texels for seam-free aerospace paneling & weathering. */
+function rasterizeMesh3dToUv(root: THREE.Object3D, matName: string, w: number, h: number): Uv3dBuffer {
+  const total = w * h;
+  const px = new Float32Array(total);
+  const py = new Float32Array(total);
+  const pz = new Float32Array(total);
+  const mask = new Uint8Array(total);
+  const shift = measureHullCoordShift(root, matName);
+  const v0 = new THREE.Vector3();
+  const v1 = new THREE.Vector3();
+  const v2 = new THREE.Vector3();
+  root.updateMatrixWorld(true);
+  root.traverse((obj) => {
+    const m = obj as THREE.Mesh;
+    if (!m.isMesh || Array.isArray(m.material) || m.material?.name !== matName) return;
+    const pos = m.geometry.attributes.position;
+    const uv = m.geometry.attributes.uv;
+    if (!pos || !uv) return;
+    const idx = m.geometry.index;
+    const n = idx ? idx.count : pos.count;
+    for (let i = 0; i + 2 < n; i += 3) {
+      const i0 = idx ? idx.getX(i) : i;
+      const i1 = idx ? idx.getX(i + 1) : i + 1;
+      const i2 = idx ? idx.getX(i + 2) : i + 2;
+      v0.fromBufferAttribute(pos, i0).applyMatrix4(m.matrixWorld);
+      v1.fromBufferAttribute(pos, i1).applyMatrix4(m.matrixWorld);
+      v2.fromBufferAttribute(pos, i2).applyMatrix4(m.matrixWorld);
+      const u0 = uv.getX(i0), u1 = uv.getX(i1), u2 = uv.getX(i2);
+      const tv0 = uv.getY(i0), tv1 = uv.getY(i1), tv2 = uv.getY(i2);
+      const fu = Math.floor((u0 + u1 + u2) / 3);
+      const fv = Math.floor((tv0 + tv1 + tv2) / 3);
+      const x0 = (u0 - fu) * w, y0 = (tv0 - fv) * h;
+      const x1 = (u1 - fu) * w, y1 = (tv1 - fv) * h;
+      const x2 = (u2 - fu) * w, y2 = (tv2 - fv) * h;
+      const den = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2);
+      if (Math.abs(den) < 1e-4) continue;
+
+      const bx0 = Math.max(0, Math.floor(Math.min(x0, x1, x2)));
+      const bx1 = Math.min(w - 1, Math.ceil(Math.max(x0, x1, x2)));
+      const by0 = Math.max(0, Math.floor(Math.min(y0, y1, y2)));
+      const by1 = Math.min(h - 1, Math.ceil(Math.max(y0, y1, y2)));
+      const p0x = v0.x, p0y = v0.y - shift.dy, p0z = v0.z - shift.dz;
+      const p1x = v1.x, p1y = v1.y - shift.dy, p1z = v1.z - shift.dz;
+      const p2x = v2.x, p2y = v2.y - shift.dy, p2z = v2.z - shift.dz;
+
+      for (let pyY = by0; pyY <= by1; pyY++) {
+        const sy = pyY + 0.5;
+        for (let pxX = bx0; pxX <= bx1; pxX++) {
+          const sx = pxX + 0.5;
+          const b0 = ((y1 - y2) * (sx - x2) + (x2 - x1) * (sy - y2)) / den;
+          const b1 = ((y2 - y0) * (sx - x2) + (x0 - x2) * (sy - y2)) / den;
+          const b2 = 1 - b0 - b1;
+          if (b0 < -0.05 || b1 < -0.05 || b2 < -0.05) continue;
+          const pidx = pyY * w + pxX;
+          if (mask[pidx] === 1 && (b0 < 0 || b1 < 0 || b2 < 0)) continue;
+          const cw0 = Math.max(0, b0), cw1 = Math.max(0, b1), cw2 = Math.max(0, b2);
+          const sum = Math.max(1e-5, cw0 + cw1 + cw2);
+          px[pidx] = (p0x * cw0 + p1x * cw1 + p2x * cw2) / sum;
+          py[pidx] = (p0y * cw0 + p1y * cw1 + p2y * cw2) / sum;
+          pz[pidx] = (p0z * cw0 + p1z * cw1 + p2z * cw2) / sum;
+          mask[pidx] = 1;
+        }
+      }
+    }
+  });
+
+  // 2-pixel bleed dilation into UV margin gutters to eliminate harsh island border seams
+  for (let pass = 0; pass < 2; pass++) {
+    const srcMask = mask.slice();
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const idx = y * w + x;
+        if (srcMask[idx]) continue;
+        let count = 0;
+        let sx = 0, sy = 0, sz = 0;
+        for (let oy = -1; oy <= 1; oy++) {
+          const yy = y + oy;
+          if (yy < 0 || yy >= h) continue;
+          for (let ox = -1; ox <= 1; ox++) {
+            const xx = x + ox;
+            if (xx < 0 || xx >= w) continue;
+            const ni = yy * w + xx;
+            if (!srcMask[ni]) continue;
+            sx += px[ni];
+            sy += py[ni];
+            sz += pz[ni];
+            count++;
+          }
+        }
+        if (count > 0) {
+          px[idx] = sx / count;
+          py[idx] = sy / count;
+          pz[idx] = sz / count;
+          mask[idx] = 2;
+        }
+      }
+    }
+  }
+  return { w, h, px, py, pz, mask };
+}
+
+/** Generate paired tangent-space normalMap and ORM (AO + roughness + metalness) CanvasTextures from height & PBR scalars. */
+function applyPbrMapsToJediMaterial(
+  sm: THREE.MeshStandardMaterial,
+  w: number,
+  h: number,
+  height: Float32Array,
+  rough: Float32Array,
+  metal: Float32Array,
+  ao: Float32Array,
+  normalStrength = 2.6,
+): void {
+  disposeTextureCompletely(sm.normalMap);
+  disposeTextureCompletely(sm.roughnessMap);
+  disposeTextureCompletely(sm.metalnessMap);
+  disposeTextureCompletely(sm.bumpMap);
+  sm.bumpMap = null;
+
+  const nmCanvas = document.createElement('canvas');
+  nmCanvas.width = w;
+  nmCanvas.height = h;
+  const nmCtx = nmCanvas.getContext('2d');
+  const ormCanvas = document.createElement('canvas');
+  ormCanvas.width = w;
+  ormCanvas.height = h;
+  const ormCtx = ormCanvas.getContext('2d');
+  if (!nmCtx || !ormCtx) return;
+
+  const nmImg = nmCtx.createImageData(w, h);
+  const ormImg = ormCtx.createImageData(w, h);
+  const nmPx = nmImg.data;
+  const ormPx = ormImg.data;
+
+  for (let y = 0; y < h; y++) {
+    const ym = y > 0 ? y - 1 : 0;
+    const yp = y < h - 1 ? y + 1 : h - 1;
+    const row = y * w;
+    const rowM = ym * w;
+    const rowP = yp * w;
+    for (let x = 0; x < w; x++) {
+      const xm = x > 0 ? x - 1 : 0;
+      const xp = x < w - 1 ? x + 1 : w - 1;
+      const idx = row + x;
+
+      // Sobel gradient for crisp, anti-aliased tangent normals
+      const dhdx =
+        (height[rowM + xp] + 2 * height[row + xp] + height[rowP + xp]) -
+        (height[rowM + xm] + 2 * height[row + xm] + height[rowP + xm]);
+      const dhdy =
+        (height[rowP + xm] + 2 * height[rowP + x] + height[rowP + xp]) -
+        (height[rowM + xm] + 2 * height[rowM + x] + height[rowM + xp]);
+
+      const nx = -dhdx * normalStrength;
+      const ny = dhdy * normalStrength;
+      const nz = 1.0;
+      const invLen = 1.0 / Math.hypot(nx, ny, nz);
+
+      const o = idx * 4;
+      nmPx[o] = Math.max(0, Math.min(255, Math.round(((nx * invLen) * 0.5 + 0.5) * 255)));
+      nmPx[o + 1] = Math.max(0, Math.min(255, Math.round(((ny * invLen) * 0.5 + 0.5) * 255)));
+      nmPx[o + 2] = Math.max(0, Math.min(255, Math.round(((nz * invLen) * 0.5 + 0.5) * 255)));
+      nmPx[o + 3] = 255;
+
+      ormPx[o] = Math.max(0, Math.min(255, Math.round(ao[idx] * 255)));
+      ormPx[o + 1] = Math.max(0, Math.min(255, Math.round(rough[idx] * 255)));
+      ormPx[o + 2] = Math.max(0, Math.min(255, Math.round(metal[idx] * 255)));
+      ormPx[o + 3] = 255;
+    }
+  }
+  nmCtx.putImageData(nmImg, 0, 0);
+  ormCtx.putImageData(ormImg, 0, 0);
+
+  const nmTex = new THREE.CanvasTexture(nmCanvas);
+  nmTex.flipY = false;
+  nmTex.wrapS = THREE.RepeatWrapping;
+  nmTex.wrapT = THREE.RepeatWrapping;
+  nmTex.colorSpace = THREE.NoColorSpace;
+  nmTex.anisotropy = 8;
+  nmTex.needsUpdate = true;
+
+  const ormTex = new THREE.CanvasTexture(ormCanvas);
+  ormTex.flipY = false;
+  ormTex.wrapS = THREE.RepeatWrapping;
+  ormTex.wrapT = THREE.RepeatWrapping;
+  ormTex.colorSpace = THREE.NoColorSpace;
+  ormTex.anisotropy = 8;
+  ormTex.needsUpdate = true;
+
+  sm.normalMap = nmTex;
+  sm.normalScale.set(1.28, 1.28);
+  sm.roughnessMap = ormTex;
+  sm.metalnessMap = ormTex;
+  sm.roughness = 1.0;
+  sm.metalness = 1.0;
+  sm.needsUpdate = true;
+}
+
+/** Anti-alias jagged MS-Paint color borders on Eta-2 & Delta-7 base textures (outside emblems/decals). */
+function smoothJediPaintBorders(
+  px: Uint8ClampedArray,
+  w: number,
+  h: number,
+  isProtected: (u: number, v: number) => boolean,
+  isPaintedFn: (r: number, g: number, b: number, sat: number, lum: number) => boolean,
+): Float32Array {
+  const total = w * h;
+  const srcMask = new Float32Array(total);
+  for (let i = 0, j = 0; i < total; i++, j += 4) {
+    const r = px[j] / 255, g = px[j + 1] / 255, b = px[j + 2] / 255;
+    const mx = Math.max(r, g, b);
+    const sat = (mx - Math.min(r, g, b)) / Math.max(mx, 1e-3);
+    const lum = r * 0.2126 + g * 0.7152 + b * 0.0722;
+    const u = (i % w) / w;
+    const v = Math.floor(i / w) / h;
+    if (!isProtected(u, v) && isPaintedFn(r, g, b, sat, lum)) {
+      srcMask[i] = 1.0;
+    }
+  }
+
+  // Two-pass separable radius-5 blur turns 25px MS-Paint staircase borders into silky aerospace curves
+  let cur = srcMask;
+  const radius = Math.max(2, Math.round((w / 1024) * 5));
+  for (let pass = 0; pass < 2; pass++) {
+    const tmp = new Float32Array(total);
+    for (let y = 0; y < h; y++) {
+      const row = y * w;
+      for (let x = 0; x < w; x++) {
+        const i = row + x;
+        const lum = (px[i * 4] * 0.2126 + px[i * 4 + 1] * 0.7152 + px[i * 4 + 2] * 0.0722) / 255;
+        if (lum <= 0.14) continue;
+        let acc = 0, cnt = 0;
+        const x0 = Math.max(0, x - radius), x1 = Math.min(w - 1, x + radius);
+        for (let k = x0; k <= x1; k++) {
+          const ki = row + k;
+          const klum = (px[ki * 4] * 0.2126 + px[ki * 4 + 1] * 0.7152 + px[ki * 4 + 2] * 0.0722) / 255;
+          if (klum <= 0.14) continue;
+          acc += cur[ki];
+          cnt++;
+        }
+        tmp[i] = cnt > 0 ? acc / cnt : cur[i];
+      }
+    }
+    const nxt = new Float32Array(total);
+    for (let y = 0; y < h; y++) {
+      const row = y * w;
+      for (let x = 0; x < w; x++) {
+        const i = row + x;
+        const lum = (px[i * 4] * 0.2126 + px[i * 4 + 1] * 0.7152 + px[i * 4 + 2] * 0.0722) / 255;
+        if (lum <= 0.14) continue;
+        let acc = 0, cnt = 0;
+        const y0 = Math.max(0, y - radius), y1 = Math.min(h - 1, y + radius);
+        for (let k = y0; k <= y1; k++) {
+          const ki = k * w + x;
+          const klum = (px[ki * 4] * 0.2126 + px[ki * 4 + 1] * 0.7152 + px[ki * 4 + 2] * 0.0722) / 255;
+          if (klum <= 0.14) continue;
+          acc += tmp[ki];
+          cnt++;
+        }
+        nxt[i] = cnt > 0 ? acc / cnt : tmp[i];
+      }
+    }
+    cur = nxt;
+  }
+
+  for (let i = 0; i < total; i++) {
+    const u = (i % w) / w;
+    const v = Math.floor(i / w) / h;
+    if (isProtected(u, v)) {
+      cur[i] = srcMask[i];
+      continue;
+    }
+    const t = Math.max(0, Math.min(1, (cur[i] - 0.34) / 0.32));
+    cur[i] = t * t * (3 - 2 * t);
+  }
+  return cur;
+}
+
+interface JediDetailOpts {
+  isEta2: boolean;
+  isWingMap: boolean;
+  isDelta7Hull: boolean;
+  bareMetalRgb: Rgb;
+  chipMetalRgb: Rgb;
+  weatheringStrength?: number;
+  paintMask?: Float32Array;
+  isProtected?: (u: number, v: number) => boolean;
+}
+
+/**
+ * Synthesize film-grade 3D-aligned aerospace panels, beveled seams, rivets, brushed titanium grain,
+ * edge paint chipping, carbon blast scorch, and airflow oil streaks + paired normalMap & ORM map.
+ */
+function synthesizeEta2AndDelta7Detail(
+  root: THREE.Object3D,
+  sm: THREE.MeshStandardMaterial,
+  opts: JediDetailOpts,
+  generateSecondaryMaps: boolean,
+): void {
+  const tex = sm.map;
+  const img = tex?.image as { width?: number; height?: number } | null | undefined;
+  if (!tex || !img || !img.width || !img.height) return;
+  const w = img.width;
+  const h = img.height;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return;
+  ctx.drawImage(img as unknown as CanvasImageSource, 0, 0);
+  const imgData = ctx.getImageData(0, 0, w, h);
+  const px = imgData.data;
+  const total = w * h;
+
+  const matName = opts.isEta2
+    ? opts.isWingMap
+      ? 'Eta2_Wings'
+      : 'Eta2_Body'
+    : opts.isDelta7Hull
+      ? 'Delta7_hull'
+      : 'Delta7_other';
+  const uv3d = rasterizeMesh3dToUv(root, matName, w, h);
+
+  const height = new Float32Array(total);
+  const rough = new Float32Array(total);
+  const metal = new Float32Array(total);
+  const ao = new Float32Array(total);
+  const wStr = opts.weatheringStrength ?? 1.0;
+
+  // Build paint mask from current albedo if caller didn't precompute an anti-aliased boundary mask
+  const paintM = opts.paintMask ?? new Float32Array(total);
+  if (!opts.paintMask) {
+    for (let i = 0, j = 0; i < total; i++, j += 4) {
+      const r = px[j] / 255, g = px[j + 1] / 255, b = px[j + 2] / 255;
+      const mx = Math.max(r, g, b);
+      const sat = (mx - Math.min(r, g, b)) / Math.max(mx, 1e-3);
+      paintM[i] = Math.max(0, Math.min(1, (sat - 0.14) / 0.16));
+    }
+  }
+
+  for (let y = 0; y < h; y++) {
+    const v = y / h;
+    for (let x = 0; x < w; x++) {
+      const u = x / w;
+      const i = y * w + x;
+      const j = i * 4;
+
+      const r0 = px[j] / 255;
+      const g0 = px[j + 1] / 255;
+      const b0 = px[j + 2] / 255;
+      const mx = Math.max(r0, g0, b0);
+      const sat = (mx - Math.min(r0, g0, b0)) / Math.max(mx, 1e-3);
+      const lum = r0 * 0.2126 + g0 * 0.7152 + b0 * 0.0722;
+
+      const prot = opts.isProtected ? opts.isProtected(u, v) : false;
+      const isHoneycomb = opts.isEta2 && !opts.isWingMap && u >= 0.618 && u <= 0.768 && v <= 0.612;
+      const isDarkVoid = lum <= 0.10;
+
+      const wx = uv3d.mask[i] ? uv3d.px[i] : (u - 0.5) * 6.0;
+      const wy = uv3d.mask[i] ? uv3d.py[i] : 0.0;
+      const wz = uv3d.mask[i] ? uv3d.pz[i] : (v - 0.5) * 6.0;
+      const ax = Math.abs(wx);
+
+      // Compute paint-boundary gradient on paintMask for realistic combat edge chipping
+      let paintEdge = 0;
+      if (!prot && !isHoneycomb && !isDarkVoid && paintM[i] > 0.18) {
+        const xm = Math.max(0, x - 3), xp = Math.min(w - 1, x + 3);
+        const ym = Math.max(0, y - 3), yp = Math.min(h - 1, y + 3);
+        const pMin = Math.min(paintM[y * w + xm], paintM[y * w + xp], paintM[ym * w + x], paintM[yp * w + x]);
+        paintEdge = Math.max(0, paintM[i] - pMin);
+      }
+
+      // 3D aircraft structural plating grid + staggered aerospace access panels
+      let seam = 0;
+      let bevel = 0;
+      let rivet = 0;
+      let plateHash = 0.5;
+      if (!isHoneycomb && !isDarkVoid) {
+        let cellU: number;
+        let cellV: number;
+        if (opts.isEta2 && !opts.isWingMap) {
+          // Eta-2 cockpit pod & S-foil flaps: spherical bulkhead rings along Z & radial ribs
+          const ang = Math.atan2(wy, Math.max(0.18, Math.abs(wx) + 0.06)) * 1.45;
+          cellU = ax > 2.2 ? Math.abs(wy) * 2.1 : ang * 2.2 + ax * 0.9;
+          cellV = wz * 1.85;
+        } else if (opts.isEta2 && opts.isWingMap) {
+          // Eta-2 forward dagger wings: ribs spanning |x| and chordwise swept Z
+          cellU = ax * 1.68;
+          cellV = wz * 1.18 + ax * 0.42;
+        } else {
+          // Delta-7 Aethersprite: swept delta wing ribs & centerline spine hatches
+          cellU = ax * 1.85;
+          cellV = wz * 1.12 + ax * 0.52;
+        }
+        const iu = Math.floor(cellU);
+        const iv = Math.floor(cellV);
+        const stagger = (iu & 1) * 0.44;
+        const sv = cellV + stagger;
+        const isv = Math.floor(sv);
+        const fu = cellU - iu;
+        const fv = sv - isv;
+        plateHash = jediHash2(iu, isv, opts.isWingMap ? 19 : 7);
+
+        // Sub-hatch split inside ~45% of plates
+        const subSplit = plateHash > 0.55;
+        const dfu = Math.min(fu, 1 - fu);
+        const dfv = Math.min(fv, 1 - fv);
+        const minEdge = Math.min(dfu, dfv);
+        if (minEdge < 0.024) seam = 1.0 - minEdge / 0.024;
+        else if (minEdge < 0.044) bevel = 1.0 - (minEdge - 0.024) / 0.020;
+
+        if (subSplit) {
+          const s2 = cellU * 2.0 + 0.35;
+          const fs2 = s2 - Math.floor(s2);
+          const dsub = Math.min(fs2, 1 - fs2);
+          if (dsub < 0.028) seam = Math.max(seam, (1.0 - dsub / 0.028) * 0.85);
+          plateHash = plateHash * 0.65 + jediHash2(Math.floor(s2), isv, 53) * 0.35;
+        }
+
+        // Tiny recessed fastener rivets lined cleanly beside major plate seams
+        if (!prot && ((dfu > 0.052 && dfu < 0.082) || (dfv > 0.052 && dfv < 0.082))) {
+          const along = dfu < dfv ? fv * 14.0 : fu * 14.0;
+          const fa = Math.abs(along - Math.round(along));
+          if (fa < 0.16 && jediHash2(iu + 3, isv + 9, 101) > 0.25) {
+            rivet = (1.0 - fa / 0.16) * 0.85;
+          }
+        }
+      }
+
+      // Anisotropic longitudinal brushed titanium-aluminum grain stretched along Z flight axis
+      const streak =
+        jediValueNoise2(wx * 22.0 + wy * 9.0, wz * 3.4, 31) * 0.62 +
+        jediValueNoise2(wx * 54.0 - wy * 16.0, wz * 7.8, 79) * 0.38;
+      const brushMod = (streak - 0.5) * 0.085;
+
+      // Edge paint chipping along paint boundaries, wing tips, & upper fuselage ridge -> exposes gleaming bare aluminum!
+      const ridgeExposure =
+        (opts.isEta2 && opts.isWingMap && (ax > 2.85 || ax < 1.12 || wz > 2.35)) ||
+        (opts.isEta2 && !opts.isWingMap && wy > 0.82 && wz > -2.35) ||
+        (!opts.isEta2 && (ax > 1.95 || wz > 3.2))
+          ? 0.28
+          : 0.0;
+      const chipNoise = jediFbm2(wx * 8.5 + wz * 1.4, wy * 8.5 + wz * 2.2, 137);
+      const chipScore = (paintEdge * 1.35 + ridgeExposure * 0.55) * chipNoise;
+      const chipMask =
+        !prot && !isHoneycomb && !isDarkVoid && paintM[i] > 0.25
+          ? Math.max(0, Math.min(1, (chipScore - 0.24) / 0.14)) * wStr
+          : 0;
+
+      // Airflow oil streaks (stretched strongly along -Z airflow) + cannon blast carbon scorch
+      const streakFlow = jediFbm2(wx * 5.2 + wy * 3.1, wz * 0.95, 211);
+      const oilStreaks =
+        !prot && !isDarkVoid
+          ? Math.max(0, Math.min(1, (streakFlow - 0.56) * 2.4)) * (0.28 + 0.52 * seam + (seam > 0.1 ? 0.35 : 0))
+          : 0;
+
+      let gunScorch = 0;
+      if (opts.isEta2) {
+        const dIn = Math.hypot(ax - 1.32, Math.max(0, wz - 0.4) * 0.35) + Math.max(0, -wz + 0.4) * 0.4;
+        const dOut = Math.hypot(ax - 2.88, (wz - 0.1) * 0.48);
+        const dAstro = Math.hypot(wx - 1.06, wz + 0.06);
+        gunScorch =
+          Math.max(0, 1 - dIn / 0.85) * 0.32 +
+          Math.max(0, 1 - dOut / 0.72) * 0.28 +
+          Math.max(0, 1 - dAstro / 0.65) * 0.22;
+      } else {
+        const dD7 = Math.hypot(ax - 1.05, (wz - 1.1) * 0.45);
+        gunScorch = Math.max(0, 1 - dD7 / 0.75) * 0.30;
+      }
+      const soot = Math.max(0, Math.min(0.82, (oilStreaks * 0.55 + gunScorch * chipNoise) * wStr));
+
+      let rOut = r0;
+      let gOut = g0;
+      let bOut = b0;
+      let hVal = 0.52;
+      let roughVal = 0.32;
+      let metalVal = 0.45;
+      let aoVal = 1.0;
+
+      if (isDarkVoid) {
+        // Deep mechanical intakes / thruster cavities / shadow slits
+        rOut *= 0.85;
+        gOut *= 0.85;
+        bOut *= 0.85;
+        hVal = 0.15;
+        roughVal = 0.76;
+        metalVal = 0.35;
+        aoVal = 0.45;
+      } else if (isHoneycomb) {
+        // Eta-2 S-foil solar radiator cooling mesh
+        const cellDark = 1.0 - Math.min(1, lum / 0.36);
+        hVal = 0.62 - cellDark * 0.32;
+        roughVal = 0.28 + cellDark * 0.36;
+        metalVal = 0.76 - cellDark * 0.38;
+        aoVal = 1.0 - cellDark * 0.42;
+      } else {
+        const isPainted = paintM[i] > 0.38 && !prot;
+        const isGunmetalHardware = !isPainted && !prot && lum < 0.32 && sat < 0.16;
+
+        // Per-plate tonal & micro-grain modulation
+        const plateTone = 1.0 + (plateHash - 0.5) * 0.11 + brushMod;
+        if (!prot) {
+          rOut *= plateTone;
+          gOut *= plateTone * (0.996 + plateHash * 0.008);
+          bOut *= plateTone * (0.994 + plateHash * 0.012);
+        } else {
+          // Subtle brushed metal luster underneath painted roundels & cogs
+          const emblemBrush = 1.0 + brushMod * 0.55;
+          rOut *= emblemBrush;
+          gOut *= emblemBrush;
+          bOut *= emblemBrush;
+        }
+
+        // Exposed paint chipping reveals bright bare aluminum
+        if (chipMask > 0.02) {
+          const cm = opts.chipMetalRgb;
+          rOut = rOut * (1 - chipMask) + cm[0] * (1 + brushMod) * chipMask;
+          gOut = gOut * (1 - chipMask) + cm[1] * (1 + brushMod) * chipMask;
+          bOut = bOut * (1 - chipMask) + cm[2] * (1 + brushMod) * chipMask;
+        }
+
+        // Physical PBR classification (matte painted vs satin lacquered vs bare titanium vs blued gunmetal)
+        if (prot) {
+          metalVal = 0.34;
+          roughVal = 0.28 + (1 - streak) * 0.06;
+        } else if (isGunmetalHardware) {
+          metalVal = 0.84;
+          roughVal = 0.26 + (1 - streak) * 0.10;
+        } else if (isPainted) {
+          // Satin/gloss Republic fighter enamel -> paint chips jump up to bright aluminum
+          metalVal = 0.28 + chipMask * 0.60;
+          roughVal = 0.24 + (plateHash - 0.5) * 0.07 - chipMask * 0.08 + brushMod * 0.35;
+        } else {
+          // Bare weathered aerospace titanium-aluminum plates
+          metalVal = 0.78 + (plateHash - 0.5) * 0.08;
+          roughVal = 0.21 + (plateHash - 0.5) * 0.09 + brushMod * 0.45;
+        }
+
+        // Paint thickness step & brushed relief height
+        hVal = 0.52 + (isPainted ? 0.04 * (1 - chipMask) : 0.0) + (plateHash - 0.5) * 0.05 + brushMod * 0.55;
+
+        // Apply recessed panel seams, bright beveled lips & tiny rivets
+        if (seam > 0.01) {
+          const seamShade = 1.0 - seam * 0.54;
+          rOut *= seamShade;
+          gOut *= seamShade;
+          bOut *= seamShade;
+          hVal -= seam * 0.44;
+          roughVal = Math.max(roughVal, 0.78 * seam);
+          metalVal *= 1.0 - seam * 0.68;
+          aoVal *= 1.0 - seam * 0.52;
+        } else if (bevel > 0.01) {
+          const lip = 1.0 + bevel * 0.08;
+          rOut *= lip;
+          gOut *= lip;
+          bOut *= lip;
+          hVal += bevel * 0.07;
+          roughVal = Math.max(0.14, roughVal - bevel * 0.06);
+        }
+
+        if (rivet > 0.01) {
+          const rShade = 1.0 - rivet * 0.30;
+          rOut *= rShade;
+          gOut *= rShade;
+          bOut *= rShade;
+          hVal -= rivet * 0.24;
+          roughVal = Math.min(0.86, roughVal + rivet * 0.26);
+          aoVal *= 1.0 - rivet * 0.32;
+        }
+
+        // Apply airflow oil & weapon blast soot streaks (warm dark charcoal & matte grime!)
+        if (soot > 0.02) {
+          const sootDark = 1.0 - soot * 0.52;
+          rOut = rOut * sootDark + 0.06 * soot * 0.32;
+          gOut = gOut * sootDark + 0.052 * soot * 0.32;
+          bOut = bOut * sootDark + 0.046 * soot * 0.32;
+          roughVal = Math.min(0.90, roughVal + soot * 0.46);
+          metalVal = Math.max(0.14, metalVal * (1.0 - soot * 0.68));
+          aoVal *= 1.0 - soot * 0.28;
+        }
+      }
+
+      px[j] = Math.max(0, Math.min(255, Math.round(rOut * 255)));
+      px[j + 1] = Math.max(0, Math.min(255, Math.round(gOut * 255)));
+      px[j + 2] = Math.max(0, Math.min(255, Math.round(bOut * 255)));
+
+      height[i] = Math.max(0, Math.min(1, hVal));
+      rough[i] = Math.max(0.08, Math.min(0.92, roughVal));
+      metal[i] = Math.max(0.10, Math.min(0.96, metalVal));
+      ao[i] = Math.max(0.20, Math.min(1.0, aoVal));
+    }
+  }
+
+  ctx.putImageData(imgData, 0, 0);
+  tex.image = c;
+  tex.needsUpdate = true;
+
+  if (generateSecondaryMaps) {
+    applyPbrMapsToJediMaterial(sm, w, h, height, rough, metal, ao, 2.8);
+  } else {
+    disposeTextureCompletely(sm.bumpMap);
+    sm.bumpMap = null;
+    sm.roughness = 0.29;
+    sm.metalness = 0.56;
+    sm.needsUpdate = true;
+  }
+}
+
+/**
+ * Upgrade the exterior Eta-2_Interior 206-byte flat placeholder PNG into a detailed 512x512
+ * dark machined gunmetal aerospace frame with ribs, fasteners, and subtle cockpit avionics dashes.
+ */
+function upgradeEta2InteriorMaterial(sm: THREE.MeshStandardMaterial, generateSecondaryMaps: boolean): void {
+  const img = sm.map?.image as { width?: number; height?: number } | null | undefined;
+  // Preserve cockpits/eta2_*.glb's own authored 1024x1024 interior diffuse/normal/roughness maps
+  if (img && img.width && img.width > 256) {
+    sm.envMapIntensity = 1.75;
+    return;
+  }
+  const N = 512;
+  const c = document.createElement('canvas');
+  c.width = N;
+  c.height = N;
+  const ctx = c.getContext('2d');
+  if (!ctx) return;
+  const imgData = ctx.createImageData(N, N);
+  const px = imgData.data;
+  const height = new Float32Array(N * N);
+  const rough = new Float32Array(N * N);
+  const metal = new Float32Array(N * N);
+  const ao = new Float32Array(N * N);
+
+  for (let y = 0; y < N; y++) {
+    for (let x = 0; x < N; x++) {
+      const i = y * N + x;
+      const o = i * 4;
+      const cellX = x >> 6;
+      const cellY = y >> 6;
+      const hCell = jediHash2(cellX, cellY, 41);
+      const lx = x & 63;
+      const ly = y & 63;
+      const seam = lx <= 1 || ly <= 1 || lx >= 62 || ly >= 62;
+      const brush = jediValueNoise2(x * 0.45, y * 0.08, 83);
+      const rivet =
+        ((lx === 5 || lx === 58) && (ly === 5 || ly === 58 || ly === 32)) ||
+        ((ly === 5 || ly === 58) && lx === 32);
+
+      const baseTone = 0.145 + (hCell - 0.5) * 0.045 + (brush - 0.5) * 0.025;
+      let r = baseTone * 0.94;
+      let g = baseTone * 1.00;
+      let b = baseTone * 1.12;
+      let hv = 0.52 + (hCell - 0.5) * 0.06 + (brush - 0.5) * 0.06;
+      let rv = 0.34 + (hCell - 0.5) * 0.08;
+      let mv = 0.74;
+      let av = 1.0;
+
+      // Subtle dark padded seat/grip ribs on one quadrant + tiny avionics indicator dashes
+      if (cellX === 1 && cellY === 1 && (lx >= 12 && lx <= 52) && (ly & 7) < 4) {
+        r *= 0.74;
+        g *= 0.76;
+        b *= 0.78;
+        hv -= 0.08;
+        rv = 0.62;
+        mv = 0.25;
+      } else if (cellX === 3 && cellY === 2 && ly >= 26 && ly <= 34 && (lx >= 14 && lx <= 48)) {
+        if ((lx & 7) < 4) {
+          r = 0.18;
+          g = 0.46;
+          b = 0.64;
+          rv = 0.22;
+          mv = 0.25;
+        }
+      }
+
+      if (seam) {
+        r *= 0.55;
+        g *= 0.55;
+        b *= 0.55;
+        hv = 0.22;
+        rv = 0.78;
+        mv = 0.28;
+        av = 0.52;
+      } else if (rivet) {
+        r *= 1.16;
+        g *= 1.16;
+        b *= 1.16;
+        hv = 0.72;
+        rv = 0.24;
+        mv = 0.86;
+      }
+
+      px[o] = Math.max(0, Math.min(255, Math.round(r * 255)));
+      px[o + 1] = Math.max(0, Math.min(255, Math.round(g * 255)));
+      px[o + 2] = Math.max(0, Math.min(255, Math.round(b * 255)));
+      px[o + 3] = 255;
+      height[i] = hv;
+      rough[i] = rv;
+      metal[i] = mv;
+      ao[i] = av;
+    }
+  }
+  ctx.putImageData(imgData, 0, 0);
+
+  if (sm.map) {
+    disposeTextureCompletely(sm.map);
+  }
+  const mapTex = new THREE.CanvasTexture(c);
+  mapTex.flipY = false;
+  mapTex.wrapS = THREE.RepeatWrapping;
+  mapTex.wrapT = THREE.RepeatWrapping;
+  mapTex.colorSpace = THREE.SRGBColorSpace;
+  mapTex.anisotropy = 8;
+  mapTex.needsUpdate = true;
+  sm.map = mapTex;
+  sm.color.setHex(0xffffff);
+  sm.envMapIntensity = 1.75;
+
+  if (generateSecondaryMaps) {
+    applyPbrMapsToJediMaterial(sm, N, N, height, rough, metal, ao, 2.2);
+  } else {
+    disposeTextureCompletely(sm.bumpMap);
+    sm.bumpMap = null;
+    sm.metalness = 0.70;
+    sm.roughness = 0.36;
+  }
+  sm.needsUpdate = true;
+}
+
+/**
+ * Upgrade baked single-material Jedi Starfighters (`eta2_yoda`, `delta7b`) out of flat specular plastic
+ * by deriving a crisp Sobel + brushed-metal normalMap and physical roughnessMap/metalnessMap from the baked albedo.
+ */
+function enhanceBakedJediStarfighterPbr(sm: THREE.MeshStandardMaterial, generateSecondaryMaps: boolean): void {
+  const tex = sm.map;
+  const img = tex?.image as { width?: number; height?: number } | null | undefined;
+  if (!tex || !img || !img.width || !img.height) return;
+  const w = img.width;
+  const h = img.height;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return;
+  ctx.drawImage(img as unknown as CanvasImageSource, 0, 0);
+  const imgData = ctx.getImageData(0, 0, w, h);
+  const px = imgData.data;
+  const total = w * h;
+
+  const height = new Float32Array(total);
+  const rough = new Float32Array(total);
+  const metal = new Float32Array(total);
+  const ao = new Float32Array(total);
+  const lumArr = new Float32Array(total);
+
+  for (let i = 0, j = 0; i < total; i++, j += 4) {
+    lumArr[i] = (px[j] * 0.2126 + px[j + 1] * 0.7152 + px[j + 2] * 0.0722) / 255;
+  }
+
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    for (let x = 0; x < w; x++) {
+      const i = row + x;
+      const j = i * 4;
+      const r0 = px[j] / 255, g0 = px[j + 1] / 255, b0 = px[j + 2] / 255;
+      const lum = lumArr[i];
+      const mx = Math.max(r0, g0, b0);
+      const sat = (mx - Math.min(r0, g0, b0)) / Math.max(mx, 1e-3);
+
+      // Local average luminance to detect baked panel grooves vs flat faces
+      const xm = x > 1 ? x - 2 : 0;
+      const xp = x < w - 2 ? x + 2 : w - 1;
+      const ym = y > 1 ? y - 2 : 0;
+      const yp = y < h - 2 ? y + 2 : h - 1;
+      const locMean = 0.25 * (lumArr[y * w + xm] + lumArr[y * w + xp] + lumArr[ym * w + x] + lumArr[yp * w + x]);
+      const crevice = Math.max(0, Math.min(1, (locMean - lum) * 4.5));
+
+      const brush = jediValueNoise2(x * 0.22, y * 0.07, 151);
+      const brushMod = (brush - 0.5) * 0.055;
+
+      const isCanopyBaked = lum < 0.16 && sat < 0.18;
+      const isBareMetal = !isCanopyBaked && sat < 0.15 && lum >= 0.20 && lum < 0.74;
+
+      let rOut = r0, gOut = g0, bOut = b0;
+      if (isCanopyBaked) {
+        // Deep smoked glossy canopy glass feel on baked Jedi canopies
+        rOut *= 0.76;
+        gOut *= 0.80;
+        bOut *= 0.88;
+        height[i] = 0.56;
+        rough[i] = 0.09;
+        metal[i] = 0.26;
+        ao[i] = 0.95;
+      } else {
+        rOut *= 1.0 + brushMod * 0.85;
+        gOut *= 1.0 + brushMod * 0.85;
+        bOut *= 1.0 + brushMod * 0.85;
+        if (crevice > 0.15) {
+          const cs = 1.0 - crevice * 0.22;
+          rOut *= cs;
+          gOut *= cs;
+          bOut *= cs;
+        }
+        height[i] = Math.max(0.10, Math.min(0.95, 0.45 + lum * 0.35 - crevice * 0.32 + brushMod));
+        if (isBareMetal) {
+          metal[i] = 0.78 - crevice * 0.42;
+          rough[i] = 0.23 + (1 - brush) * 0.08 + crevice * 0.45;
+        } else {
+          metal[i] = 0.34 - crevice * 0.18;
+          rough[i] = 0.27 + (1 - brush) * 0.09 + crevice * 0.42;
+        }
+        ao[i] = 1.0 - crevice * 0.45;
+      }
+
+      px[j] = Math.max(0, Math.min(255, Math.round(rOut * 255)));
+      px[j + 1] = Math.max(0, Math.min(255, Math.round(gOut * 255)));
+      px[j + 2] = Math.max(0, Math.min(255, Math.round(bOut * 255)));
+    }
+  }
+
+  ctx.putImageData(imgData, 0, 0);
+  tex.image = c;
+  tex.needsUpdate = true;
+  sm.envMapIntensity = 2.05;
+
+  if (generateSecondaryMaps) {
+    applyPbrMapsToJediMaterial(sm, w, h, height, rough, metal, ao, 2.1);
+  } else {
+    disposeTextureCompletely(sm.bumpMap);
+    sm.bumpMap = null;
+    sm.roughness = 0.30;
+    sm.metalness = 0.52;
+    sm.needsUpdate = true;
+  }
+}
 
 /** Rewrite the pixels of a GLB base-colour texture once at load time (image orientation and UV flags are preserved). */
 function repaintTexture(
@@ -1954,33 +3198,137 @@ function isInsideEta2WingEmblem(u: number, v: number): boolean {
   return cu * cu + cv * cv <= 0.025 * 0.025;
 }
 
-/** Anakin's Episode III Yellow Eta-2: paint the outer S-foil flap panels vibrant Anakin Sun-Gold Yellow (#d8a218). */
-function paintAnakinEta2(root: THREE.Object3D, map: THREE.Texture): void {
-  const anakinYellow: Rgb = [0.847, 0.635, 0.094];
+/** Anakin's Episode III Yellow Eta-2: Sun-Gold Yellow over dark titanium slate with 3D panels, rivets & oil weathering. */
+function paintAnakinEta2(
+  root: THREE.Object3D,
+  sm: THREE.MeshStandardMaterial,
+  isWingMap: boolean,
+  generateSecondaryMaps: boolean,
+): void {
+  const map = sm.map;
+  if (!map) return;
+  const anakinYellow: Rgb = [0.855, 0.615, 0.105];
+  const anakinYellowHi: Rgb = [0.915, 0.705, 0.175];
+  const darkTitanium: Rgb = [0.365, 0.395, 0.445];
+  const gunmetalDark: Rgb = [0.220, 0.240, 0.275];
+
+  let aaMask: Float32Array | undefined;
+  const isProtected = (u: number, v: number): boolean => {
+    if (isWingMap) {
+      if (isInsideEta2WingEmblem(u, v)) return true;
+      return u < 0.25 && v > 0.25 && v < 0.65;
+    }
+    if (u >= 0.618 && u <= 0.768 && v <= 0.612) return true;
+    return u >= 0.42 && u <= 0.58 && v >= 0.16 && v <= 0.42;
+  };
+
   repaintTexture(map, (px, w, h) => {
     const origPx = px.slice();
-    paintOuterEta2Flaps(root, px, origPx, w, h, () => anakinYellow);
+    aaMask = smoothJediPaintBorders(
+      origPx,
+      w,
+      h,
+      isProtected,
+      (r, _g, b, sat) => sat > 0.24 && r > b * 1.32,
+    );
+    const total = w * h;
+    for (let i = 0, j = 0; i < total; i++, j += 4) {
+      const r = origPx[j] / 255, g = origPx[j + 1] / 255, b = origPx[j + 2] / 255;
+      const lum = r * 0.2126 + g * 0.7152 + b * 0.0722;
+      if (lum <= 0.12) continue;
+      const u = (i % w) / w;
+      const v = Math.floor(i / w) / h;
+      if (isProtected(u, v)) continue;
+
+      const mx = Math.max(r, g, b);
+      const sat = (mx - Math.min(r, g, b)) / Math.max(mx, 1e-3);
+      const pm = aaMask[i];
+
+      if (pm > 0.02 || (sat > 0.22 && r > b * 1.25)) {
+        const yCol = lum > 0.52 ? anakinYellowHi : anakinYellow;
+        const metalBase = lum < 0.34 ? gunmetalDark : darkTitanium;
+        const kY = Math.min(1.16, Math.max(0.55, lum / 0.54));
+        const kM = Math.min(1.14, Math.max(0.42, lum / 0.40));
+        px[j] = Math.min(255, (metalBase[0] * kM * (1 - pm) + yCol[0] * kY * pm) * 255);
+        px[j + 1] = Math.min(255, (metalBase[1] * kM * (1 - pm) + yCol[1] * kY * pm) * 255);
+        px[j + 2] = Math.min(255, (metalBase[2] * kM * (1 - pm) + yCol[2] * kY * pm) * 255);
+      } else if (sat <= 0.16 && (!isWingMap ? u <= 0.618 && v <= 0.615 : u < 0.75)) {
+        const metalBase = lum < 0.34 ? gunmetalDark : darkTitanium;
+        const k = Math.min(1.16, Math.max(0.42, lum / 0.40));
+        px[j] = Math.min(255, metalBase[0] * k * 255);
+        px[j + 1] = Math.min(255, metalBase[1] * k * 255);
+        px[j + 2] = Math.min(255, metalBase[2] * k * 255);
+      }
+    }
+
+    if (!isWingMap) {
+      paintOuterEta2Flaps(root, px, origPx, w, h, (z, absY) => {
+        if (Math.abs(absY) < 0.08 || z < -1.04) return gunmetalDark;
+        return anakinYellow;
+      });
+      // Mark outer flap UV coords as painted in aaMask so paint chipping & satin enamel PBR hit them accurately
+      for (let y = 0; y < h; y++) {
+        const vv = y / h;
+        if (vv < 0.642 || vv > 0.996) continue;
+        for (let x = 0; x < w; x++) {
+          const uu = x / w;
+          if (uu >= 0.614 && uu <= 0.835) aaMask[y * w + x] = 1.0;
+        }
+      }
+    }
   });
+
+  synthesizeEta2AndDelta7Detail(
+    root,
+    sm,
+    {
+      isEta2: true,
+      isWingMap,
+      isDelta7Hull: false,
+      bareMetalRgb: darkTitanium,
+      chipMetalRgb: [0.76, 0.80, 0.84],
+      paintMask: aaMask,
+      isProtected,
+    },
+    generateSecondaryMaps,
+  );
 }
 
 /**
- * Ahsoka Tano's Clone Wars Eta-2 Actis Livery (3D-space UV zone painting):
- * - Crisp off-white rear cockpit sphere & upper canopy arch (#e8e5dd)
- * - Deep weathered burgundy-maroon wings, outer S-foil flaps & forward cheeks (#822026)
+ * Ahsoka Tano's Clone Wars Eta-2 Actis Livery (3D-space UV zone painting + full PBR weathering):
+ * - Brushed pearl-titanium rear cockpit sphere & upper canopy arch (#d8d6d0)
+ * - Deep weathered burgundy-maroon wings, outer S-foil flaps & forward cheeks (#7a1c22)
  * - Crisp white 8-pointed Clone Wars starburst emblem & trim border on all 4 outer S-foil flaps
  * - Bold white curved wing crests, white inner wing fangs & subtle olive-yellow cheek accent
  */
-function paintAhsokaEta2(root: THREE.Object3D, map: THREE.Texture, isWingMap: boolean): void {
-  const burgundyDark: Rgb = [0.490, 0.118, 0.137];
-  const burgundyMid: Rgb = [0.556, 0.149, 0.169];
-  const crispWhite: Rgb = [0.910, 0.902, 0.878];
-  const oliveYellow: Rgb = [0.659, 0.627, 0.204];
-  const gunmetal: Rgb = [0.155, 0.168, 0.188];
+function paintAhsokaEta2(
+  root: THREE.Object3D,
+  sm: THREE.MeshStandardMaterial,
+  isWingMap: boolean,
+  generateSecondaryMaps: boolean,
+): void {
+  const map = sm.map;
+  if (!map) return;
+  const burgundyDark: Rgb = [0.465, 0.112, 0.135];
+  const burgundyMid: Rgb = [0.545, 0.148, 0.172];
+  const crispWhite: Rgb = [0.855, 0.852, 0.832];
+  const oliveYellow: Rgb = [0.645, 0.612, 0.205];
+  const gunmetal: Rgb = [0.165, 0.180, 0.205];
 
   const matName = isWingMap ? 'Eta2_Wings' : 'Eta2_Body';
+  const shift = measureHullCoordShift(root, matName);
+  const paintM = new Float32Array((map.image as { width: number }).width * (map.image as { height: number }).height);
+  const isProtected = (u: number, v: number): boolean => {
+    if (isWingMap) return isInsideEta2WingEmblem(u, v);
+    if (u >= 0.618 && u <= 0.768 && v <= 0.612) return true;
+    return u >= 0.42 && u <= 0.58 && v >= 0.16 && v <= 0.42;
+  };
+
   repaintTexture(map, (px, w, h) => {
     const origPx = px.slice();
-    const zones = rasterizeUvZones(root, matName, w, h, (x, y, z) => {
+    const zones = rasterizeUvZones(root, matName, w, h, (x, yIn, zIn) => {
+      const y = yIn - shift.dy;
+      const z = zIn - shift.dz;
       const ax = Math.abs(x);
       if (isWingMap) {
         if (ax < 1.08 && z > 0.35) return 1;
@@ -1992,7 +3340,6 @@ function paintAhsokaEta2(root: THREE.Object3D, map: THREE.Texture, isWingMap: bo
         if (ax > 0.82 && ax < 1.26 && y < 0.05 && z > -2.2 && z < 0.48) return 3;
         return 0;
       } else {
-        // Eta2_Body: Zone 3 = olive cheek trim, Zone 4 = dark underside, Zone 1 = crisp white rear cockpit & arch
         if (ax > 0.46 && ax < 1.04 && y <= -0.02 && y > -0.22 && z > -1.78 && z < -0.52) return 3;
         if (ax < 1.05 && y <= -0.24) return 4;
         if (ax < 1.10 && (z < -1.36 || y > 0.32)) return 1;
@@ -2009,19 +3356,22 @@ function paintAhsokaEta2(root: THREE.Object3D, map: THREE.Texture, isWingMap: bo
 
       const u = (i % w) / w;
       const v = Math.floor(i / w) / h;
+      if (isProtected(u, v)) continue;
       const zone = zones[i];
       let c: Rgb | null = null;
       let refLum = 0.48;
+      let paintedFlag = 1.0;
 
       if (isWingMap) {
-        if (isInsideEta2WingEmblem(u, v)) continue;
         if (lum < 0.34 && sat < 0.14) continue;
         if (zone === 1) {
           c = gunmetal;
           refLum = 0.38;
+          paintedFlag = 0.0;
         } else if (zone === 2) {
           c = crispWhite;
           refLum = 0.62;
+          paintedFlag = 0.5;
         } else if (zone === 3) {
           c = oliveYellow;
           refLum = 0.50;
@@ -2030,10 +3380,6 @@ function paintAhsokaEta2(root: THREE.Object3D, map: THREE.Texture, isWingMap: bo
           refLum = 0.52;
         }
       } else {
-        // Keep dark radiator honeycomb grid & Open Circle cockpit emblems untouched
-        if (u >= 0.618 && u <= 0.768 && v <= 0.612) continue;
-        if (u >= 0.485 && u <= 0.565 && v >= 0.245 && v <= 0.395 && sat > 0.18) continue;
-
         if (u >= 0.768 && v <= 0.642) {
           c = burgundyDark;
           refLum = 0.40;
@@ -2045,18 +3391,20 @@ function paintAhsokaEta2(root: THREE.Object3D, map: THREE.Texture, isWingMap: bo
             continue;
           }
         } else if (u >= 0.41 && u <= 0.59 && v >= 0.41 && v <= 0.57) {
-          // Circular rear cockpit bulkhead
           c = crispWhite;
           refLum = 0.58;
+          paintedFlag = 0.0;
         } else if (zone === 1) {
           c = crispWhite;
           refLum = 0.58;
+          paintedFlag = 0.0;
         } else if (zone === 3) {
           c = oliveYellow;
           refLum = 0.50;
         } else if (zone === 4) {
           c = gunmetal;
           refLum = 0.36;
+          paintedFlag = 0.0;
         } else {
           c = sat > 0.18 && r > b * 1.18 ? burgundyMid : burgundyDark;
           refLum = 0.50;
@@ -2064,20 +3412,19 @@ function paintAhsokaEta2(root: THREE.Object3D, map: THREE.Texture, isWingMap: bo
       }
 
       if (c) {
-        const k = Math.min(1.18, Math.max(0.36, lum / refLum));
+        const k = Math.min(1.16, Math.max(0.38, lum / refLum));
         px[j] = Math.min(255, c[0] * k * 255);
         px[j + 1] = Math.min(255, c[1] * k * 255);
         px[j + 2] = Math.min(255, c[2] * k * 255);
+        paintM[i] = paintedFlag;
       }
     }
 
     if (!isWingMap) {
       paintOuterEta2Flaps(root, px, origPx, w, h, (z, absY) => {
-        // Outer white frame along the perimeter of each S-foil flap
         if (z > 0.88 || z < -0.94 || absY > 1.50 || absY < 0.15) {
           return crispWhite;
         }
-        // Symmetrical 8-pointed white Ahsoka starburst emblem centered on each outer flap
         const dz = z + 0.04;
         const dy = absY - 0.82;
         const rr = Math.hypot(dz, dy);
@@ -2097,25 +3444,73 @@ function paintAhsokaEta2(root: THREE.Object3D, map: THREE.Texture, isWingMap: bo
         }
         return burgundyMid;
       });
+      for (let y = 0; y < h; y++) {
+        const vv = y / h;
+        if (vv < 0.642 || vv > 0.996) continue;
+        for (let x = 0; x < w; x++) {
+          const uu = x / w;
+          if (uu >= 0.614 && uu <= 0.835) {
+            const idx = y * w + x;
+            paintM[idx] = px[idx * 4] > px[idx * 4 + 2] * 1.4 ? 1.0 : 0.4;
+          }
+        }
+      }
     }
   });
+
+  synthesizeEta2AndDelta7Detail(
+    root,
+    sm,
+    {
+      isEta2: true,
+      isWingMap,
+      isDelta7Hull: false,
+      bareMetalRgb: crispWhite,
+      chipMetalRgb: [0.80, 0.84, 0.88],
+      paintMask: paintM,
+      isProtected,
+    },
+    generateSecondaryMaps,
+  );
 }
 
 /**
- * Shared recolor helper for green Mustafar (`eta2_mustafar`) and blue Utapau (`eta2_utapau`)
- * built cleanly on `eta2_obiwan.glb`'s maroon+light-grey UV layout.
+ * Shared film-grade recolor + PBR weathering pipeline for Obi-Wan Crimson (`eta2_obiwan`),
+ * Obi-Wan Utapau Blue (`eta2_utapau`), Anakin Mustafar Green (`eta2_mustafar`), and Mace Purple (`eta2_mace`).
  */
-function paintRecoloredObiWanEta2(
+function paintRecoloredEta2(
   root: THREE.Object3D,
-  map: THREE.Texture,
+  sm: THREE.MeshStandardMaterial,
   isWingMap: boolean,
+  isYellowSource: boolean,
   primary: Rgb,
   primaryHi: Rgb,
-  hullWhite: Rgb,
+  hullSilver: Rgb,
   flapSampler: (z: number, absY: number) => Rgb,
+  generateSecondaryMaps: boolean,
 ): void {
+  const map = sm.map;
+  if (!map) return;
+  let aaMask: Float32Array | undefined;
+  const isProtected = (u: number, v: number): boolean => {
+    if (isWingMap) {
+      if (isInsideEta2WingEmblem(u, v)) return true;
+      // Preserve crisp white Republic tally/kill-mark stripes on inner left wing edge
+      return u < 0.25 && v > 0.25 && v < 0.65;
+    }
+    if (u >= 0.618 && u <= 0.768 && v <= 0.612) return true;
+    return u >= 0.42 && u <= 0.58 && v >= 0.16 && v <= 0.42;
+  };
+
   repaintTexture(map, (px, w, h) => {
     const origPx = px.slice();
+    aaMask = smoothJediPaintBorders(
+      origPx,
+      w,
+      h,
+      isProtected,
+      (r, _g, b, sat) => sat > 0.15 && r > b * (isYellowSource ? 1.32 : 1.15),
+    );
     const total = w * h;
     for (let i = 0, j = 0; i < total; i++, j += 4) {
       const r = origPx[j] / 255, g = origPx[j + 1] / 255, b = origPx[j + 2] / 255;
@@ -2126,120 +3521,203 @@ function paintRecoloredObiWanEta2(
 
       const u = (i % w) / w;
       const v = Math.floor(i / w) / h;
+      if (isProtected(u, v)) continue;
 
-      let c: Rgb | null = null;
-      let refLum = 0.50;
-
+      const pm = aaMask[i];
       if (isWingMap) {
-        if (isInsideEta2WingEmblem(u, v)) continue;
-        if (sat > 0.15 && r > b * 1.15) {
-          c = lum > 0.44 ? primaryHi : primary;
-          refLum = 0.36;
-        } else if (lum > 0.54 && sat <= 0.15) {
-          c = hullWhite;
-          refLum = 0.64;
-        } else {
-          continue;
+        if (pm > 0.02 || (sat > 0.15 && r > b * 1.15)) {
+          const pCol = lum > 0.44 ? primaryHi : primary;
+          const kP = Math.min(1.18, Math.max(0.42, lum / 0.38));
+          const kS = Math.min(1.14, Math.max(0.54, lum / 0.64));
+          px[j] = Math.min(255, (hullSilver[0] * kS * (1 - pm) + pCol[0] * kP * pm) * 255);
+          px[j + 1] = Math.min(255, (hullSilver[1] * kS * (1 - pm) + pCol[1] * kP * pm) * 255);
+          px[j + 2] = Math.min(255, (hullSilver[2] * kS * (1 - pm) + pCol[2] * kP * pm) * 255);
+        } else if (lum > 0.46 && sat <= 0.16 && u < 0.75) {
+          const k = Math.min(1.15, Math.max(0.52, lum / 0.64));
+          px[j] = Math.min(255, hullSilver[0] * k * 255);
+          px[j + 1] = Math.min(255, hullSilver[1] * k * 255);
+          px[j + 2] = Math.min(255, hullSilver[2] * k * 255);
         }
       } else {
-        // Keep dotted solar radiator grid & Open Circle cockpit emblems intact
-        if (u >= 0.618 && u <= 0.768 && v <= 0.612) continue;
-        if (u >= 0.485 && u <= 0.565 && v >= 0.245 && v <= 0.395 && sat > 0.18) continue;
-
         if (u >= 0.768 && v <= 0.642) {
-          // Outer flap rim bevels
-          c = primary;
-          refLum = 0.36;
-        } else if (sat > 0.15 && r > b * 1.15) {
-          // Maroon trim on inner flap borders / forward fuselage trim
-          c = primary;
-          refLum = 0.36;
-        } else if (u <= 0.618 && v <= 0.615 && lum > 0.36 && sat <= 0.15) {
-          // Bright crisp white/off-white cockpit pod & dorsal cowling
-          c = hullWhite;
-          refLum = 0.56;
-        } else {
-          continue;
+          const k = Math.min(1.16, Math.max(0.42, lum / 0.38));
+          px[j] = Math.min(255, primary[0] * k * 255);
+          px[j + 1] = Math.min(255, primary[1] * k * 255);
+          px[j + 2] = Math.min(255, primary[2] * k * 255);
+          aaMask[i] = 1.0;
+        } else if (pm > 0.02 || (sat > 0.15 && r > b * 1.15)) {
+          const kP = Math.min(1.16, Math.max(0.42, lum / 0.38));
+          const kS = Math.min(1.14, Math.max(0.50, lum / 0.54));
+          px[j] = Math.min(255, (hullSilver[0] * kS * (1 - pm) + primary[0] * kP * pm) * 255);
+          px[j + 1] = Math.min(255, (hullSilver[1] * kS * (1 - pm) + primary[1] * kP * pm) * 255);
+          px[j + 2] = Math.min(255, (hullSilver[2] * kS * (1 - pm) + primary[2] * kP * pm) * 255);
+        } else if (u <= 0.618 && v <= 0.615 && lum > 0.34 && sat <= 0.16) {
+          const k = Math.min(1.14, Math.max(0.52, lum / 0.54));
+          px[j] = Math.min(255, hullSilver[0] * k * 255);
+          px[j + 1] = Math.min(255, hullSilver[1] * k * 255);
+          px[j + 2] = Math.min(255, hullSilver[2] * k * 255);
         }
-      }
-
-      if (c) {
-        const k = Math.min(1.18, Math.max(0.38, lum / refLum));
-        px[j] = Math.min(255, c[0] * k * 255);
-        px[j + 1] = Math.min(255, c[1] * k * 255);
-        px[j + 2] = Math.min(255, c[2] * k * 255);
       }
     }
 
     if (!isWingMap) {
       paintOuterEta2Flaps(root, px, origPx, w, h, flapSampler);
+      for (let y = 0; y < h; y++) {
+        const vv = y / h;
+        if (vv < 0.642 || vv > 0.996) continue;
+        for (let x = 0; x < w; x++) {
+          const uu = x / w;
+          if (uu >= 0.614 && uu <= 0.835) {
+            const idx = y * w + x;
+            const r = px[idx * 4] / 255, g = px[idx * 4 + 1] / 255, b = px[idx * 4 + 2] / 255;
+            const mx = Math.max(r, g, b);
+            const st = (mx - Math.min(r, g, b)) / Math.max(mx, 1e-3);
+            aaMask[idx] = st > 0.16 ? 1.0 : 0.0;
+          }
+        }
+      }
     }
   });
+
+  synthesizeEta2AndDelta7Detail(
+    root,
+    sm,
+    {
+      isEta2: true,
+      isWingMap,
+      isDelta7Hull: false,
+      bareMetalRgb: hullSilver,
+      chipMetalRgb: [0.82, 0.85, 0.89],
+      paintMask: aaMask,
+      isProtected,
+    },
+    generateSecondaryMaps,
+  );
 }
 
-/** Anakin's Episode III Green Mustafar Eta-2: deep emerald wings, crisp white cockpit & flaps with 4 maroon stripes. */
-function paintMustafarEta2(root: THREE.Object3D, map: THREE.Texture, isWingMap: boolean): void {
-  const forestGreen: Rgb = [0.106, 0.416, 0.231];
-  const forestHi: Rgb = [0.137, 0.490, 0.282];
-  const offWhite: Rgb = [0.855, 0.875, 0.895];
-  const stripeCrimson: Rgb = [0.470, 0.125, 0.135];
+/** Obi-Wan Kenobi's Episode III Crimson-Red Eta-2 (Coruscant Opening Battle): deep crimson over brushed titanium silver. */
+function paintObiWanRedEta2(
+  root: THREE.Object3D,
+  sm: THREE.MeshStandardMaterial,
+  isWingMap: boolean,
+  generateSecondaryMaps: boolean,
+): void {
+  const crimsonDark: Rgb = [0.475, 0.105, 0.135];
+  const crimsonHi: Rgb = [0.575, 0.145, 0.175];
+  const brushedSilver: Rgb = [0.710, 0.735, 0.765];
+  paintRecoloredEta2(
+    root,
+    sm,
+    isWingMap,
+    false,
+    crimsonDark,
+    crimsonHi,
+    brushedSilver,
+    (z, absY) => {
+      if (z > 0.92 || z < -0.96 || absY > 1.54) return crimsonDark;
+      const diag = absY - 0.18 * z;
+      if (z > -0.92 && z < 0.56 && (Math.abs(diag - 0.62) < 0.075 || Math.abs(diag - 1.04) < 0.075)) {
+        return crimsonDark;
+      }
+      return brushedSilver;
+    },
+    generateSecondaryMaps,
+  );
+}
+
+/** Anakin's Episode III Green Mustafar Eta-2: deep emerald wings, brushed titanium cockpit & flaps with 4 crimson stripes. */
+function paintMustafarEta2(
+  root: THREE.Object3D,
+  sm: THREE.MeshStandardMaterial,
+  isWingMap: boolean,
+  generateSecondaryMaps: boolean,
+): void {
+  const forestGreen: Rgb = [0.105, 0.355, 0.210];
+  const forestHi: Rgb = [0.145, 0.440, 0.270];
+  const brushedSilver: Rgb = [0.690, 0.720, 0.750];
+  const stripeCrimson: Rgb = [0.470, 0.120, 0.135];
   const stripeYs = [0.40, 0.68, 0.96, 1.24];
-  paintRecoloredObiWanEta2(root, map, isWingMap, forestGreen, forestHi, offWhite, (z, absY) => {
-    if (z >= -0.94 && z <= 0.10) {
-      for (let s = 0; s < stripeYs.length; s++) {
-        if (Math.abs(absY - stripeYs[s]) < 0.046) return stripeCrimson;
+  paintRecoloredEta2(
+    root,
+    sm,
+    isWingMap,
+    false,
+    forestGreen,
+    forestHi,
+    brushedSilver,
+    (z, absY) => {
+      if (z >= -0.94 && z <= 0.10) {
+        for (let s = 0; s < stripeYs.length; s++) {
+          if (Math.abs(absY - stripeYs[s]) < 0.046) return stripeCrimson;
+        }
       }
-    }
-    return offWhite;
-  });
+      return brushedSilver;
+    },
+    generateSecondaryMaps,
+  );
 }
 
-/** Obi-Wan's Blue/White Utapau Eta-2: vivid sapphire-blue hull & crisp white cockpit + twin blue flap bars. */
-function paintUtapauEta2(root: THREE.Object3D, map: THREE.Texture, isWingMap: boolean): void {
-  const cobaltBlue: Rgb = [0.118, 0.345, 0.710];
-  const cobaltHi: Rgb = [0.165, 0.435, 0.825];
-  const crispWhite: Rgb = [0.905, 0.922, 0.948];
-  paintRecoloredObiWanEta2(root, map, isWingMap, cobaltBlue, cobaltHi, crispWhite, (z, absY) => {
-    const diag = absY - 0.18 * z;
-    if ((z > -0.92 && z < 0.56) && (Math.abs(diag - 0.62) < 0.075 || Math.abs(diag - 1.04) < 0.075)) {
-      return cobaltBlue;
-    }
-    return crispWhite;
-  });
+/**
+ * Obi-Wan's Episode III Utapau Blue Eta-2 (matches Venator hangar & ILM studio reference):
+ * deep Republic slate-teal blue (#1b455d) over weathered brushed titanium-silver (#b1b9c2) + twin slate-blue S-foil stripes.
+ */
+function paintUtapauEta2(
+  root: THREE.Object3D,
+  sm: THREE.MeshStandardMaterial,
+  isWingMap: boolean,
+  generateSecondaryMaps: boolean,
+): void {
+  const slateTealBlue: Rgb = [0.106, 0.270, 0.365];
+  const slateTealHi: Rgb = [0.145, 0.345, 0.455];
+  const brushedTitanium: Rgb = [0.695, 0.725, 0.760];
+  paintRecoloredEta2(
+    root,
+    sm,
+    isWingMap,
+    false,
+    slateTealBlue,
+    slateTealHi,
+    brushedTitanium,
+    (z, absY) => {
+      if (z > 0.92 || z < -0.96 || absY > 1.54) return slateTealBlue;
+      const diag = absY - 0.18 * z;
+      if (z > -0.92 && z < 0.56 && (Math.abs(diag - 0.62) < 0.075 || Math.abs(diag - 1.04) < 0.075)) {
+        return slateTealBlue;
+      }
+      return brushedTitanium;
+    },
+    generateSecondaryMaps,
+  );
 }
 
-/** Mace Windu's Eta-2: Royal Amethyst Purple hull panels (#6a32cc / #4a1e96) with ivory-white accents. */
-function paintMaceEta2(map: THREE.Texture, isWingMap: boolean): void {
-  const royalPurple: Rgb = [0.416, 0.196, 0.800];
-  const deepAmethyst: Rgb = [0.290, 0.118, 0.588];
-  const ivoryWhite: Rgb = [0.90, 0.89, 0.86];
-  const base = isWingMap ? royalPurple : ivoryWhite;
-  const marking = isWingMap ? ivoryWhite : deepAmethyst;
-  repaintTexture(map, (px) => {
-    for (let j = 0; j < px.length; j += 4) {
-      const r = px[j] / 255, g = px[j + 1] / 255, b = px[j + 2] / 255;
-      const mx = Math.max(r, g, b);
-      const sat = (mx - Math.min(r, g, b)) / Math.max(mx, 1e-3);
-      const lum = r * 0.2126 + g * 0.7152 + b * 0.0722;
-      let c: Rgb;
-      let k: number;
-      if (sat > 0.42 && r > b * 1.5 && mx > 0.28 && lum < 0.8) {
-        c = isWingMap ? deepAmethyst : royalPurple;
-        k = Math.min(1.18, Math.max(0.38, mx / 0.78));
-      } else if (sat < 0.24 && lum > 0.24 && lum < 0.62) {
-        c = base;
-        k = Math.min(1.15, Math.max(0.32, lum / 0.44));
-      } else if (sat < 0.22 && lum >= 0.62) {
-        c = marking;
-        k = Math.min(1.1, Math.max(0.55, lum / 0.75));
-      } else {
-        continue;
+/** Mace Windu's Eta-2: Deep Royal Amethyst Purple over weathered brushed titanium-ivory with S-foil stripes. */
+function paintMaceEta2(
+  root: THREE.Object3D,
+  sm: THREE.MeshStandardMaterial,
+  isWingMap: boolean,
+  generateSecondaryMaps: boolean,
+): void {
+  const deepAmethyst: Rgb = [0.310, 0.145, 0.550];
+  const royalAmethystHi: Rgb = [0.405, 0.205, 0.680];
+  const brushedIvory: Rgb = [0.770, 0.780, 0.800];
+  paintRecoloredEta2(
+    root,
+    sm,
+    isWingMap,
+    true,
+    deepAmethyst,
+    royalAmethystHi,
+    brushedIvory,
+    (z, absY) => {
+      if (z > 0.92 || z < -0.96 || absY > 1.54) return deepAmethyst;
+      const diag = absY - 0.18 * z;
+      if (z > -0.92 && z < 0.56 && (Math.abs(diag - 0.62) < 0.075 || Math.abs(diag - 1.04) < 0.075)) {
+        return deepAmethyst;
       }
-      px[j] = Math.min(255, c[0] * k * 255);
-      px[j + 1] = Math.min(255, c[1] * k * 255);
-      px[j + 2] = Math.min(255, c[2] * k * 255);
-    }
-  });
+      return brushedIvory;
+    },
+    generateSecondaryMaps,
+  );
 }
 
 /** Repaint T-65B X-Wing hull (`xwing`) into Poe Dameron's Black One stealth black & orange scheme (`xwing_t70`). */
@@ -2276,27 +3754,69 @@ function paintBlackOneXWing(map: THREE.Texture): void {
 }
 
 /**
- * Repaint Delta-7 Aethersprite hull (`Delta7_hull`, `Delta7_other`) & R4 astromech dome (`Astromech_VW`)
- * at load time into Episode II Golden-Yellow (`delta7_yellow`) or Deep Cobalt-Blue (`delta7_blue`).
+ * Upgrade & repaint Delta-7 Aethersprite hull (`Delta7_hull`, `Delta7_other`) & R4 dome (`Astromech_VW`)
+ * into weathered Episode II Crimson (`red`), Golden-Ochre (`yellow`), or Republic Slate-Blue (`blue`)
+ * with anti-aliased wing borders and full 3D aerospace panels, rivets, edge chipping & PBR maps.
  */
-function paintDelta7Color(map: THREE.Texture, color: 'yellow' | 'blue', isDome: boolean): void {
-  const accentCol: Rgb = color === 'yellow' ? [0.92, 0.72, 0.14] : [0.14, 0.36, 0.84];
-  const deepAccent: Rgb = color === 'yellow' ? [0.78, 0.56, 0.09] : [0.10, 0.25, 0.64];
-  const hullWhite: Rgb = color === 'yellow' ? [0.94, 0.90, 0.82] : [0.90, 0.93, 0.98];
-  const domeSec: Rgb = color === 'yellow' ? [0.16, 0.40, 0.84] : [0.78, 0.83, 0.90];
+function paintDelta7Color(
+  root: THREE.Object3D,
+  sm: THREE.MeshStandardMaterial,
+  color: Delta7Color,
+  isDome: boolean,
+  generateSecondaryMaps: boolean,
+): void {
+  const map = sm.map;
+  if (!map) return;
+  const accentCol: Rgb =
+    color === 'yellow' ? [0.85, 0.64, 0.12] : color === 'blue' ? [0.12, 0.30, 0.48] : [0.51, 0.12, 0.15];
+  const deepAccent: Rgb =
+    color === 'yellow' ? [0.72, 0.50, 0.08] : color === 'blue' ? [0.09, 0.22, 0.36] : [0.42, 0.09, 0.12];
+  const hullWhite: Rgb =
+    color === 'yellow' ? [0.84, 0.81, 0.75] : color === 'blue' ? [0.78, 0.81, 0.85] : [0.79, 0.80, 0.82];
+  const domeSec: Rgb =
+    color === 'yellow' ? [0.16, 0.40, 0.84] : color === 'blue' ? [0.78, 0.83, 0.90] : [0.78, 0.80, 0.84];
 
-  repaintTexture(map, (px) => {
-    for (let j = 0; j < px.length; j += 4) {
-      const r = px[j] / 255, g = px[j + 1] / 255, b = px[j + 2] / 255;
+  const isDelta7Hull = sm.name === 'Delta7_hull';
+  const isProtected = (u: number, v: number): boolean => {
+    if (isDome) return true;
+    if (isDelta7Hull) {
+      // Preserve Republic cog roundel
+      const cu = u - 0.582, cv = v - 0.702;
+      if (cu * cu + cv * cv <= 0.036 * 0.036) return true;
+      return false;
+    }
+    const c1u = u - 0.105, c1v = v - 0.855;
+    const c2u = u - 0.255, c2v = v - 0.855;
+    return c1u * c1u + c1v * c1v <= 0.025 * 0.025 || c2u * c2u + c2v * c2v <= 0.025 * 0.025;
+  };
+
+  let aaMask: Float32Array | undefined;
+  repaintTexture(map, (px, w, h) => {
+    const origPx = px.slice();
+    if (!isDome) {
+      aaMask = smoothJediPaintBorders(
+        origPx,
+        w,
+        h,
+        isProtected,
+        (r, g, b, sat) => sat > 0.22 && r > g * 1.22 && r > b * 1.22,
+      );
+    }
+    const total = w * h;
+    for (let i = 0, j = 0; i < total; i++, j += 4) {
+      const r = origPx[j] / 255, g = origPx[j + 1] / 255, b = origPx[j + 2] / 255;
       const mx = Math.max(r, g, b);
       const sat = (mx - Math.min(r, g, b)) / Math.max(mx, 1e-3);
       const lum = r * 0.2126 + g * 0.7152 + b * 0.0722;
       if (lum <= 0.10) continue;
 
-      let c: Rgb | null = null;
-      let k = 1.0;
+      const u = (i % w) / w;
+      const v = Math.floor(i / w) / h;
 
       if (isDome) {
+        if (color === 'red') continue;
+        let c: Rgb | null = null;
+        let k = 1.0;
         if (sat > 0.22 && r > b * 1.2) {
           c = lum > 0.34 ? accentCol : domeSec;
           k = Math.min(1.22, Math.max(0.42, lum / 0.38));
@@ -2304,55 +3824,108 @@ function paintDelta7Color(map: THREE.Texture, color: 'yellow' | 'blue', isDome: 
           c = color === 'yellow' ? hullWhite : domeSec;
           k = Math.min(1.12, Math.max(0.58, lum / 0.72));
         }
-      } else {
-        if (sat > 0.22 && r > g * 1.24 && r > b * 1.24) {
-          c = lum > 0.26 ? accentCol : deepAccent;
-          k = Math.min(1.25, Math.max(0.45, mx / 0.68));
-        } else if (sat < 0.20 && lum > 0.48) {
-          c = hullWhite;
-          k = Math.min(1.14, Math.max(0.55, lum / 0.74));
+        if (c) {
+          px[j] = Math.min(255, c[0] * k * 255);
+          px[j + 1] = Math.min(255, c[1] * k * 255);
+          px[j + 2] = Math.min(255, c[2] * k * 255);
         }
+        continue;
       }
 
-      if (c) {
+      if (isProtected(u, v)) continue;
+      // Preserve lime-green accent wedges on Delta-7
+      if (sat > 0.30 && g > r * 1.05 && g > b * 1.35) continue;
+
+      const pm = aaMask ? aaMask[i] : 0;
+      if (pm > 0.02 || (sat > 0.22 && r > g * 1.22 && r > b * 1.22)) {
+        const pCol = lum > 0.28 ? accentCol : deepAccent;
+        const kP = Math.min(1.18, Math.max(0.46, mx / 0.64));
+        const kH = Math.min(1.14, Math.max(0.54, lum / 0.72));
+        px[j] = Math.min(255, (hullWhite[0] * kH * (1 - pm) + pCol[0] * kP * pm) * 255);
+        px[j + 1] = Math.min(255, (hullWhite[1] * kH * (1 - pm) + pCol[1] * kP * pm) * 255);
+        px[j + 2] = Math.min(255, (hullWhite[2] * kH * (1 - pm) + pCol[2] * kP * pm) * 255);
+      } else if (sat < 0.20 && lum > 0.46) {
+        const k = Math.min(1.14, Math.max(0.54, lum / 0.74));
+        px[j] = Math.min(255, hullWhite[0] * k * 255);
+        px[j + 1] = Math.min(255, hullWhite[1] * k * 255);
+        px[j + 2] = Math.min(255, hullWhite[2] * k * 255);
+      }
+    }
+  });
+
+  if (!isDome) {
+    synthesizeEta2AndDelta7Detail(
+      root,
+      sm,
+      {
+        isEta2: false,
+        isWingMap: false,
+        isDelta7Hull,
+        bareMetalRgb: hullWhite,
+        chipMetalRgb: [0.82, 0.85, 0.89],
+        paintMask: aaMask,
+        isProtected,
+      },
+      generateSecondaryMaps,
+    );
+  }
+}
+
+/**
+ * Repaint CIS Vulture Droid (`d_vulture`) into uniform Episode I Trade Federation sandy tan-brown
+ * (`vulture_tpm`) matching Canon Ep. I appearance: strips all CIS cobalt-blue stripes and hex emblems,
+ * keeps panel seams subtle, and preserves gunmetal blaster pods/inner struts and dark optic slits.
+ */
+function paintVultureTpm(map: THREE.Texture): void {
+  const hullTan: Rgb = [0.76, 0.59, 0.39];
+  const gunmetal: Rgb = [0.38, 0.40, 0.44];
+  const darkVoid: Rgb = [0.09, 0.09, 0.10];
+
+  repaintTexture(map, (px, w, h) => {
+    for (let y = 0; y < h; y++) {
+      const v = y / h;
+      for (let x = 0; x < w; x++) {
+        const u = x / w;
+        const j = (y * w + x) * 4;
+        const r = px[j] / 255, g = px[j + 1] / 255, b = px[j + 2] / 255;
+        const lum = r * 0.299 + g * 0.587 + b * 0.114;
+        const blueExcess = Math.max(0, b - r);
+
+        // Preserve crimson photoreceptor optic glow on eye texture regions if present
+        if (r > 0.42 && r - Math.max(g, b) > 0.16) continue;
+
+        let c: Rgb;
+        let k: number;
+        if (lum < 0.14 && blueExcess < 0.10) {
+          c = darkVoid;
+          k = Math.max(0.25, lum / 0.14);
+        } else if (u < 0.355 && v > 0.445 && v < 0.815 && lum < 0.36 && blueExcess < 0.075) {
+          c = gunmetal;
+          k = 0.45 + (lum / 0.36) * 0.72;
+        } else if (
+          (u > 0.675 && v < 0.245 && r < 0.62) ||
+          (u > 0.605 && u <= 0.680 && v < 0.080 && r < 0.56) ||
+          (u > 0.730 && v < 0.230 && r < 0.72) ||
+          (u > 0.860 && v < 0.310 && lum < 0.46 && blueExcess < 0.16)
+        ) {
+          c = gunmetal;
+          k = Math.max(0.55, Math.min(1.05, 0.78 + (lum - 0.30) * 0.55));
+        } else if (
+          (u > 0.195 && u < 0.265 && v > 0.370 && v < 0.435) ||
+          (u > 0.575 && u < 0.635 && v > 0.465 && v < 0.530)
+        ) {
+          c = hullTan;
+          k = 0.96;
+        } else {
+          // Linear color-space projection orthogonal to CIS cobalt paint vector (zero stripe/halo ghosts)
+          const unBlueLum = Math.min(0.96, Math.max(lum * 0.72, 1.759 * b - 0.905 * r));
+          c = hullTan;
+          k = Math.max(0.68, Math.min(1.04, 0.96 + (unBlueLum - 0.85) * 0.75));
+        }
         px[j] = Math.min(255, c[0] * k * 255);
         px[j + 1] = Math.min(255, c[1] * k * 255);
         px[j + 2] = Math.min(255, c[2] * k * 255);
       }
-    }
-  });
-}
-
-/**
- * Repaint CIS Vulture Droid (`d_vulture`) into Episode I Trade Federation Brown / Tan-Bronze livery (`vulture_tpm`),
- * preserving dark structural struts and glowing crimson photoreceptor optics.
- */
-function paintVultureTpm(map: THREE.Texture): void {
-  const hullTan: Rgb = [0.68, 0.49, 0.30];
-  const darkUmber: Rgb = [0.46, 0.28, 0.15];
-  const darkBronze: Rgb = [0.17, 0.13, 0.10];
-
-  repaintTexture(map, (px) => {
-    for (let j = 0; j < px.length; j += 4) {
-      const r = px[j] / 255, g = px[j + 1] / 255, b = px[j + 2] / 255;
-      // Preserve crimson photoreceptor optic glow
-      if (r > 0.42 && r - Math.max(g, b) > 0.16) continue;
-      const lum = r * 0.299 + g * 0.587 + b * 0.114;
-      let c: Rgb;
-      let k: number;
-      if (lum < 0.14) {
-        c = darkBronze;
-        k = Math.max(0.25, lum / 0.14);
-      } else if (b - r > 0.075 && b > 0.24) {
-        c = darkUmber;
-        k = Math.min(1.25, Math.max(0.45, lum / 0.36));
-      } else {
-        c = hullTan;
-        k = Math.min(1.32, Math.max(0.36, lum / 0.48));
-      }
-      px[j] = Math.min(255, c[0] * k * 255);
-      px[j + 1] = Math.min(255, c[1] * k * 255);
-      px[j + 2] = Math.min(255, c[2] * k * 255);
     }
   });
 }
@@ -2382,19 +3955,23 @@ export function tintObjectToTpmBrown(root: THREE.Object3D): void {
   });
 }
 
-/** Apply the canon paint scheme to a freshly loaded GLB (in place, so metal shader hooks and material tiers keep working). */
-function paintCustomLivery(key: FotgModelKey, root: THREE.Object3D): void {
+/** Apply the canon paint scheme & Jedi PBR upgrade to a freshly loaded GLB (preserves shader hooks). */
+function paintCustomLivery(key: FotgModelKey, root: THREE.Object3D, generateSecondaryMaps = true): void {
   if (
     key !== 'firespray' &&
     key !== 'firespray_jango' &&
     key !== 'xwing_t70' &&
     key !== 'eta2_anakin' &&
+    key !== 'eta2_obiwan' &&
     key !== 'eta2_ahsoka' &&
     key !== 'eta2_mace' &&
     key !== 'eta2_mustafar' &&
     key !== 'eta2_utapau' &&
+    key !== 'eta2_yoda' &&
+    key !== 'delta7' &&
     key !== 'delta7_yellow' &&
     key !== 'delta7_blue' &&
+    key !== 'delta7b' &&
     key !== 'vulture_tpm'
   ) {
     return;
@@ -2410,38 +3987,66 @@ function paintCustomLivery(key: FotgModelKey, root: THREE.Object3D): void {
         if (sm.map && (sm.name === 'd_vulture' || !sm.name)) {
           paintVultureTpm(sm.map);
         }
+        if (sm.emissiveMap) {
+          repaintTexture(sm.emissiveMap, (px) => {
+            for (let j = 0; j < px.length; j += 4) {
+              // Suppress blue aft vent emissive dashes on Ep. I brown livery, keeping only crimson optic eyes
+              if (px[j + 2] > px[j] + 15) {
+                px[j] = 0;
+                px[j + 1] = 0;
+                px[j + 2] = 0;
+              }
+            }
+          });
+        }
       } else if (key === 'xwing_t70') {
         if (sm.map && sm.name === 'xwing') {
           paintBlackOneXWing(sm.map);
         }
-      } else if (key === 'delta7_yellow' || key === 'delta7_blue') {
-        const dCol: 'yellow' | 'blue' = key === 'delta7_yellow' ? 'yellow' : 'blue';
+      } else if (key === 'delta7' || key === 'delta7_yellow' || key === 'delta7_blue') {
+        const dCol: Delta7Color = key === 'delta7_yellow' ? 'yellow' : key === 'delta7_blue' ? 'blue' : 'red';
         if (sm.map && (sm.name === 'Delta7_hull' || sm.name === 'Delta7_other' || sm.name === 'Astromech_VW')) {
-          paintDelta7Color(sm.map, dCol, sm.name === 'Astromech_VW');
+          paintDelta7Color(root, sm, dCol, sm.name === 'Astromech_VW', generateSecondaryMaps);
+        }
+      } else if (key === 'eta2_yoda' || key === 'delta7b') {
+        if (sm.map && !sm.transparent) {
+          enhanceBakedJediStarfighterPbr(sm, generateSecondaryMaps);
         }
       } else if (key === 'eta2_anakin') {
-        if (sm.map && sm.name === 'Eta2_Body') {
-          paintAnakinEta2(root, sm.map);
+        if (sm.name === 'Eta2_Interior') {
+          upgradeEta2InteriorMaterial(sm, generateSecondaryMaps);
+        } else if (sm.map && (sm.name === 'Eta2_Body' || sm.name === 'Eta2_Wings')) {
+          paintAnakinEta2(root, sm, sm.name === 'Eta2_Wings', generateSecondaryMaps);
+        }
+      } else if (key === 'eta2_obiwan') {
+        if (sm.name === 'Eta2_Interior') {
+          upgradeEta2InteriorMaterial(sm, generateSecondaryMaps);
+        } else if (sm.map && (sm.name === 'Eta2_Body' || sm.name === 'Eta2_Wings')) {
+          paintObiWanRedEta2(root, sm, sm.name === 'Eta2_Wings', generateSecondaryMaps);
         }
       } else if (key === 'eta2_ahsoka') {
         if (sm.name === 'R2_Dome') sm.color.setRGB(0.60, 0.58, 0.54);
+        else if (sm.name === 'Eta2_Interior') upgradeEta2InteriorMaterial(sm, generateSecondaryMaps);
         else if (sm.map && (sm.name === 'Eta2_Body' || sm.name === 'Eta2_Wings')) {
-          paintAhsokaEta2(root, sm.map, sm.name === 'Eta2_Wings');
+          paintAhsokaEta2(root, sm, sm.name === 'Eta2_Wings', generateSecondaryMaps);
         }
       } else if (key === 'eta2_mustafar') {
         if (sm.name === 'R2_Dome') sm.color.setRGB(0.24, 0.44, 0.92);
+        else if (sm.name === 'Eta2_Interior') upgradeEta2InteriorMaterial(sm, generateSecondaryMaps);
         else if (sm.map && (sm.name === 'Eta2_Body' || sm.name === 'Eta2_Wings')) {
-          paintMustafarEta2(root, sm.map, sm.name === 'Eta2_Wings');
+          paintMustafarEta2(root, sm, sm.name === 'Eta2_Wings', generateSecondaryMaps);
         }
       } else if (key === 'eta2_utapau') {
-        if (sm.name === 'R2_Dome') sm.color.setRGB(0.76, 0.50, 0.24);
+        if (sm.name === 'R2_Dome') sm.color.setRGB(0.68, 0.37, 0.20);
+        else if (sm.name === 'Eta2_Interior') upgradeEta2InteriorMaterial(sm, generateSecondaryMaps);
         else if (sm.map && (sm.name === 'Eta2_Body' || sm.name === 'Eta2_Wings')) {
-          paintUtapauEta2(root, sm.map, sm.name === 'Eta2_Wings');
+          paintUtapauEta2(root, sm, sm.name === 'Eta2_Wings', generateSecondaryMaps);
         }
       } else if (key === 'eta2_mace') {
         if (sm.name === 'R2_Dome') sm.color.setRGB(0.68, 0.54, 0.88);
+        else if (sm.name === 'Eta2_Interior') upgradeEta2InteriorMaterial(sm, generateSecondaryMaps);
         else if (sm.map && (sm.name === 'Eta2_Body' || sm.name === 'Eta2_Wings')) {
-          paintMaceEta2(sm.map, sm.name === 'Eta2_Wings');
+          paintMaceEta2(root, sm, sm.name === 'Eta2_Wings', generateSecondaryMaps);
         }
       } else if (sm.map && sm.name === 'firespray') {
         paintFirespray(root, sm.map, key === 'firespray_jango' ? 'jango' : 'boba');
@@ -2488,8 +4093,10 @@ export function applyDelta7Color(root: THREE.Object3D, color: Delta7Color): void
     const std = (_phongToStdMap.get(domeMesh.material as THREE.MeshPhongMaterial) ?? domeMesh.material) as THREE.MeshStandardMaterial;
     if (std.isMeshStandardMaterial) {
       std.map = getAstromechDomeTexture(astroStyle);
-      std.roughness = pal.roughness;
+      std.roughnessMap = getAstromechDomeRoughnessTexture();
+      std.roughness = Math.min(1.0, pal.roughness * 1.35);
       std.metalness = pal.metalness;
+      std.envMapIntensity = 2.0;
       std.needsUpdate = true;
     }
   }
@@ -3951,10 +5558,12 @@ export async function loadFotgModel(
   }
 
   const base = baseUrlOverride ?? fotgBaseUrl;
-  const loader = new GLTFLoader();
-  const pending = (async (): Promise<THREE.Group | null> => {
+  const ultraLow = _ultraLowMode;
+  const lowMem = isMobileDevice || ultraLow;
+  const pending = runSerializedMobile(lowMem, async (): Promise<THREE.Group | null> => {
     try {
-      const gltf = await loader.loadAsync(`${base}${MODEL_FILES[key]}`);
+      const loader = new GLTFLoader();
+      const gltf = await loader.loadAsync(withGlbCacheBust(`${base}${MODEL_FILES[key]}`));
       const root = gltf.scene;
       if (key === 'uwing') {
         // Split UT-60D U-Wing port/starboard variable-geometry strike foils around their circular shoulder pivot drums
@@ -3983,35 +5592,6 @@ export async function loadFotgModel(
       } else if (key === 'arc170') {
         // Split ARC-170 dorsal aft twin-barrel laser turret into 2-axis aiming mount pointing horizontally aft (-Z)
         splitArc170TailTurret(root);
-      } else if (key === 'venator_republic') {
-        // Open the closed dorsal hangar cover triangles inside the 'doors' primitive (|x| < 18.2, z > 9.5)
-        // while keeping the port/starboard side hangar doors completely intact so the real recessed bay opens cleanly!
-        root.traverse((obj) => {
-          if (!(obj as THREE.Mesh).isMesh) return;
-          const mesh = obj as THREE.Mesh;
-          const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
-          if (!mat || (mat.name || '').toLowerCase() !== 'doors') return;
-          const geo = mesh.geometry;
-          const pos = geo.getAttribute('position') as THREE.BufferAttribute | undefined;
-          if (!pos) return;
-          const srcIdx = geo.getIndex();
-          const kept: number[] = [];
-          const triCount = srcIdx ? Math.floor(srcIdx.count / 3) : Math.floor(pos.count / 3);
-          for (let t = 0; t < triCount; t++) {
-            const i0 = srcIdx ? srcIdx.getX(t * 3) : t * 3;
-            const i1 = srcIdx ? srcIdx.getX(t * 3 + 1) : t * 3 + 1;
-            const i2 = srcIdx ? srcIdx.getX(t * 3 + 2) : t * 3 + 2;
-            const cx = (pos.getX(i0) + pos.getX(i1) + pos.getX(i2)) / 3;
-            const cz = (pos.getZ(i0) + pos.getZ(i1) + pos.getZ(i2)) / 3;
-            if (Math.abs(cx) < 18.2 && cz > 9.5) continue;
-            kept.push(i0, i1, i2);
-          }
-          if (kept.length > 0 && kept.length < triCount * 3) {
-            geo.setIndex(kept);
-            geo.computeBoundingBox();
-            geo.computeBoundingSphere();
-          }
-        });
       }
       const isCap =
         key === 'isd' ||
@@ -4082,19 +5662,71 @@ export async function loadFotgModel(
               const sm = mat as THREE.MeshStandardMaterial;
               if (isDs2) {
                 protectCustomShaderMaterial(sm);
-                sm.fog = false;
-                sm.side = THREE.DoubleSide;
-                sm.depthWrite = true;
-                sm.roughness = 0.72;
-                sm.metalness = 0.24;
-                sm.envMapIntensity = 0.55;
-                if (sm.transparent || sm.alphaTest > 0) {
-                  sm.alphaTest = Math.max(sm.alphaTest, 0.42);
-                  sm.transparent = false;
-                }
-                if (sm.emissiveMap) {
-                  sm.emissive.setHex(0xffe0a8);
-                  sm.emissiveIntensity = 2.4;
+                const ds2Name = (sm.name || '').toLowerCase();
+                if (ds2Name.includes('ds2_lightscool')) {
+                  sm.color.setHex(0xc8e8ff);
+                  sm.emissive.setHex(0xaad8ff);
+                  sm.emissiveIntensity = 1.15;
+                  sm.fog = false;
+                } else if (ds2Name.includes('ds2_lightswarm')) {
+                  sm.color.setHex(0xffd296);
+                  sm.emissive.setHex(0xffb862);
+                  sm.emissiveIntensity = 1.05;
+                  sm.fog = false;
+                } else if (ds2Name.startsWith('ds2_')) {
+                  const ds2Role: 'armor' | 'city' | 'dish' | 'skeleton' | 'trench' =
+                    ds2Name.includes('dish')
+                      ? 'dish'
+                      : ds2Name.includes('skeleton') || ds2Name.includes('armordark')
+                        ? 'skeleton'
+                        : ds2Name.includes('trench') || ds2Name.includes('innercore')
+                          ? 'trench'
+                          : ds2Name.includes('surfacecity')
+                            ? 'city'
+                            : 'armor';
+                  const ds2Palette = {
+                    armor: { hex: 0xb6c0ce, metal: 0.28, rough: 0.50 },
+                    city: { hex: 0x94a0b0, metal: 0.30, rough: 0.52 },
+                    dish: { hex: 0x8692a2, metal: 0.34, rough: 0.48 },
+                    skeleton: { hex: 0x687484, metal: 0.42, rough: 0.50 },
+                    trench: { hex: 0x3c4552, metal: 0.40, rough: 0.58 },
+                  }[ds2Role];
+                  sm.color.setHex(ds2Palette.hex);
+                  sm.metalness = ds2Palette.metal;
+                  sm.roughness = ds2Palette.rough;
+                  sm.envMapIntensity = 0.92;
+                  sm.fog = false;
+                  sm.depthWrite = true;
+                  sm.side = THREE.FrontSide;
+                  if (!ultraLow) {
+                    attachDeathStarHullShader(sm, ds2Role);
+                  } else {
+                    applyPbrSurface(
+                      sm,
+                      ds2Role === 'trench' || ds2Role === 'skeleton' ? 'imperialDarkSteel' : 'imperialSteel',
+                      { repeatX: 4, repeatY: 4, normalScale: 0.4 },
+                    );
+                  }
+                } else {
+                  sm.fog = false;
+                  sm.side = THREE.DoubleSide;
+                  sm.depthWrite = true;
+                  sm.roughness = 0.72;
+                  sm.metalness = 0.24;
+                  sm.envMapIntensity = 0.55;
+                  if (lowMem) {
+                    downscaleMobileTexture(sm.map, ultraLow ? 256 : 512);
+                    downscaleMobileTexture(sm.emissiveMap, ultraLow ? 128 : 256);
+                    stripSecondaryPbrMapsOnMobile(sm, ultraLow);
+                  }
+                  if (sm.transparent || sm.alphaTest > 0) {
+                    sm.alphaTest = Math.max(sm.alphaTest, 0.42);
+                    sm.transparent = false;
+                  }
+                  if (sm.emissiveMap) {
+                    sm.emissive.setHex(0xffe0a8);
+                    sm.emissiveIntensity = 2.4;
+                  }
                 }
               } else if (isTunnel) {
                 _skipTierMaterials.add(sm);
@@ -4108,30 +5740,37 @@ export async function loadFotgModel(
                 if (sm.map) {
                   sm.map.wrapS = THREE.RepeatWrapping;
                   sm.map.wrapT = THREE.RepeatWrapping;
+                  if (lowMem) downscaleMobileTexture(sm.map, 256);
                 }
               } else {
-                if (isMobileDevice) {
-                  downscaleMobileTexture(sm.map, isCap ? 768 : 512);
-                  downscaleMobileTexture(sm.emissiveMap, 384);
-                  downscaleMobileTexture(sm.normalMap, isCap ? 512 : 256);
-                  downscaleMobileTexture(sm.roughnessMap, 256);
-                  downscaleMobileTexture(sm.metalnessMap, 256);
+                if (ultraLow) {
+                  downscaleMobileTexture(sm.map, isCap ? 256 : 192);
+                  downscaleMobileTexture(sm.emissiveMap, 128);
+                  stripSecondaryPbrMapsOnMobile(sm, true);
+                } else if (lowMem) {
+                  downscaleMobileTexture(sm.map, isCap ? 512 : 384);
+                  downscaleMobileTexture(sm.emissiveMap, 256);
+                  downscaleMobileTexture(sm.normalMap, 256);
+                  stripSecondaryPbrMapsOnMobile(sm, false);
                 }
-                const isAlloyCraft =
-                  key === 'arc170' ||
-                  key === 'v19' ||
-                  key === 'laat' ||
-                  key === 'xj6' ||
-                  key === 'koro2' ||
+                const isJediCraft =
                   key === 'delta7' ||
                   key === 'delta7_yellow' ||
                   key === 'delta7_blue' ||
+                  key === 'delta7b' ||
                   key === 'eta2_anakin' ||
                   key === 'eta2_obiwan' ||
                   key === 'eta2_ahsoka' ||
                   key === 'eta2_mace' ||
                   key === 'eta2_mustafar' ||
                   key === 'eta2_utapau' ||
+                  key === 'eta2_yoda';
+                const isAlloyCraft =
+                  key === 'arc170' ||
+                  key === 'v19' ||
+                  key === 'laat' ||
+                  key === 'xj6' ||
+                  key === 'koro2' ||
                   key === 'vwing' ||
                   key === 'vulture' ||
                   key === 'vulture_tpm' ||
@@ -4151,27 +5790,31 @@ export async function loadFotgModel(
                   isWalker ||
                   key === 'probe';
                 const shipProfile: ShipMetalProfile =
-                  key === 'n1' ? 'chrome' : isAlloyCraft ? 'alloy' : isAnodizedCraft ? 'anodized' : 'weathered';
+                  key === 'n1' ? 'chrome' : isJediCraft ? 'jedi_pbr' : isAlloyCraft ? 'alloy' : isAnodizedCraft ? 'anodized' : 'weathered';
 
                 const matNameLower = (sm.name || '').toLowerCase();
                 const isGlassMat = sm.transparent || matNameLower.includes('glass') || matNameLower.includes('canopy');
                 if (isGlassMat) {
-                  sm.roughness = Math.min(sm.roughness ?? 0.12, 0.08);
-                  sm.metalness = Math.min(sm.metalness ?? 0.25, 0.22);
-                  sm.envMapIntensity = 2.45;
+                  if (isJediCraft && !ultraLow) {
+                    enhanceExteriorCanopyGlassMaterial(sm);
+                  } else {
+                    sm.roughness = Math.min(sm.roughness ?? 0.12, 0.07);
+                    sm.metalness = Math.min(sm.metalness ?? 0.25, 0.24);
+                    sm.envMapIntensity = 2.45;
+                  }
                 } else {
-                  sm.envMapIntensity = isCap ? 1.18 : shipProfile === 'weathered' ? 1.06 : shipProfile === 'anodized' ? 1.28 : 1.55;
-                  if (sm.normalMap) {
-                    const nBoost = isCap ? 1.45 : shipProfile === 'weathered' ? 1.26 : 1.08;
+                  sm.envMapIntensity = isCap ? 1.18 : isJediCraft ? 2.05 : shipProfile === 'weathered' ? 1.06 : shipProfile === 'anodized' ? 1.28 : 1.55;
+                  if (sm.normalMap && !ultraLow) {
+                    const nBoost = isCap ? 1.45 : shipProfile === 'weathered' ? 1.26 : isJediCraft ? 1.28 : 1.08;
                     sm.normalScale.set(nBoost, nBoost);
-                  } else if (sm.map && !sm.bumpMap) {
+                  } else if (!lowMem && !isJediCraft && sm.map && !sm.bumpMap) {
                     sm.bumpMap = sm.map;
                     sm.bumpScale = 0.016;
                   }
                 }
                 if (sm.emissiveMap) {
                   sm.emissive.setHex(0xffffff);
-                  sm.emissiveIntensity = isCap ? 2.25 : key === 'tridroid' ? 2.25 : 1.85;
+                  sm.emissiveIntensity = isCap ? 2.25 : key === 'vulture' || key === 'vulture_tpm' ? 2.75 : key === 'tridroid' ? 2.25 : 1.85;
                 } else if (key === 'xj6' && matNameLower.includes('headlights')) {
                   sm.emissive.setHex(0xfff0c8);
                   sm.emissiveIntensity = 2.15;
@@ -4187,6 +5830,10 @@ export async function loadFotgModel(
                     sm.color.setHex(0x8ad8ff);
                     sm.emissive.setHex(0xa2e8ff);
                     sm.emissiveIntensity = 1.95;
+                  } else if (matNameLower.includes('warmlight')) {
+                    sm.color.setHex(0xffcf88);
+                    sm.emissive.setHex(0xffb858);
+                    sm.emissiveIntensity = 1.65;
                   } else if (matNameLower.includes('glass')) {
                     sm.color.setHex(0x24384e);
                     sm.emissive.setHex(0x6ec4fa);
@@ -4215,12 +5862,30 @@ export async function loadFotgModel(
                 if (isCap && key !== 'executor') {
                   const capTileScale = 11.5 / maxSpan;
                   _capAztecScaleMap.set(sm, capTileScale);
-                  if (!isMobileDevice) {
+                  if (!lowMem) {
                     attachAztecDetailShader(sm, capTileScale);
                   }
-                } else if (!isCap && !isMobileDevice && !isGlassMat) {
+                } else if (!isCap && !lowMem && !isGlassMat) {
                   const shipGrainScale = (isWalker ? 16.0 : 11.0) / maxSpan;
                   attachStarshipMetalShader(sm, shipGrainScale, matNameLower.includes('r2') ? 'alloy' : shipProfile);
+                }
+                // Universal safety net: ensure opaque non-glass/non-emissive GLB materials always carry PBR textures
+                if (
+                  key !== 'executor' &&
+                  !sm.map &&
+                  !sm.normalMap &&
+                  !isGlassMat &&
+                  !sm.transparent &&
+                  (sm.emissiveIntensity ?? 0) < 0.5 &&
+                  !matNameLower.includes('glow') &&
+                  !matNameLower.includes('light') &&
+                  !matNameLower.includes('engine')
+                ) {
+                  applyPbrSurface(sm, isCap ? 'imperialSteel' : 'republicArmor', {
+                    repeatX: 2,
+                    repeatY: 2,
+                    normalScale: 0.45,
+                  });
                 }
               }
               sm.needsUpdate = true;
@@ -4228,14 +5893,38 @@ export async function loadFotgModel(
           }
         }
       });
-      paintCustomLivery(key, root);
+      paintCustomLivery(key, root, !lowMem && !ultraLow);
       if (key === 'executor') {
         const armorMat = new THREE.MeshStandardMaterial({ color: 0xc4cedb, metalness: 0.34, roughness: 0.48 });
+        const trimMat = new THREE.MeshStandardMaterial({ color: 0x6e7b8c, metalness: 0.42, roughness: 0.46 });
         const cityMat = new THREE.MeshStandardMaterial({ color: 0x9aa6b6, metalness: 0.32, roughness: 0.52 });
         const trenchMat = new THREE.MeshStandardMaterial({ color: 0x4b5666, metalness: 0.40, roughness: 0.56 });
-        attachExecutorHullShader(armorMat, 'armor');
-        attachExecutorHullShader(cityMat, 'cityscape');
-        attachExecutorHullShader(trenchMat, 'trench');
+        if (!ultraLow) {
+          attachExecutorHullShader(armorMat, 'armor');
+          attachExecutorHullShader(trimMat, 'trim');
+          attachExecutorHullShader(cityMat, 'cityscape');
+          attachExecutorHullShader(trenchMat, 'trench');
+        } else {
+          applyPbrSurface(armorMat, 'imperialSteel', { repeatX: 4, repeatY: 8, normalScale: 0.4 });
+          applyPbrSurface(trimMat, 'imperialDarkSteel', { repeatX: 4, repeatY: 8, normalScale: 0.4 });
+          applyPbrSurface(cityMat, 'cityTowerSteel', { repeatX: 6, repeatY: 12, normalScale: 0.4 });
+          applyPbrSurface(trenchMat, 'imperialDarkSteel', { repeatX: 4, repeatY: 8, normalScale: 0.4 });
+        }
+
+        let hasAaaExecutor = false;
+        root.traverse((obj) => {
+          if (!(obj as THREE.Mesh).isMesh) return;
+          const m = obj as THREE.Mesh;
+          if (Array.isArray(m.material) || !m.material) return;
+          const mName = (m.material.name || '').toLowerCase();
+          if (
+            mName.includes('executorarmor') ||
+            mName.includes('executorcityscape') ||
+            mName.includes('executortrench')
+          ) {
+            hasAaaExecutor = true;
+          }
+        });
 
         const toDrop: THREE.Mesh[] = [];
         const tmpBox = new THREE.Box3();
@@ -4245,7 +5934,27 @@ export async function loadFotgModel(
           const m = obj as THREE.Mesh;
           if (Array.isArray(m.material) || !m.material || !m.geometry) return;
           const mName = (m.material.name || '').toLowerCase();
-          if (mName.includes('redengine') || mName.includes('bluelight') || mName.includes('glass')) return;
+          if (
+            mName.includes('redengine') ||
+            mName.includes('bluelight') ||
+            mName.includes('warmlight') ||
+            mName.includes('glass')
+          ) {
+            return;
+          }
+
+          if (hasAaaExecutor) {
+            if (mName.includes('executorarmordark')) {
+              m.material = trimMat;
+            } else if (mName.includes('executorarmor')) {
+              m.material = armorMat;
+            } else if (mName.includes('executorcityscape')) {
+              m.material = cityMat;
+            } else {
+              m.material = trenchMat;
+            }
+            return;
+          }
 
           const geo = m.geometry;
           const triCount = geo.index ? geo.index.count / 3 : (geo.getAttribute('position')?.count ?? 0) / 3;
@@ -4268,8 +5977,10 @@ export async function loadFotgModel(
             m.material = trenchMat;
           }
         });
-        for (const m of toDrop) m.parent?.remove(m);
-        root.add(buildExecutorWatertightHull(armorMat, trenchMat));
+        if (!hasAaaExecutor) {
+          for (const m of toDrop) m.parent?.remove(m);
+          root.add(buildExecutorWatertightHull(armorMat, trenchMat));
+        }
       }
       if (key === 'executor' || key === 'gozanti') {
         mergeStaticModelByMaterial(root);
@@ -4279,105 +5990,194 @@ export async function loadFotgModel(
     } catch (e) {
       console.warn(`FotG model fallback (${key}):`, e);
       return null;
-    } finally {
-      delete modelPending[key];
-    }
-  })();
+  } finally {
+    delete modelPending[key];
+  }
+});
 
   modelPending[key] = pending;
   const res = await pending;
   return res ? res.clone(true) : null;
 }
 
-/** Preload all Fate of the Galaxy PBR GLB models & Coruscant skybox texture (concurrency-throttled & VRAM-capped on mobile). */
+const MAP_PRELOAD_STANDARD: Record<string, readonly FotgModelKey[]> = {
+  geonosis: ['delta7_yellow', 'delta7_blue', 'aat', 'homing_spider', 'dwarf_spider', 'hailfire', 'core_ship', 'vulture_walker'],
+  naboo: ['lucrehulk', 'vulture_tpm', 'n1', 'cr90', 'vulture_walker', 'aat'],
+  coruscant: ['munificent'],
+  kamino: ['munificent'],
+  lucrehulk_dock: ['lucrehulk', 'munificent'],
+  endor_executor: ['executor', 'death_star_ii', 'gozanti', 'sentinel_shuttle'],
+  hoth: ['executor', 'gozanti', 'sentinel_shuttle'],
+  bespin: ['gozanti', 'sentinel_shuttle'],
+  cloud_city: ['gozanti', 'sentinel_shuttle'],
+  sullust: ['executor', 'gozanti', 'sentinel_shuttle'],
+  scarif: ['gozanti', 'sentinel_shuttle'],
+  death_star: ['gozanti', 'sentinel_shuttle'],
+  nonnah: ['atpt', 'sentinel_shuttle'],
+  corellia: ['atpt', 'isd'],
+  kile2: ['atpt', 'sentinel_shuttle', 'gozanti'],
+  tython: ['venator_republic', 'venator', 'isd', 'arquitens', 'cr90', 'gozanti', 'homeone', 'nebulonb', 'sentinel_shuttle', 'atpt', 'laat'],
+  tatooine_podrace: ['t16_skyhopper'],
+};
+
+const MAP_PRELOAD_MOBILE: Record<string, readonly FotgModelKey[]> = {
+  geonosis: ['delta7', 'laat', 'vulture', 'aat', 'homing_spider', 'dwarf_spider', 'hailfire', 'core_ship', 'vulture_walker'],
+  naboo: ['n1', 'vulture_tpm', 'lucrehulk', 'vulture_walker', 'aat'],
+  coruscant: ['arc170', 'vulture', 'venator', 'munificent', 'isd', 'homeone'],
+  kamino: ['arc170', 'vulture', 'venator', 'munificent', 'isd', 'homeone'],
+  lucrehulk_dock: ['arc170', 'vulture', 'lucrehulk', 'venator', 'munificent', 'isd'],
+  endor_executor: ['starfighter', 'tie_fighter', 'isd', 'homeone', 'executor', 'death_star_ii', 'gozanti'],
+  hoth: ['snowspeeder', 'tie_fighter', 'atat', 'atst', 'isd', 'executor', 'gozanti'],
+  bespin: ['cloud_car', 'starfighter', 'tie_fighter', 'isd', 'homeone', 'gozanti'],
+  cloud_city: ['cloud_car', 'starfighter', 'tie_fighter', 'isd', 'homeone', 'gozanti'],
+  sullust: ['starfighter', 'tie_fighter', 'isd', 'executor', 'gozanti', 'sentinel_shuttle'],
+  scarif: ['starfighter', 'tie_fighter', 'isd', 'shield_gate', 'mc40', 'gozanti'],
+  death_star: ['starfighter', 'tie_fighter', 'isd', 'homeone', 'gozanti'],
+  nonnah: ['starfighter', 'tie_fighter', 'atpt', 'sentinel_shuttle'],
+  corellia: ['starfighter', 'tie_fighter', 'atpt', 'isd'],
+  kile2: ['starfighter', 'tie_fighter', 'atpt', 'sentinel_shuttle', 'gozanti'],
+  tython: ['starfighter', 'eta2_mace', 'venator_republic', 'gozanti', 'sentinel_shuttle', 'atpt', 'arquitens', 'isd', 'laat'],
+  tatooine_podrace: ['t16_skyhopper'],
+};
+
+const MAP_PRELOAD_ULTRA_LOW: Record<string, readonly FotgModelKey[]> = {
+  geonosis: ['delta7', 'laat', 'vulture', 'core_ship'],
+  naboo: ['n1', 'vulture_tpm', 'lucrehulk'],
+  coruscant: ['arc170', 'vulture', 'venator', 'munificent', 'isd'],
+  kamino: ['arc170', 'vulture', 'venator', 'munificent', 'isd'],
+  lucrehulk_dock: ['arc170', 'vulture', 'lucrehulk', 'venator'],
+  endor_executor: ['starfighter', 'tie_fighter', 'isd', 'homeone', 'executor', 'death_star_ii'],
+  hoth: ['snowspeeder', 'tie_fighter', 'atat', 'isd', 'executor'],
+  bespin: ['starfighter', 'tie_fighter', 'isd', 'homeone'],
+  cloud_city: ['starfighter', 'tie_fighter', 'isd', 'homeone'],
+  sullust: ['starfighter', 'tie_fighter', 'isd', 'executor'],
+  scarif: ['starfighter', 'tie_fighter', 'isd', 'shield_gate'],
+  death_star: ['starfighter', 'tie_fighter', 'isd', 'homeone'],
+  nonnah: ['starfighter', 'tie_fighter', 'atpt'],
+  corellia: ['starfighter', 'tie_fighter', 'isd'],
+  kile2: ['starfighter', 'tie_fighter', 'atpt'],
+  tython: ['starfighter', 'eta2_mace', 'venator', 'isd'],
+  tatooine_podrace: ['t16_skyhopper'],
+};
+
+export function getEssentialKeysForMap(
+  mapId: string,
+  extraKeys?: readonly FotgModelKey[],
+): Set<FotgModelKey> {
+  const keep = new Set<FotgModelKey>(['starfighter', 'tie_fighter', 'hyperspace_tunnel']);
+  const table = _ultraLowMode ? MAP_PRELOAD_ULTRA_LOW : MAP_PRELOAD_MOBILE;
+  for (const k of table[mapId] ?? []) {
+    if (k in MODEL_FILES) keep.add(k);
+  }
+  if (extraKeys) {
+    for (const k of extraKeys) {
+      if (k in MODEL_FILES) keep.add(k);
+    }
+  }
+  return keep;
+}
+
+/** Preload Fate of the Galaxy PBR GLB models & Coruscant skybox texture (sequential minimal boot on mobile/ultra-low). */
 export async function loadFotgAssets(
   baseUrl: string,
   onProgress?: (ratio: number) => void,
   isMobileDevice = false,
+  minimalBoot = false,
 ): Promise<void> {
   fotgBaseUrl = baseUrl;
   const texLoader = new THREE.TextureLoader();
-  const keys = (Object.keys(MODEL_FILES) as FotgModelKey[]).filter((k) => !LAZY_FOTG_MODELS.has(k));
-  const total = keys.length + 1;
+  const minimalKeys: readonly FotgModelKey[] = ['starfighter', 'tie_fighter', 'hyperspace_tunnel'];
+  const keys = minimalBoot
+    ? [...minimalKeys]
+    : (Object.keys(MODEL_FILES) as FotgModelKey[]).filter((k) => !LAZY_FOTG_MODELS.has(k));
+  const loadSkyTex = !(minimalBoot && _ultraLowMode);
+  const total = keys.length + (loadSkyTex ? 1 : 0);
   let done = 0;
   const bump = () => {
     done++;
-    onProgress?.(done / total);
+    onProgress?.(done / Math.max(1, total));
   };
 
   const loadSingleKey = async (key: FotgModelKey) => {
     try {
-      await loadFotgModel(key, isMobileDevice, baseUrl);
+      await loadFotgModel(key, isMobileDevice || _ultraLowMode, baseUrl);
     } finally {
       bump();
     }
   };
 
-  const skyPromise = texLoader
-    .loadAsync(`${baseUrl}bp_coruscant.webp`)
-    .then((t) => {
-      t.colorSpace = THREE.SRGBColorSpace;
-      if (isMobileDevice) downscaleMobileTexture(t, 512);
-      else t.anisotropy = 4;
-      coruscantTex = t;
-    })
-    .catch((e) => console.warn('FotG Coruscant texture fallback:', e))
-    .finally(bump);
+  const skyPromise = loadSkyTex
+    ? texLoader
+        .loadAsync(`${baseUrl}bp_coruscant.webp`)
+        .then((t) => {
+          t.colorSpace = THREE.SRGBColorSpace;
+          if (_ultraLowMode) downscaleMobileTexture(t, 256);
+          else if (isMobileDevice) downscaleMobileTexture(t, 512);
+          else t.anisotropy = 4;
+          coruscantTex = t;
+        })
+        .catch((e) => console.warn('FotG Coruscant texture fallback:', e))
+        .finally(bump)
+    : Promise.resolve();
 
-  if (isMobileDevice) {
-    // Concurrency-4 worker queue prevents 4 GB RAM allocation spikes during startup on Android phones
-    let cursor = 0;
-    const workers = Array.from({ length: 4 }, async () => {
-      while (cursor < keys.length) {
-        const k = keys[cursor++];
-        await loadSingleKey(k);
-      }
-    });
-    await Promise.all([...workers, skyPromise]);
+  if (isMobileDevice || minimalBoot || _ultraLowMode) {
+    for (const k of keys) {
+      await loadSingleKey(k);
+    }
+    await skyPromise;
   } else {
     await Promise.all([...keys.map(loadSingleKey), skyPromise]);
   }
   loaded = true;
 }
 
-/** Preload an explicit list of lazy FotG GLB models on demand (deduplicated & non-fatal). */
+/** Preload an explicit list of lazy FotG GLB models on demand (sequential on mobile/ultra-low). */
 export async function preloadFotgModels(
   keys: readonly FotgModelKey[],
   isMobileDevice = false,
 ): Promise<void> {
-  await Promise.all(keys.map((k) => loadFotgModel(k, isMobileDevice).catch(() => null)));
+  const unique = Array.from(new Set(keys)).filter((k) => k in MODEL_FILES);
+  if (isMobileDevice || _ultraLowMode) {
+    for (const k of unique) {
+      await loadFotgModel(k, true).catch(() => null);
+    }
+    return;
+  }
+  await Promise.all(unique.map((k) => loadFotgModel(k, false).catch(() => null)));
 }
 
 /** Preload battle/mode-specific lazy GLBs when entering a map so initial boot stays fast and lean. */
 export async function preloadFotgForMap(
   mapId: string,
   isMobileDevice = false,
+  extraKeys?: readonly FotgModelKey[],
 ): Promise<void> {
-  const MAP_PRELOAD: Record<string, readonly FotgModelKey[]> = {
-    geonosis: ['delta7_yellow', 'delta7_blue', 'aat', 'homing_spider', 'dwarf_spider', 'hailfire', 'core_ship', 'vulture_walker'],
-    naboo: ['lucrehulk', 'vulture_tpm', 'n1', 'cr90', 'vulture_walker', 'aat'],
-    coruscant: ['munificent'],
-    kamino: ['munificent'],
-    lucrehulk_dock: ['lucrehulk', 'munificent'],
-    endor_executor: ['executor', 'death_star_ii', 'gozanti', 'sentinel_shuttle'],
-    hoth: isMobileDevice ? ['executor', 'gozanti'] : ['executor', 'gozanti', 'sentinel_shuttle'],
-    bespin: ['gozanti', 'sentinel_shuttle'],
-    cloud_city: ['gozanti', 'sentinel_shuttle'],
-    sullust: ['executor', 'gozanti', 'sentinel_shuttle'],
-    scarif: ['gozanti', 'sentinel_shuttle'],
-    death_star: ['gozanti', 'sentinel_shuttle'],
-    nonnah: ['atpt', 'sentinel_shuttle'],
-    corellia: ['atpt', 'isd'],
-    kile2: ['atpt', 'sentinel_shuttle', 'gozanti'],
-    tatooine_podrace: ['t16_skyhopper'],
-  };
-  const list = MAP_PRELOAD[mapId];
+  const table = _ultraLowMode
+    ? MAP_PRELOAD_ULTRA_LOW
+    : isMobileDevice
+      ? MAP_PRELOAD_MOBILE
+      : MAP_PRELOAD_STANDARD;
+  const list: FotgModelKey[] = [...(table[mapId] ?? [])];
+  if (extraKeys) {
+    for (const k of extraKeys) {
+      if (k in MODEL_FILES) list.push(k);
+    }
+  }
+  if (isMobileDevice || _ultraLowMode) {
+    if (list.length > 0) {
+      await preloadFotgModels(list, true);
+    }
+    if (mapId === 'geonosis' && !_ultraLowMode) {
+      await loadFotgAnimatedModel('atte', true).catch(() => null);
+    }
+    return;
+  }
   const tasks: Promise<unknown>[] = [];
-  if (list && list.length > 0) {
-    tasks.push(preloadFotgModels(list, isMobileDevice));
+  if (list.length > 0) {
+    tasks.push(preloadFotgModels(list, false));
   }
   if (mapId === 'geonosis') {
-    tasks.push(loadFotgAnimatedModel('atte', isMobileDevice).catch(() => null));
+    tasks.push(loadFotgAnimatedModel('atte', false).catch(() => null));
   }
   if (tasks.length > 0) {
     await Promise.all(tasks);
@@ -4521,63 +6321,84 @@ export function cloneFotgHangarAssetSync(key: FotgHangarAssetKey): THREE.Group |
 }
 
 /** Load and cache an Open-Galaxy 3D hangar architecture, deck prop, landing platform, or service droid GLB. */
-export async function loadFotgHangarAsset(key: FotgHangarAssetKey): Promise<THREE.Group | null> {
+export async function loadFotgHangarAsset(
+  key: FotgHangarAssetKey,
+  isMobile = _ultraLowMode,
+): Promise<THREE.Group | null> {
   const existing = hangarAssetCache[key];
   if (existing) return existing.clone(true);
 
+  const lowMem = isMobile || _ultraLowMode;
   let pending = hangarAssetPending[key];
   if (!pending) {
-    const loader = new GLTFLoader();
-    pending = loader
-      .loadAsync(`${fotgBaseUrl}hangar/${HANGAR_ASSET_FILES[key]}`)
-      .then((gltf) => {
-        const root = gltf.scene;
-        const isHall = key === 'rebel_hangar' || key === 'imperial_hangar';
-        root.traverse((obj) => {
-          if ((obj as THREE.Mesh).isMesh) {
-            const m = obj as THREE.Mesh;
-            m.castShadow = !isHall;
-            m.receiveShadow = true;
-            const mats = Array.isArray(m.material) ? m.material : [m.material];
-            for (const mat of mats) {
-              if ((mat as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
-                const sm = mat as THREE.MeshStandardMaterial;
-                if (isHall) {
-                  // Calibrate Open-Galaxy interior carrier steel plates & rafters for bright diffuse + specular deck readability
-                  sm.metalness = 0.30;
-                  sm.roughness = 0.88;
-                  sm.envMapIntensity = 1.45;
-                } else {
-                  sm.envMapIntensity = 1.25;
-                }
-                for (const tex of [sm.map, sm.normalMap, sm.roughnessMap, sm.metalnessMap, sm.emissiveMap]) {
-                  if (tex) {
-                    tex.anisotropy = 16;
-                    tex.needsUpdate = true;
+    pending = runSerializedMobile(lowMem, () => {
+      const loader = new GLTFLoader();
+      return loader
+        .loadAsync(withGlbCacheBust(`${fotgBaseUrl}hangar/${HANGAR_ASSET_FILES[key]}`))
+        .then((gltf) => {
+          const root = gltf.scene;
+          const isHall = key === 'rebel_hangar' || key === 'imperial_hangar';
+          root.traverse((obj) => {
+            if ((obj as THREE.Mesh).isMesh) {
+              const m = obj as THREE.Mesh;
+              m.castShadow = !isHall && !lowMem;
+              m.receiveShadow = true;
+              const mats = Array.isArray(m.material) ? m.material : [m.material];
+              for (const mat of mats) {
+                if ((mat as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
+                  const sm = mat as THREE.MeshStandardMaterial;
+                  if (isHall) {
+                    // Calibrate Open-Galaxy interior carrier steel plates & rafters for bright diffuse + specular deck readability
+                    sm.metalness = 0.30;
+                    sm.roughness = 0.88;
+                    sm.envMapIntensity = 1.45;
+                  } else if (key === 'droid_r2' || key === 'droid_r5') {
+                    // Preserve high-resolution sculpted/photogrammetry astromech textures & calibrated PBR response
+                    sm.envMapIntensity = key === 'droid_r2' ? 1.35 : 1.05;
+                  } else {
+                    sm.envMapIntensity = 1.25;
                   }
+                  if (lowMem) {
+                    downscaleMobileTexture(sm.map, _ultraLowMode ? 256 : 512);
+                    downscaleMobileTexture(sm.emissiveMap, 128);
+                    stripSecondaryPbrMapsOnMobile(sm, _ultraLowMode);
+                    for (const tex of [sm.map, sm.normalMap, sm.emissiveMap]) {
+                      if (tex) {
+                        tex.anisotropy = _ultraLowMode ? 1 : 2;
+                        tex.needsUpdate = true;
+                      }
+                    }
+                  } else {
+                    for (const tex of [sm.map, sm.normalMap, sm.roughnessMap, sm.metalnessMap, sm.emissiveMap]) {
+                      if (tex) {
+                        tex.anisotropy = 16;
+                        tex.needsUpdate = true;
+                      }
+                    }
+                  }
+                  if (sm.emissiveMap) {
+                    sm.emissive.setHex(0xffffff);
+                    sm.emissiveIntensity = isHall ? 2.15 : 1.75;
+                  } else {
+                    sm.emissive.setHex(0x000000);
+                    sm.emissiveIntensity = 0;
+                  }
+                  if (!isHall && !lowMem && key !== 'droid_r2' && key !== 'droid_r5') {
+                    attachStarshipMetalShader(sm, 4.5, 'weathered');
+                  }
+                  sm.needsUpdate = true;
                 }
-                if (sm.emissiveMap) {
-                  sm.emissive.setHex(0xffffff);
-                  sm.emissiveIntensity = isHall ? 2.15 : 1.75;
-                } else {
-                  sm.emissive.setHex(0x000000);
-                  sm.emissiveIntensity = 0;
-                }
-                if (!isHall) {
-                  attachStarshipMetalShader(sm, 4.5, 'weathered');
-                }
-                sm.needsUpdate = true;
               }
             }
-          }
+          });
+          hangarAssetCache[key] = root;
+          return root;
+        })
+        .catch((e) => {
+          console.warn(`Open-Galaxy hangar asset load failed (${key}):`, e);
+          return null;
         });
-        hangarAssetCache[key] = root;
-        return root;
-      })
-      .catch((e) => {
-        console.warn(`Open-Galaxy hangar asset load failed (${key}):`, e);
-        return null;
-      });
+    });
     hangarAssetPending[key] = pending;
   }
   const src = await pending;
@@ -4614,47 +6435,48 @@ export function loadFotgAnimatedModel(
   let pending = animatedPending[key];
   if (!pending) {
     const base = baseUrlOverride ?? fotgBaseUrl;
-    const loader = new GLTFLoader();
-    pending = loader
-      .loadAsync(`${base}${ANIMATED_MODEL_FILES[key]}`)
-      .then((gltf) => {
-        const root = gltf.scene;
-        root.traverse((obj) => {
-          const m = obj as THREE.Mesh;
-          if (!m.isMesh) return;
-          m.castShadow = true;
-          m.receiveShadow = true;
-          // Skinned meshes animate far outside their bind-pose bounds; never let them pop out of view
-          m.frustumCulled = false;
-          const mats = Array.isArray(m.material) ? m.material : [m.material];
-          for (const mat of mats) {
-            const sm = mat as THREE.MeshStandardMaterial;
-            if (!sm || !sm.isMeshStandardMaterial) continue;
-            if (isMobileDevice) {
-              downscaleMobileTexture(sm.map, 512);
-              downscaleMobileTexture(sm.normalMap, 256);
-              downscaleMobileTexture(sm.roughnessMap, 256);
-              downscaleMobileTexture(sm.metalnessMap, 256);
-              downscaleMobileTexture(sm.emissiveMap, 256);
+    const lowMem = isMobileDevice || _ultraLowMode;
+    pending = runSerializedMobile(lowMem, () => {
+      const loader = new GLTFLoader();
+      return loader
+        .loadAsync(withGlbCacheBust(`${base}${ANIMATED_MODEL_FILES[key]}`))
+        .then((gltf) => {
+          const root = gltf.scene;
+          root.traverse((obj) => {
+            const m = obj as THREE.Mesh;
+            if (!m.isMesh) return;
+            m.castShadow = !lowMem;
+            m.receiveShadow = true;
+            // Skinned meshes animate far outside their bind-pose bounds; never let them pop out of view
+            m.frustumCulled = false;
+            const mats = Array.isArray(m.material) ? m.material : [m.material];
+            for (const mat of mats) {
+              const sm = mat as THREE.MeshStandardMaterial;
+              if (!sm || !sm.isMeshStandardMaterial) continue;
+              if (lowMem) {
+                downscaleMobileTexture(sm.map, _ultraLowMode ? 256 : 512);
+                downscaleMobileTexture(sm.emissiveMap, _ultraLowMode ? 128 : 256);
+                stripSecondaryPbrMapsOnMobile(sm, _ultraLowMode);
+              }
+              sm.envMapIntensity = 1.12;
+              if (sm.emissiveMap) {
+                sm.emissive.setHex(0xffffff);
+                sm.emissiveIntensity = 1.6;
+              }
+              sm.needsUpdate = true;
             }
-            sm.envMapIntensity = 1.12;
-            if (sm.emissiveMap) {
-              sm.emissive.setHex(0xffffff);
-              sm.emissiveIntensity = 1.6;
-            }
-            sm.needsUpdate = true;
-          }
+          });
+          const tpl: FotgAnimatedModel = { root, clips: gltf.animations ?? [] };
+          animatedCache[key] = tpl;
+          delete animatedPending[key];
+          return tpl;
+        })
+        .catch((e) => {
+          delete animatedPending[key];
+          console.warn(`FotG animated model load failed (${key}):`, e);
+          return null;
         });
-        const tpl: FotgAnimatedModel = { root, clips: gltf.animations ?? [] };
-        animatedCache[key] = tpl;
-        delete animatedPending[key];
-        return tpl;
-      })
-      .catch((e) => {
-        delete animatedPending[key];
-        console.warn(`FotG animated model load failed (${key}):`, e);
-        return null;
-      });
+    });
     animatedPending[key] = pending;
   }
   return pending;
@@ -4762,15 +6584,15 @@ export const FOTG_CAPITAL_ENGINES: Partial<Record<FotgModelKey, readonly Capital
     nz(0, 0.2, -31.8, 2.3),
     ...mirrorNz(6.2, -0.4, -31.6, 2.1),
   ],
-  // Executor-Class Super Star Destroyer (716 m raw GLB): exact 13 measured stern crimson-orange ion thrusters
+  // Executor-Class Super Star Destroyer (720 m raw GLB): exact 13 measured stern crimson-orange ion thrusters
   executor: [
-    nz(0, -5.19, -269.77, 2.35),
-    ...mirrorNz(17.93, -4.04, -268.83, 2.35),
-    ...mirrorNz(27.30, -4.04, -220.08, 1.75),
-    ...mirrorNz(37.48, -4.04, -220.08, 2.35),
-    ...mirrorNz(37.29, -14.29, -174.32, 2.15),
-    ...mirrorNz(49.75, -14.29, -174.32, 2.85),
-    ...mirrorNz(62.20, -14.29, -174.32, 2.15),
+    nz(0, -7.0, -332.0, 4.0),
+    ...mirrorNz(15.5, -7.0, -330.0, 3.8),
+    ...mirrorNz(19.0, -9.8, -292.0, 3.8),
+    ...mirrorNz(33.5, -8.8, -292.0, 4.0),
+    ...mirrorNz(16.0, -14.2, -248.0, 3.6),
+    ...mirrorNz(31.5, -13.5, -248.0, 4.4),
+    ...mirrorNz(47.0, -12.8, -248.0, 3.8),
   ],
   // Venator-Class Star Destroyer Republic (420 m canonical): 8 exact measured stern ion nozzles
   venator_republic: [
@@ -4952,45 +6774,20 @@ const VENATOR_REPUBLIC_SPINE_PROFILE: readonly [number, number, number][] = [
 
 export interface VenatorDorsalHangar {
   group: THREE.Group;
-  /** Model-space launch points just above the forcefield, ordered bow to stern. */
+  /** Model-space launch points along the sleek dorsal spine, ordered bow to stern. */
   launchPoints: THREE.Vector3[];
   fieldMat: THREE.MeshBasicMaterial;
 }
 
-let _hangarFieldTex: THREE.CanvasTexture | null = null;
-function getHangarFieldTex(): THREE.CanvasTexture {
-  if (_hangarFieldTex) return _hangarFieldTex;
-  const c = document.createElement('canvas');
-  c.width = 64;
-  c.height = 256;
-  const ctx = c.getContext('2d')!;
-  const lg = ctx.createLinearGradient(0, 0, 64, 0);
-  lg.addColorStop(0, 'rgba(255,255,255,0.95)');
-  lg.addColorStop(0.12, 'rgba(255,255,255,0.35)');
-  lg.addColorStop(0.5, 'rgba(255,255,255,0.18)');
-  lg.addColorStop(0.88, 'rgba(255,255,255,0.35)');
-  lg.addColorStop(1, 'rgba(255,255,255,0.95)');
-  ctx.fillStyle = lg;
-  ctx.fillRect(0, 0, 64, 256);
-  ctx.fillStyle = 'rgba(255,255,255,0.28)';
-  for (let y = 0; y < 256; y += 16) ctx.fillRect(0, y, 64, 2);
-  const t = new THREE.CanvasTexture(c);
-  t.wrapT = THREE.RepeatWrapping;
-  _hangarFieldTex = t;
-  return t;
-}
-
-/** Build the visibly OPEN deep recessed dorsal hangar bay on a Venator (model local space; add to the model or parent at identity). */
+/** Return empty group + dorsal spine scramble launch points for Venator AI spawns (no boxy dorsal hangar geometry). */
 export function buildVenatorDorsalHangar(
-  lite = false,
+  _lite = false,
   variant: 'venator' | 'venator_republic' = 'venator',
 ): VenatorDorsalHangar {
   const group = new THREE.Group();
   group.name = `venator-dorsal-hangar-${variant}`;
   const isRep = variant === 'venator_republic';
   const prof = isRep ? VENATOR_REPUBLIC_SPINE_PROFILE : VENATOR_SPINE_PROFILE;
-  const bayDepth = isRep ? 8.2 : 2.6;
-  const wallInset = isRep ? 1.8 : 0.7;
 
   const sampleProfile = (z: number): [number, number] => {
     for (let i = 1; i < prof.length; i++) {
@@ -5005,501 +6802,207 @@ export function buildVenatorDorsalHangar(
     return [last[1], last[2]];
   };
 
-  // 1. Deep recessed dark metallic hangar bay floor, angled inner bulkheads, end bulkheads & glowing mag-con forcefield
-  const floorPos: number[] = [];
-  const fieldPos: number[] = [];
-  const fieldUv: number[] = [];
-  const wallPos: number[] = [];
-  const ribbonIdx: number[] = [];
-  const wallIdx: number[] = [];
-
-  for (let i = 0; i < prof.length; i++) {
-    const [z, rimY, hw] = prof[i];
-    const floorY = isRep ? rimY - bayDepth : rimY + 0.14;
-    const fieldY = isRep ? rimY - 1.35 : rimY + 0.55;
-    const floorHW = Math.max(2.0, hw - wallInset);
-    const v = (prof[0][0] - z) / 22;
-
-    floorPos.push(-floorHW, floorY, z, floorHW, floorY, z);
-    fieldPos.push(-(hw - 0.35), fieldY, z, hw - 0.35, fieldY, z);
-    fieldUv.push(0, v, 1, v);
-
-    // Inner recessed side bulkheads (port = -X, starboard = +X)
-    wallPos.push(-hw, rimY + 0.35, z, -floorHW, floorY, z, hw, rimY + 0.35, z, floorHW, floorY, z);
-
-    if (i > 0) {
-      const a = (i - 1) * 2;
-      ribbonIdx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
-      const wa = (i - 1) * 4;
-      const wb = i * 4;
-      // Port wall quad
-      wallIdx.push(wa, wb, wa + 1, wa + 1, wb, wb + 1);
-      // Starboard wall quad
-      wallIdx.push(wa + 2, wa + 3, wb + 2, wa + 3, wb + 3, wb + 2);
-    }
-  }
-
-  // Close bow & aft recessed end bulkheads
-  const endOff = wallPos.length / 3;
-  const [zBow, yBow, wBow] = prof[0];
-  const [zAft, yAft, wAft] = prof[prof.length - 1];
-  const fbBow = isRep ? yBow - bayDepth : yBow + 0.14;
-  const fbAft = isRep ? yAft - bayDepth : yAft + 0.14;
-  wallPos.push(
-    -wBow, yBow + 0.35, zBow, wBow, yBow + 0.35, zBow, -(wBow - wallInset), fbBow, zBow, wBow - wallInset, fbBow, zBow,
-    -wAft, yAft + 0.35, zAft, wAft, yAft + 0.35, zAft, -(wAft - wallInset), fbAft, zAft, wAft - wallInset, fbAft, zAft,
-  );
-  wallIdx.push(
-    endOff, endOff + 1, endOff + 2, endOff + 1, endOff + 3, endOff + 2,
-    endOff + 4, endOff + 6, endOff + 5, endOff + 5, endOff + 6, endOff + 7,
-  );
-
-  const floorGeo = new THREE.BufferGeometry();
-  floorGeo.setAttribute('position', new THREE.Float32BufferAttribute(floorPos, 3));
-  floorGeo.setIndex(ribbonIdx);
-  floorGeo.computeVertexNormals();
-  const floorMat = new THREE.MeshStandardMaterial({
-    color: 0x1a222c,
-    roughness: 0.56,
-    metalness: 0.62,
-    side: THREE.DoubleSide,
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -2,
-  });
-  _skipTierMaterials.add(floorMat);
-  const floor = new THREE.Mesh(floorGeo, floorMat);
-  floor.castShadow = false;
-  floor.receiveShadow = false;
-  _skipTierObjects.add(floor);
-
-  const wallGeo = new THREE.BufferGeometry();
-  wallGeo.setAttribute('position', new THREE.Float32BufferAttribute(wallPos, 3));
-  wallGeo.setIndex(wallIdx);
-  wallGeo.computeVertexNormals();
-  const wallMat = new THREE.MeshStandardMaterial({
-    color: 0x2c3644,
-    roughness: 0.52,
-    metalness: 0.58,
-    side: THREE.DoubleSide,
-  });
-  _skipTierMaterials.add(wallMat);
-  const walls = new THREE.Mesh(wallGeo, wallMat);
-  walls.castShadow = false;
-  walls.receiveShadow = false;
-  _skipTierObjects.add(walls);
-
-  const fieldGeo = new THREE.BufferGeometry();
-  fieldGeo.setAttribute('position', new THREE.Float32BufferAttribute(fieldPos, 3));
-  fieldGeo.setAttribute('uv', new THREE.Float32BufferAttribute(fieldUv, 2));
-  fieldGeo.setIndex(ribbonIdx.slice());
-  const fieldMat = new THREE.MeshBasicMaterial({
-    map: getHangarFieldTex(),
-    color: 0x5ee8ff,
-    transparent: true,
-    opacity: 0.58,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  });
-  _skipTierMaterials.add(fieldMat);
-  const field = new THREE.Mesh(fieldGeo, fieldMat);
-  field.castShadow = false;
-  field.receiveShadow = false;
-  field.renderOrder = 3;
-  _skipTierObjects.add(field);
-  group.add(floor, walls, field);
-
-  // 2. Splayed Open Armored Dorsal Hangar Blast Doors (thick crimson-and-durasteel doors retracted outward at open angle!)
-  const doorCrimsonMat = new THREE.MeshStandardMaterial({
-    color: 0xa42824,
-    roughness: 0.44,
-    metalness: 0.32,
-    side: THREE.DoubleSide,
-  });
-  const doorArmorMat = new THREE.MeshStandardMaterial({
-    color: 0xc8d0da,
-    roughness: 0.46,
-    metalness: 0.36,
-    side: THREE.DoubleSide,
-  });
-  _skipTierMaterials.add(doorCrimsonMat);
-  _skipTierMaterials.add(doorArmorMat);
-
-  const doorPanelGeos: THREE.BufferGeometry[] = [];
-  const doorTrimGeos: THREE.BufferGeometry[] = [];
-  const doorThick = isRep ? 1.55 : 0.85;
-  const openTilt = 0.44; // ~25 deg outward/upward splay so open dorsal doors read unmistakably from all angles!
-
-  for (let i = 1; i < prof.length; i++) {
-    const [z0, y0, w0] = prof[i - 1];
-    const [z1, y1, w1] = prof[i];
-    const segLen = Math.abs(z0 - z1) + 0.6;
-    const zMid = 0.5 * (z0 + z1);
-    const yMid = 0.5 * (y0 + y1);
-    const wMid = 0.5 * (w0 + w1);
-    const slopePitch = Math.atan2(y0 - y1, z0 - z1);
-    const doorW = Math.max(3.2, wMid * 0.72);
-
-    for (const side of [-1, 1]) {
-      const mat4 = new THREE.Matrix4();
-      const qYaw = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -slopePitch);
-      const qSplay = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), side * openTilt);
-      qYaw.multiply(qSplay);
-
-      // Hinge sits at the dorsal trench rim (side * (wMid + 0.35), yMid + 0.55) and door slab swings outward + up
-      const outX = Math.cos(openTilt) * (doorW * 0.52);
-      const liftY = Math.sin(openTilt) * (doorW * 0.52) + doorThick * 0.4;
-      mat4.compose(
-        new THREE.Vector3(side * (wMid + 0.35 + outX), yMid + 0.55 + liftY, zMid),
-        qYaw,
-        new THREE.Vector3(1, 1, 1),
-      );
-
-      const panelGeo = new THREE.BoxGeometry(doorW, doorThick, segLen);
-      panelGeo.applyMatrix4(mat4);
-      doorPanelGeos.push(panelGeo);
-
-      // Durasteel outer bevel trim rail along the raised lip of each open door
-      const trimMat4 = new THREE.Matrix4().compose(
-        new THREE.Vector3(side * (wMid + 0.35 + outX * 1.48), yMid + 0.55 + liftY * 1.42, zMid),
-        qYaw,
-        new THREE.Vector3(1, 1, 1),
-      );
-      const trimGeo = new THREE.BoxGeometry(doorW * 0.28, doorThick * 1.18, segLen * 0.98);
-      trimGeo.applyMatrix4(trimMat4);
-      doorTrimGeos.push(trimGeo);
-    }
-  }
-  const mergedDoors = mergeGeometries(doorPanelGeos, false);
-  for (const dg of doorPanelGeos) dg.dispose();
-  if (mergedDoors) {
-    const doorsMesh = new THREE.Mesh(mergedDoors, doorCrimsonMat);
-    doorsMesh.castShadow = false;
-    doorsMesh.receiveShadow = true;
-    _skipTierObjects.add(doorsMesh);
-    group.add(doorsMesh);
-  }
-  const mergedTrim = mergeGeometries(doorTrimGeos, false);
-  for (const tg of doorTrimGeos) tg.dispose();
-  if (mergedTrim) {
-    const trimMesh = new THREE.Mesh(mergedTrim, doorArmorMat);
-    trimMesh.castShadow = false;
-    trimMesh.receiveShadow = true;
-    _skipTierObjects.add(trimMesh);
-    group.add(trimMesh);
-  }
-
-  // 3. Structural inner hangar wall ribs (1 instanced draw call)
-  const ribCount = lite ? 8 : 16;
-  const ribGeo = new THREE.BoxGeometry(isRep ? 1.5 : 0.75, isRep ? bayDepth * 0.92 : 2.2, isRep ? 2.2 : 1.1);
-  const ribInst = new THREE.InstancedMesh(ribGeo, doorArmorMat, ribCount * 2);
-  const m4 = new THREE.Matrix4();
-  const zA = prof[0][0] - (isRep ? 6 : 3);
-  const zB = prof[prof.length - 1][0] + (isRep ? 6 : 3);
-  let ri = 0;
-  for (let i = 0; i < ribCount; i++) {
-    const z = zA + ((zB - zA) * i) / (ribCount - 1);
-    const [rimY, hw] = sampleProfile(z);
-    const ribY = isRep ? rimY - bayDepth * 0.48 : rimY + 0.6;
-    for (const sx of [-1, 1]) {
-      m4.makeTranslation(sx * (hw - wallInset * 0.45), ribY, z);
-      ribInst.setMatrixAt(ri++, m4);
-    }
-  }
-  ribInst.count = ri;
-  ribInst.castShadow = false;
-  ribInst.receiveShadow = false;
-  _skipTierObjects.add(ribInst);
-  group.add(ribInst);
-
-  // 4. Crisp warm amber runway strip lights on deck floor + cool cyan/white interior deck floodstrips (ZERO dynamic PointLights!)
-  const lightsPerSide = lite ? 10 : 20;
-  const lampGeo = new THREE.BoxGeometry(isRep ? 1.35 : 0.9, isRep ? 0.55 : 0.35, isRep ? 2.4 : 1.6);
-  const lampMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffb84c).multiplyScalar(1.85) });
-  _skipTierMaterials.add(lampMat);
-  const lamps = new THREE.InstancedMesh(lampGeo, lampMat, lightsPerSide * 3);
-
-  const floodGeo = new THREE.BoxGeometry(isRep ? 0.95 : 0.6, isRep ? 0.85 : 0.45, isRep ? 5.6 : 3.2);
-  const floodMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xdcf7ff).multiplyScalar(1.65) });
-  _skipTierMaterials.add(floodMat);
-  const floods = new THREE.InstancedMesh(floodGeo, floodMat, lightsPerSide * 2);
-
-  let li = 0;
-  let fi = 0;
-  const sclTmp = new THREE.Vector3();
-  for (let i = 0; i < lightsPerSide; i++) {
-    const z = zA + ((zB - zA) * i) / (lightsPerSide - 1);
-    const [rimY, hw] = sampleProfile(z);
-    const deckY = isRep ? rimY - bayDepth + 0.42 : rimY + 0.55;
-    const wallLightY = isRep ? rimY - bayDepth * 0.36 : rimY + 0.72;
-    const laneX = Math.max(2.2, hw - wallInset - (isRep ? 1.6 : 0.4));
-    for (const sx of [-1, 1]) {
-      // Deck amber runway edge strip
-      m4.makeTranslation(sx * laneX, deckY, z);
-      lamps.setMatrixAt(li++, m4);
-      // Recessed cyan/white bulkhead floodstrip illuminating the bay walls
-      m4.makeTranslation(sx * (hw - wallInset * 0.35), wallLightY, z);
-      floods.setMatrixAt(fi++, m4);
-    }
-    // Centreline amber runway guide lamps
-    m4.makeTranslation(0, deckY + 0.05, z);
-    sclTmp.set(0.65, 0.7, 0.85);
-    m4.scale(sclTmp);
-    lamps.setMatrixAt(li++, m4);
-  }
-  lamps.count = li;
-  lamps.castShadow = false;
-  lamps.receiveShadow = false;
-  floods.count = fi;
-  floods.castShadow = false;
-  floods.receiveShadow = false;
-  _skipTierObjects.add(lamps);
-  _skipTierObjects.add(floods);
-  group.add(lamps, floods);
-
-  // 5. Parked miniature Republic ARC-170 / V-Wing / Eta-2 starfighter silhouettes staged inside the open bay!
-  if (!lite) {
-    const parkedFuselageGeos: THREE.BufferGeometry[] = [];
-    const parkedTrimGeos: THREE.BufferGeometry[] = [];
-    const parkedSlots = isRep ? 6 : 4;
-    for (let p = 0; p < parkedSlots; p++) {
-      const z = zA + ((zB - zA) * (p + 0.5)) / parkedSlots;
-      const [rimY, hw] = sampleProfile(z);
-      const deckY = isRep ? rimY - bayDepth + 1.05 : rimY + 0.95;
-      const side = p % 2 === 0 ? -1 : 1;
-      const px = side * Math.max(2.4, (hw - wallInset) * 0.52);
-      const yaw = side * -0.28; // Angled slightly toward central takeoff lane
-      const sc = isRep ? 1.35 : 0.82;
-      const craftM = new THREE.Matrix4().compose(
-        new THREE.Vector3(px, deckY, z),
-        new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw),
-        new THREE.Vector3(sc, sc, sc),
-      );
-      if (p % 3 === 0) {
-        // Miniature ARC-170 silhouette (wide wings + nose fuselage + twin engine pods)
-        const f1 = new THREE.BoxGeometry(1.1, 0.75, 4.8);
-        const w1 = new THREE.BoxGeometry(6.8, 0.24, 1.55).translate(0, 0.05, -0.4);
-        const eL = new THREE.BoxGeometry(0.65, 0.65, 2.2).translate(-1.3, 0.1, -0.8);
-        const eR = new THREE.BoxGeometry(0.65, 0.65, 2.2).translate(1.3, 0.1, -0.8);
-        for (const g0 of [f1, w1, eL, eR]) {
-          g0.applyMatrix4(craftM);
-          parkedFuselageGeos.push(g0);
-        }
-        const t1 = new THREE.BoxGeometry(0.9, 0.45, 2.1).translate(0, 0.36, 0.2);
-        t1.applyMatrix4(craftM);
-        parkedTrimGeos.push(t1);
-      } else {
-        // Miniature Eta-2 / V-Wing wedge interceptor silhouette
-        const f1 = new THREE.BoxGeometry(1.0, 0.62, 3.6);
-        const w1 = new THREE.BoxGeometry(4.4, 0.20, 2.4).translate(0, 0, -0.25);
-        for (const g0 of [f1, w1]) {
-          g0.applyMatrix4(craftM);
-          parkedFuselageGeos.push(g0);
-        }
-        const t1 = new THREE.BoxGeometry(0.75, 0.40, 1.4).translate(0, 0.30, -0.1);
-        t1.applyMatrix4(craftM);
-        parkedTrimGeos.push(t1);
-      }
-    }
-    const mergedCraft = mergeGeometries(parkedFuselageGeos, false);
-    for (const g0 of parkedFuselageGeos) g0.dispose();
-    if (mergedCraft) {
-      const craftMesh = new THREE.Mesh(mergedCraft, doorArmorMat);
-      craftMesh.castShadow = false;
-      craftMesh.receiveShadow = false;
-      _skipTierObjects.add(craftMesh);
-      group.add(craftMesh);
-    }
-    const mergedCraftTrim = mergeGeometries(parkedTrimGeos, false);
-    for (const g0 of parkedTrimGeos) g0.dispose();
-    if (mergedCraftTrim) {
-      const craftTrimMesh = new THREE.Mesh(mergedCraftTrim, doorCrimsonMat);
-      craftTrimMesh.castShadow = false;
-      craftTrimMesh.receiveShadow = false;
-      _skipTierObjects.add(craftTrimMesh);
-      group.add(craftTrimMesh);
-    }
-  }
-
-  // 6. Soft cyan/warm interior bay glow sprites over the open mouth so it reads unmistakably from long range
-  if (!lite) {
-    const glowMat = capFlareMat(0x56e4ff);
-    const glowZs = isRep ? [168, 122, 76, 34] : [100, 62, 24];
-    for (const z of glowZs) {
-      const [rimY, hw] = sampleProfile(z);
-      const sp = new THREE.Sprite(glowMat);
-      sp.position.set(0, rimY + (isRep ? 1.5 : 2.2), z);
-      sp.scale.set(hw * (isRep ? 2.6 : 4.2), isRep ? 12 : 9, 1);
-      group.add(sp);
-    }
-  }
-
   const launchZs = isRep ? [170, 128, 86, 44] : [96, 70, 44, 20];
   const launchPoints = launchZs.map((z) => {
     const [rimY] = sampleProfile(z);
     return new THREE.Vector3(0, rimY + (isRep ? 5.5 : 7.0), z);
   });
+  const fieldMat = new THREE.MeshBasicMaterial({ color: 0x5ee8ff, transparent: true, opacity: 0.62 });
   return { group, launchPoints, fieldMat };
 }
 
 // ---------------------------------------------------------------------------------------------
-// Vulture Droid landed stance: the articulated vulture_walker.glb (A308 Digital, CC BY 4.0) swaps
-// in for the flight model on the ground and pivots its four wing pods down into walking legs.
+// Vulture Droid landed stance: continuously animates the articulated vulture.glb in place so
+// its four wing blades fold downward into crossed-X walker legs and its head rises on a neck.
 // ---------------------------------------------------------------------------------------------
 export interface VultureStanceRig {
-  /** 0 = flight wings (flight model shown), 1 = fully standing on its four wing-legs. */
-  setStance(k: number): void;
-  readonly root: THREE.Group;
+  /** 0 = flight wings, 1 = standing/walking on four crossed-X wing-legs with upright red-eyed head. */
+  setStance(k: number, timeSec?: number, walkPhase?: number, walkAmp?: number): void;
+  readonly root: THREE.Object3D;
 }
 
 /**
- * Attach the walking-mode Vulture to a built Vulture fighter root. `flightCraft` is the flight
- * model group that gets hidden while the droid stands; `gearHeight` is the ship's landed ride height.
+ * Attach the walking-mode animation rig to a built Vulture fighter (`vulture` or `vulture_tpm`).
+ * Animates `VultureLegFL/RL/FR/RR`, `VultureNeck`, and `VultureHead` continuously in place.
  */
 export function attachVultureWalkerStance(builtRoot: THREE.Object3D, flightCraft: THREE.Object3D, gearHeight: number): VultureStanceRig | null {
-  const src = cache.vulture_walker;
-  if (!src) return null;
-  const walker = src.clone(true);
-  const canon = CANON_SHIP_GLB_SCALE.vulture ?? 1;
+  const legSpecs: readonly { name: string; side: number; front: number }[] = [
+    { name: 'VultureLegFL', side: -1, front: 1 },
+    { name: 'VultureLegRL', side: -1, front: -1 },
+    { name: 'VultureLegFR', side: 1, front: 1 },
+    { name: 'VultureLegRR', side: 1, front: -1 },
+  ];
 
-  // Authored walker space (the Sketchfab / Collada root matrices cancel out, so it equals the GLB scene space):
-  //   +X = UP (wing-pod blade tips at -X are the four feet, the blaster cannons crown the legs at +X),
-  //   +Y = FRONT (head side, the head hangs down between the legs), Z = lateral (pods at +-3.2).
-  // The flight model (vulture.glb) is the same droid pitched 90 deg: blades run fore-aft, cannons forward (+Z).
-  walker.position.set(0, 0, 0);
-  walker.updateMatrixWorld(true);
-  const native = new THREE.Box3().setFromObject(walker);
-  if (native.isEmpty()) return null;
-  const coreNode = walker.getObjectByName('c_grp');
-  const core = coreNode ? new THREE.Box3().setFromObject(coreNode) : native;
-  const spanX = native.max.x - native.min.x;
-  // Blade length (12.18 GLB units) == flight hull length (7.20 m GLB); the wing spacing agrees as well (~0.59)
-  const s = (spanX > 1 ? 7.2 / spanX : 0.59) * canon;
-  // Body hinge = centre of the core (strut + head) group; everything pitches / splays around it
-  const pivotX = core.isEmpty() ? (native.min.x + native.max.x) * 0.5 : (core.min.x + core.max.x) * 0.5;
+  const legs: {
+    hipRoll: THREE.Group;
+    legPitch: THREE.Group;
+    side: number;
+    front: number;
+    restX: number;
+    restY: number;
+    restZ: number;
+  }[] = [];
 
-  // Classify the four wing pods (front = head side +Y, rear = -Y) while the walker is still standalone
-  const tmp = new THREE.Box3();
-  const pods: { node: THREE.Object3D; front: number }[] = [];
-  walker.traverse((o) => {
-    if (/^combatpod/i.test(o.name)) pods.push({ node: o, front: 0 });
-  });
-  for (const p of pods) {
-    tmp.setFromObject(p.node);
-    p.front = tmp.isEmpty() ? 0 : tmp.min.y + tmp.max.y >= 0 ? 1 : -1;
+  for (const spec of legSpecs) {
+    const legNode = flightCraft.getObjectByName(spec.name);
+    if (!legNode || !legNode.parent) return null;
+    const parent = legNode.parent;
+    const hipRoll = new THREE.Group();
+    hipRoll.name = `${spec.name}_HipRoll`;
+    hipRoll.position.copy(legNode.position);
+    parent.add(hipRoll);
+
+    const legPitch = new THREE.Group();
+    legPitch.name = `${spec.name}_LegPitch`;
+    hipRoll.add(legPitch);
+
+    legNode.position.set(0, 0, 0);
+    legNode.rotation.set(0, 0, 0);
+    legPitch.add(legNode);
+
+    legs.push({
+      hipRoll,
+      legPitch,
+      side: spec.side,
+      front: spec.front,
+      restX: hipRoll.position.x,
+      restY: hipRoll.position.y,
+      restZ: hipRoll.position.z,
+    });
   }
 
-  // builtRoot > holder (stance pitch + ride offset) > orient (walker basis + scale) > walker (hinge at origin)
-  walker.position.set(-pivotX, 0, 0);
-  const orient = new THREE.Group();
-  orient.quaternion.setFromRotationMatrix(
-    new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(1, 0, 0)),
-  ); // walker +X -> ship +Y (up), +Y -> ship +Z (head faces forward), +Z -> ship +X
-  orient.scale.setScalar(s);
-  orient.add(walker);
-  const holder = new THREE.Group();
-  holder.name = 'VultureWalkerStance';
-  holder.add(orient);
-  holder.visible = false;
-  builtRoot.add(holder);
-  holder.updateMatrixWorld(true);
+  const head = flightCraft.getObjectByName('VultureHead') ?? null;
+  const neck = flightCraft.getObjectByName('VultureNeck') ?? null;
+  if (head) head.rotation.order = 'YXZ';
+  const headRest = head ? head.position.clone() : null;
+  const neckRest = neck ? neck.position.clone() : null;
+  const restCraftY = flightCraft.position.y;
 
-  // Re-parent each wing pod onto its own leg pivot at the body hinge so the legs can splay / close up
-  const legs: { pivot: THREE.Group; front: number }[] = [];
-  for (const p of pods) {
-    if (p.front === 0) continue;
-    const pivot = new THREE.Group();
-    pivot.position.set(pivotX, 0, 0);
-    walker.add(pivot);
-    pivot.updateMatrixWorld(true);
-    pivot.attach(p.node);
-    legs.push({ pivot, front: p.front });
-  }
-  if (legs.length === 0) {
-    holder.removeFromParent();
-    return null;
-  }
+  // Collect ONLY articulated airframe meshes for ground-clearance sampling (ignore plumes / muzzle flashes)
+  const hullMeshes: THREE.Mesh[] = [];
+  const collectPartMeshes = (obj: THREE.Object3D | null) => {
+    if (!obj) return;
+    obj.traverse((c) => {
+      const m = c as THREE.Mesh;
+      if (m.isMesh && m.geometry) hullMeshes.push(m);
+    });
+  };
+  collectPartMeshes(flightCraft.getObjectByName('VultureFuselage') ?? null);
+  collectPartMeshes(head);
+  collectPartMeshes(neck);
+  for (const l of legs) collectPartMeshes(l.legPitch);
+  if (hullMeshes.length === 0) return null;
 
-  const SPLAY = 0.14; // rad: front legs kick their feet forward, rear legs back (iconic X stance)
-  const GAP_CLOSE = 0.42; // walker units: front / rear pod halves slide together into the flight wing
-  const PI_2 = Math.PI * 0.5;
-  const pose = (e: number) => {
-    for (const l of legs) {
-      l.pivot.rotation.z = -l.front * SPLAY * e;
-      l.pivot.position.y = -l.front * GAP_CLOSE * (1 - e);
-    }
+  const smoothstep = (e0: number, e1: number, x: number): number => {
+    const t = Math.max(0, Math.min(1, (x - e0) / Math.max(1e-6, e1 - e0)));
+    return t * t * (3 - 2 * t);
   };
 
-  // One-time exact vertex sweep: bounds of the posed walker in holder-parent space for a given blend
+  const PI_2 = Math.PI * 0.5;
+  const applyPose = (kk: number, walkPhase = 0, walkAmp = 0): number => {
+    const eTurn = smoothstep(0.0, 0.72, kk);
+    const eSplay = smoothstep(0.20, 1.0, kk);
+    const eHead = smoothstep(0.36, 1.0, kk);
+    const eNeck = smoothstep(0.32, 0.92, kk);
+    const wBlend = smoothstep(0.72, 1.0, kk) * Math.max(0, Math.min(1, walkAmp));
+
+    const basePitch = PI_2 * eTurn;
+    const splay = 0.21 * eSplay;
+
+    for (const l of legs) {
+      // Diagonal quadruped gait pairs: (FL + RR) vs (FR + RL)
+      const diagOff = l.side * l.front < 0 ? 0 : Math.PI;
+      const legPh = walkPhase + diagOff;
+      const swing = Math.max(0, Math.sin(legPh)) * wBlend;
+      const stridePitch = 0.22 * Math.cos(legPh) * wBlend;
+      const hipX = l.restX + (l.front > 0 ? l.side * 0.07 : -l.side * 0.03) * eSplay;
+      const hipY = l.restY + 0.34 * swing;
+      l.hipRoll.position.set(hipX, hipY, l.restZ);
+      l.legPitch.rotation.set(basePitch - l.front * splay + stridePitch, 0, 0);
+      l.hipRoll.rotation.set(0, 0, l.side * ((l.front > 0 ? 0.065 : 0.045) * eSplay + 0.045 * swing));
+    }
+
+    if (neck && neckRest) {
+      if (kk < 0.32) {
+        neck.visible = false;
+        neck.scale.set(0.01, 0.01, 0.01);
+        neck.position.copy(neckRest);
+        neck.rotation.set(0, 0, 0);
+      } else {
+        neck.visible = true;
+        neck.position.set(neckRest.x, neckRest.y, neckRest.z + 0.35 * eNeck);
+        neck.scale.set(1, 0.20 + 1.18 * eNeck, 1);
+        neck.rotation.set(0.48 * eNeck, 0, 0);
+      }
+    }
+
+    if (head && headRest) {
+      head.position.set(headRest.x, headRest.y + 1.02 * eHead, headRest.z + 1.05 * eHead);
+      head.rotation.x = 0.66 * eHead - 0.05 * wBlend * Math.abs(Math.sin(walkPhase));
+      if (kk < 0.84) head.rotation.y = 0;
+    }
+
+    flightCraft.rotation.set(
+      0.045 * wBlend + Math.cos(walkPhase * 2) * 0.015 * wBlend,
+      0,
+      Math.sin(walkPhase) * 0.032 * wBlend,
+    );
+    return Math.abs(Math.sin(walkPhase)) * 0.16 * wBlend;
+  };
+
+  // Sample minimum hull vertex Y across k = 0..1 in builtRoot local space for flush grounding
+  const SAMPLES = 16;
+  const lowest = new Float32Array(SAMPLES + 1);
   const v = new THREE.Vector3();
   const inv = new THREE.Matrix4();
   const mm = new THREE.Matrix4();
-  const measure = (e: number, out: THREE.Box3) => {
-    pose(e);
-    holder.position.set(0, 0, 0);
-    holder.rotation.set((1 - e) * PI_2, 0, 0);
-    holder.updateMatrixWorld(true);
-    inv.copy(builtRoot.matrixWorld).invert();
-    out.makeEmpty();
-    holder.traverse((c) => {
-      const mesh = c as THREE.Mesh;
-      if (!mesh.isMesh || !mesh.geometry) return;
-      const pos = mesh.geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
-      if (!pos) return;
-      mm.multiplyMatrices(inv, mesh.matrixWorld);
-      for (let i = 0; i < pos.count; i++) out.expandByPoint(v.fromBufferAttribute(pos, i).applyMatrix4(mm));
-    });
-  };
-  // Lowest point along the unfold path (so the swinging legs never dip through the deck) + end poses
-  const SAMPLES = 12;
-  const lowest = new Float32Array(SAMPLES + 1);
-  const box = new THREE.Box3();
-  const flightPos = new THREE.Vector3();
-  const standPos = new THREE.Vector3();
   for (let i = 0; i <= SAMPLES; i++) {
-    const e = i / SAMPLES;
-    measure(e, box);
-    if (box.isEmpty()) {
-      holder.removeFromParent();
-      return null;
+    applyPose(i / SAMPLES, 0, 0);
+    flightCraft.position.y = restCraftY;
+    builtRoot.updateMatrixWorld(true);
+    inv.copy(builtRoot.matrixWorld).invert();
+    let minY = Infinity;
+    for (const mesh of hullMeshes) {
+      const pos = mesh.geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
+      if (!pos) continue;
+      mm.multiplyMatrices(inv, mesh.matrixWorld);
+      for (let vi = 0; vi < pos.count; vi++) {
+        v.fromBufferAttribute(pos, vi).applyMatrix4(mm);
+        if (v.y < minY) minY = v.y;
+      }
     }
-    lowest[i] = box.min.y;
-    // Flight trim: blades centred on the flight hull (vulture.glb is centred on its origin)
-    if (i === 0) flightPos.set(-(box.min.x + box.max.x) * 0.5, -(box.min.y + box.max.y) * 0.5, -(box.min.z + box.max.z) * 0.5);
-    // Standing: feet exactly on the ground plane at -gearHeight, footprint centred under the ship origin
-    if (i === SAMPLES) standPos.set(-(box.min.x + box.max.x) * 0.5, -gearHeight - box.min.y, -(box.min.z + box.max.z) * 0.5);
+    lowest[i] = Number.isFinite(minY) ? minY : -gearHeight;
   }
-  pose(0);
-  holder.position.copy(flightPos);
-  holder.rotation.set(PI_2, 0, 0);
+  const standLift = restCraftY + (-gearHeight - lowest[SAMPLES]);
+  applyPose(0, 0, 0);
+  flightCraft.position.y = restCraftY;
 
-  let last = -1;
+  let lastK = -1;
+  let lastWalkAmp = 0;
+  let curBaseY = restCraftY;
   return {
-    root: holder,
-    setStance(k: number) {
+    root: flightCraft,
+    setStance(k: number, timeSec?: number, walkPhase = 0, walkAmp = 0) {
       const kk = Math.max(0, Math.min(1, k));
-      if (Math.abs(kk - last) < 1e-4) return;
-      last = kk;
-      // The flight-trim walker closely matches the flight hull, so the visibility swap happens right at the
-      // start of the unfold (no pop); the craft group also carries the engine glows / plumes / muzzle flashes,
-      // so they are hidden for as long as the droid is (partly) standing.
-      const standing = kk > 0.04;
-      holder.visible = standing;
-      flightCraft.visible = !standing;
-      if (!standing) return;
-      const e = kk * kk * (3 - 2 * kk);
-      pose(e);
-      holder.rotation.set((1 - e) * PI_2, 0, 0);
-      const f = e * SAMPLES;
-      const i0 = Math.min(SAMPLES - 1, Math.floor(f));
-      const low = lowest[i0] + (lowest[i0 + 1] - lowest[i0]) * (f - i0);
-      const y = flightPos.y + (standPos.y - flightPos.y) * e;
-      holder.position.set(
-        flightPos.x + (standPos.x - flightPos.x) * e,
-        Math.max(y, -gearHeight - low),
-        flightPos.z + (standPos.z - flightPos.z) * e,
-      );
+      const amp = Math.max(0, Math.min(1, walkAmp));
+      if (Math.abs(kk - lastK) >= 1e-4 || amp > 1e-4 || lastWalkAmp > 1e-4) {
+        lastK = kk;
+        lastWalkAmp = amp;
+        const bodyBob = applyPose(kk, walkPhase, amp);
+        const f = kk * SAMPLES;
+        const i0 = Math.min(SAMPLES - 1, Math.floor(f));
+        const low = lowest[i0] + (lowest[i0 + 1] - lowest[i0]) * (f - i0);
+        const eLift = smoothstep(0.0, 0.92, kk);
+        const yLerp = restCraftY + (standLift - restCraftY) * eLift;
+        const yFloor = restCraftY + (-gearHeight - low);
+        curBaseY = kk <= 1e-4 ? restCraftY : Math.max(yLerp, yFloor);
+        flightCraft.position.y = curBaseY + bodyBob;
+      }
+      if (head) {
+        const eScan = smoothstep(0.84, 1.0, kk);
+        const scanRate = amp > 0.05 ? 1.15 : 0.85;
+        head.rotation.y = eScan > 0 && typeof timeSec === 'number' ? Math.sin(timeSec * scanRate) * 0.24 * eScan : 0;
+      }
     },
   };
 }
@@ -5510,10 +7013,20 @@ export async function preloadFotgHangarAssets(): Promise<void> {
   await Promise.all(keys.map((k) => loadFotgHangarAsset(k)));
 }
 
+/** Animate all astromech droid domes mounted inside a carrier hangar scene. */
+export function animateHangarAstromechs(hangarGroup: THREE.Object3D | null | undefined, dt: number): void {
+  if (!hangarGroup || dt <= 0) return;
+  const domes = hangarGroup.userData.astromechDomes as THREE.Object3D[] | undefined;
+  if (!domes || domes.length === 0) return;
+  for (let i = 0; i < domes.length; i++) {
+    animateAstromechDome(domes[i], dt, false);
+  }
+}
+
 /**
  * Populate a 3D Carrier Hangar Bay with authentic Open-Galaxy hangar hall architecture,
  * yellow starfighter boarding ladders, maintenance gantries, cargo containers, deck floodlights,
- * and R2 / GNK Gonk / WED-15 Treadwell maintenance droids around each parked starfighter bay.
+ * and R2-D2 / R5-D4 / GNK Gonk / WED-15 Treadwell maintenance droids around each parked starfighter bay.
  */
 export function populateOpenGalaxyHangarScene(
   hangarGroup: THREE.Group,
@@ -5527,6 +7040,9 @@ export function populateOpenGalaxyHangarScene(
   const ox = origin.x;
   const oy = origin.y;
   const oz = origin.z;
+
+  const hangarDomes: THREE.Object3D[] = [];
+  hangarGroup.userData.astromechDomes = hangarDomes;
 
   const hallKey: FotgHangarAssetKey = style === 'rebel' ? 'rebel_hangar' : 'imperial_hangar';
   const mountHall = (hall: THREE.Group) => {
@@ -5557,6 +7073,7 @@ export function populateOpenGalaxyHangarScene(
     'container_red',
     'hangar_light',
     'droid_r2',
+    'droid_r5',
     'droid_gonk',
     'droid_wed',
   ];
@@ -5567,11 +7084,23 @@ export function populateOpenGalaxyHangarScene(
     contRedTpl,
     lightTpl,
     r2Tpl,
+    r5Tpl,
     gonkTpl,
     wedTpl,
   ]: (THREE.Group | null)[]) => {
     const propsRoot = new THREE.Group();
     propsRoot.name = 'OpenGalaxyHangarProps';
+
+    const registerDroid = (inst: THREE.Group) => {
+      const dome = inst.getObjectByName('AstromechDome');
+      if (dome) {
+        dome.userData.astroYaw = 0;
+        dome.userData.astroTarget = (Math.random() - 0.5) * 1.4;
+        dome.userData.astroTimer = 1.2 + Math.random() * 2.5;
+        hangarDomes.push(dome);
+      }
+      propsRoot.add(inst);
+    };
 
     for (let i = 0; i < bays.length; i++) {
       const bay = bays[i];
@@ -5588,19 +7117,20 @@ export function populateOpenGalaxyHangarScene(
         propsRoot.add(lad);
       }
 
-      // Authentic Star Wars Hangar Droids (R2 Astromech, GNK Gonk Power Droid, WED-15 Treadwell Repair Droid)
-      const droidTpl = i % 3 === 0 ? r2Tpl : i % 3 === 1 ? wedTpl : gonkTpl;
+      // Authentic Star Wars Hangar Droids (R2-D2, R5-D4, GNK Gonk Power Droid, WED-15 Treadwell Repair Droid)
+      const droidTpl = i % 4 === 0 ? r2Tpl : i % 4 === 1 ? r5Tpl : i % 4 === 2 ? wedTpl : gonkTpl;
       if (droidTpl) {
         const dr = droidTpl.clone(true);
         dr.position.set(bx - r * 0.74, oy, bz + r * 0.62);
         dr.rotation.y = 2.35 + (i % 3) * 0.4;
-        propsRoot.add(dr);
+        registerDroid(dr);
       }
-      if (r2Tpl && i % 2 === 1) {
-        const r2 = r2Tpl.clone(true);
-        r2.position.set(bx + r * 0.72, oy, bz - r * 0.48);
-        r2.rotation.y = -1.9;
-        propsRoot.add(r2);
+      const auxAstroTpl = i % 2 === 1 ? r2Tpl : r5Tpl;
+      if (auxAstroTpl) {
+        const astro = auxAstroTpl.clone(true);
+        astro.position.set(bx + r * 0.72, oy, bz - r * 0.48);
+        astro.rotation.y = -1.9 + (i % 2) * 0.65;
+        registerDroid(astro);
       }
 
       // Stacked green & red Star Wars cargo/ordnance containers aft of each bay
@@ -5737,12 +7267,14 @@ export const CANON_SHIP_GLB_SCALE: Record<ShipVariant, number> = {
   z95: 1.035, // Z-95 Headhunter: 11.40m GLB -> 11.80m canon length
   n1: 1.038, // Naboo N-1 Starfighter: 10.60m GLB -> 11.00m canon length
   delta7: 0.860, // Delta-7 Aethersprite: 9.30m GLB -> 8.00m canon length (3.90m width)
+  delta7b: 1.000, // Anakin's Delta-7B Aethersprite: baked 8.00m canon length (3.87m width)
   eta2_anakin: 0.724, // Eta-2 Actis Interceptor: 7.56m GLB -> 5.47m canon length (4.60m width)
   eta2_obiwan: 0.724, // Eta-2 Actis Interceptor: 7.56m GLB -> 5.47m canon length (4.60m width)
   eta2_ahsoka: 0.724,
   eta2_mace: 0.724,
   eta2_mustafar: 0.724,
   eta2_utapau: 0.724,
+  eta2_yoda: 1.000, // Yoda's Custom Eta-2 Starfighter: baked 4.65m canon length (3.90m width)
   vulture: 0.967, // CIS Navy Vulture Droid: 7.20m GLB -> 6.96m canon length
   vulture_tpm: 0.967, // Episode I Trade Federation Brown Vulture Droid: 7.20m GLB -> 6.96m canon length
   tridroid: 0.794, // Droid Tri-Fighter: 6.80m GLB -> 5.40m canon length (3.30m width)
@@ -5778,12 +7310,14 @@ export const CANON_SHIP_HIT_RADIUS: Record<ShipVariant, number> = {
   z95: 6.4,
   n1: 5.8,
   delta7: 5.0,
+  delta7b: 5.0,
   eta2_anakin: 4.5,
   eta2_obiwan: 4.5,
   eta2_ahsoka: 4.5,
   eta2_mace: 4.5,
   eta2_mustafar: 4.5,
   eta2_utapau: 4.5,
+  eta2_yoda: 4.2,
   vulture: 5.0,
   vulture_tpm: 5.0,
   tridroid: 4.5,
@@ -6003,7 +7537,7 @@ function augmentStarfighterCockpitForVR(root: THREE.Group, variant: ShipVariant)
     variant.startsWith('tie_') || variant === 'lambda';
   const isRepublic =
     variant === 'arc170' || variant === 'vwing' || variant === 'v19' || variant === 'laat' || variant === 'n1' || variant === 'delta7' || variant.startsWith('eta2_');
-  const isJedi = variant === 'delta7' || variant.startsWith('eta2_');
+  const isJedi = variant === 'delta7' || variant === 'delta7b' || variant.startsWith('eta2_');
   const isYokeCraft =
     isImperial || variant === 'yt1300' || variant === 'cloud_car' || variant === 'cis_shuttle' || variant === 'uwing' || variant === 'ravenclaw';
   const hasAstromech =
@@ -6440,9 +7974,9 @@ function augmentStarfighterCockpitForVR(root: THREE.Group, variant: ShipVariant)
   });
   root.add(vrStation);
 
-  // Jedi Starfighters (Delta-7 Aethersprite & Eta-2 Actis): hide legacy GLB astromech meshes
-  // and mount our seamless 32-seg LatheGeometry astromech dome cleanly as JediCockpitDroidDome!
-  if (variant === 'delta7' || variant === 'eta2_anakin' || variant === 'eta2_obiwan' || variant === 'eta2_ahsoka' || variant === 'eta2_mace' || variant === 'eta2_mustafar' || variant === 'eta2_utapau') {
+  // Jedi Starfighters (Delta-7 / Delta-7B Aethersprite & Eta-2 Actis): hide legacy GLB astromech meshes
+  // and mount our sculpted/32-seg LatheGeometry astromech dome cleanly as JediCockpitDroidDome!
+  if (variant === 'delta7' || variant === 'delta7b' || variant === 'eta2_anakin' || variant === 'eta2_obiwan' || variant === 'eta2_ahsoka' || variant === 'eta2_mace' || variant === 'eta2_mustafar' || variant === 'eta2_utapau' || variant === 'eta2_yoda') {
     root.traverse((o) => {
       const m = o as THREE.Mesh;
       if (!m.isMesh || !m.material) return;
@@ -6452,7 +7986,7 @@ function augmentStarfighterCockpitForVR(root: THREE.Group, variant: ShipVariant)
       }
     });
     const ckAstroStyle: AstromechStyle =
-      variant === 'eta2_anakin' || variant === 'eta2_mustafar'
+      variant === 'delta7b' || variant === 'eta2_anakin' || variant === 'eta2_mustafar' || variant === 'eta2_yoda'
         ? 'r2d2'
         : variant === 'eta2_utapau'
           ? 'r4g9'
@@ -6461,9 +7995,9 @@ function augmentStarfighterCockpitForVR(root: THREE.Group, variant: ShipVariant)
             : variant === 'eta2_mace'
               ? 'r8b7'
               : 'r4p17';
-    const ckDome = buildAstromechDroid(ckAstroStyle, variant === 'delta7' ? 0.288 : 0.345);
+    const ckDome = buildAstromechDroid(ckAstroStyle, variant === 'delta7' || variant === 'delta7b' ? 0.288 : 0.345);
     ckDome.name = 'JediCockpitDroidDome';
-    if (variant === 'delta7') {
+    if (variant === 'delta7' || variant === 'delta7b') {
       ckDome.position.set(0.759, -0.698, 1.815);
     } else {
       ckDome.position.set(1.062, -0.420, 1.856);
@@ -6600,56 +8134,70 @@ export async function loadFotgCockpit(variant: ShipVariant): Promise<THREE.Group
 
   let pending = cockpitPending[variant];
   if (!pending) {
-    const loader = new GLTFLoader();
-    pending = loader
-      .loadAsync(`${fotgBaseUrl}cockpits/${file}`)
-      .then((gltf) => {
-        const root = gltf.scene;
-        const cockpitCanopyStyle = getCockpitCanopyStyle(variant);
-        const cockpitProfile: ShipMetalProfile =
-          variant === 'n1' ? 'chrome' : variant.startsWith('tie_') ? 'anodized' : 'alloy';
-        root.traverse((obj) => {
-          if ((obj as THREE.Mesh).isMesh) {
-            const m = obj as THREE.Mesh;
-            m.castShadow = false;
-            m.receiveShadow = false;
-            m.frustumCulled = false;
-            const mats = Array.isArray(m.material) ? m.material : [m.material];
-            for (const mat of mats) {
-              if ((mat as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
-                const sm = mat as THREE.MeshStandardMaterial;
-                const ckName = (sm.name || '').toLowerCase();
-                sm.envMapIntensity = 1.65;
-                if (ckName.includes('hud')) {
-                  sm.transparent = true;
-                  sm.opacity = 0.28;
-                  sm.depthWrite = false;
-                } else if (sm.transparent || ckName.includes('glass')) {
-                  enhanceGlbCockpitGlassMaterial(sm, cockpitCanopyStyle);
-                } else {
-                  if (sm.normalMap) sm.normalScale.set(1.08, 1.08);
-                  attachStarshipMetalShader(sm, 4.2, cockpitProfile, cockpitCanopyStyle);
+    const ultraLow = _ultraLowMode;
+    pending = runSerializedMobile(ultraLow, () => {
+      const loader = new GLTFLoader();
+      return loader
+        .loadAsync(withGlbCacheBust(`${fotgBaseUrl}cockpits/${file}`))
+        .then((gltf) => {
+          const root = gltf.scene;
+          const cockpitCanopyStyle = getCockpitCanopyStyle(variant);
+          const isJediCockpit = variant === 'delta7' || variant === 'delta7b' || variant.startsWith('eta2_');
+          const cockpitProfile: ShipMetalProfile =
+            variant === 'n1' ? 'chrome' : isJediCockpit ? 'jedi_pbr' : variant.startsWith('tie_') ? 'anodized' : 'alloy';
+          root.traverse((obj) => {
+            if ((obj as THREE.Mesh).isMesh) {
+              const m = obj as THREE.Mesh;
+              m.castShadow = false;
+              m.receiveShadow = false;
+              m.frustumCulled = false;
+              const mats = Array.isArray(m.material) ? m.material : [m.material];
+              for (const mat of mats) {
+                if ((mat as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
+                  const sm = mat as THREE.MeshStandardMaterial;
+                  const ckName = (sm.name || '').toLowerCase();
+                  if (ultraLow) {
+                    downscaleMobileTexture(sm.map, 256);
+                    downscaleMobileTexture(sm.emissiveMap, 128);
+                    stripSecondaryPbrMapsOnMobile(sm, true);
+                  }
+                  sm.envMapIntensity = isJediCockpit ? 2.0 : 1.65;
+                  if (ckName.includes('hud')) {
+                    sm.transparent = true;
+                    sm.opacity = 0.28;
+                    sm.depthWrite = false;
+                  } else if (sm.transparent || ckName.includes('glass')) {
+                    enhanceGlbCockpitGlassMaterial(sm, cockpitCanopyStyle);
+                  } else if (!ultraLow) {
+                    if (sm.normalMap) sm.normalScale.set(isJediCockpit ? 1.25 : 1.08, isJediCockpit ? 1.25 : 1.08);
+                    attachStarshipMetalShader(sm, 4.2, cockpitProfile, cockpitCanopyStyle);
+                  }
+                  if (sm.emissiveMap) {
+                    sm.emissive.setHex(0xffffff);
+                    sm.emissiveIntensity = 1.6;
+                  }
+                  sm.needsUpdate = true;
                 }
-                if (sm.emissiveMap) {
-                  sm.emissive.setHex(0xffffff);
-                  sm.emissiveIntensity = 1.6;
-                }
-                sm.needsUpdate = true;
               }
             }
+          });
+          if (isJediCockpit) {
+            const ckLiveryKey: FotgModelKey =
+              variant === 'delta7b' ? 'delta7_yellow' : variant === 'eta2_yoda' ? 'eta2_mustafar' : (variant as FotgModelKey);
+            paintCustomLivery(ckLiveryKey, root, !ultraLow);
           }
+          if (variant === 'awing') {
+            attachAWingCockpitCanopy(root);
+          }
+          augmentStarfighterCockpitForVR(root, variant);
+          cockpitCache[variant] = root;
+          return root;
+        })
+        .catch((e) => {
+          console.warn(`FotG cockpit load failed (${variant}):`, e);
+          return null;
         });
-        if (variant === 'awing') {
-          attachAWingCockpitCanopy(root);
-        }
-        augmentStarfighterCockpitForVR(root, variant);
-        cockpitCache[variant] = root;
-        return root;
-      })
-      .catch((e) => {
-        console.warn(`FotG cockpit load failed (${variant}):`, e);
-        return null;
-      });
+    });
     cockpitPending[variant] = pending;
   }
   const src = await pending;
@@ -6787,27 +8335,89 @@ interface AstromechPalette {
 
 const ASTROMECH_PALETTES: Record<AstromechStyle, AstromechPalette> = {
   // R2-D2: brushed silver metallic dome, royal cobalt-blue panels (#1c52b8), red status LED
-  r2d2: { domeHex: '#d4dbe4', panelHex: '#1c52b8', accentHex: '#2c6be0', collarHex: 0x3b424c, ledHex: 0xff2c2c, metalness: 0.78, roughness: 0.22 },
-  // R4-P17 (Obi-Wan Red Delta-7 / Eta-2 / ARC-170): burgundy-crimson dome matching hull with brushed white/silver panels
-  r4p17: { domeHex: '#8f222c', panelHex: '#eae8e4', accentHex: '#c8ccd2', collarHex: 0x3e424a, ledHex: 0x66e4ff, metalness: 0.44, roughness: 0.30 },
-  // R4 Yellow Squadron (Geonosis Delta-7 Gold): warm golden-ochre dome with crisp off-white/silver panels
-  r4_yellow: { domeHex: '#cca02c', panelHex: '#eceae4', accentHex: '#cfd3d8', collarHex: 0x42464e, ledHex: 0x66e4ff, metalness: 0.42, roughness: 0.32 },
-  // R4 Blue Squadron (Geonosis Delta-7 Cobalt): Republic cobalt-blue dome with silver-white panels
-  r4_blue: { domeHex: '#2456a8', panelHex: '#e6eaf0', accentHex: '#ccd2da', collarHex: 0x38404c, ledHex: 0x68e8ff, metalness: 0.48, roughness: 0.28 },
-  // R4-G9 (Obi-Wan Utapau Blue Eta-2): canonical metallic copper-bronze dome with white panels & silver trim
-  r4g9: { domeHex: '#b27636', panelHex: '#eceae4', accentHex: '#d0d4da', collarHex: 0x4c423c, ledHex: 0x68e8ff, metalness: 0.56, roughness: 0.28 },
+  r2d2: { domeHex: '#d4dbe4', panelHex: '#1c52b8', accentHex: '#2c6be0', collarHex: 0x3b424c, ledHex: 0xff2c2c, metalness: 0.84, roughness: 0.20 },
+  // R4-P17 (Obi-Wan Red Delta-7 / Eta-2 / ARC-170): burgundy-crimson dome matching hull with brushed titanium panels
+  r4p17: { domeHex: '#861e26', panelHex: '#dce0e6', accentHex: '#b8c0ca', collarHex: 0x3b4048, ledHex: 0x66e4ff, metalness: 0.68, roughness: 0.24 },
+  // R4 Yellow Squadron (Geonosis Delta-7 Gold): warm golden-ochre dome with brushed silver panels
+  r4_yellow: { domeHex: '#c89422', panelHex: '#e0e4e8', accentHex: '#c4cad2', collarHex: 0x42464e, ledHex: 0x66e4ff, metalness: 0.66, roughness: 0.25 },
+  // R4 Blue Squadron (Geonosis Delta-7 Slate-Blue): Republic slate-blue dome with silver-white panels
+  r4_blue: { domeHex: '#1c4c72', panelHex: '#dde2e8', accentHex: '#c0c8d2', collarHex: 0x343e4c, ledHex: 0x68e8ff, metalness: 0.70, roughness: 0.24 },
+  // R4-G9 (Obi-Wan Utapau Blue Eta-2): canonical burnished metallic copper-bronze dome with weathered bronze & crimson collar
+  r4g9: { domeHex: '#a85a30', panelHex: '#8c4420', accentHex: '#c6ccd4', collarHex: 0x5c2e26, ledHex: 0x68e8ff, metalness: 0.88, roughness: 0.22 },
   // R7-A7 (Ahsoka): pearl-white/silver dome, burgundy-maroon & lime-green panels/trim, cyan optic, maroon collar
-  r7a7: { domeHex: '#e4e8ec', panelHex: '#7ab836', accentHex: '#7e2428', collarHex: 0x6e2024, ledHex: 0x56f0ff, metalness: 0.46, roughness: 0.32 },
+  r7a7: { domeHex: '#e4e8ec', panelHex: '#7ab836', accentHex: '#7e2428', collarHex: 0x6e2024, ledHex: 0x56f0ff, metalness: 0.64, roughness: 0.25 },
   // R8-B7 (Mace Windu): pearl-white dome, royal amethyst-purple & brushed gold panels, cyan optic
-  r8b7: { domeHex: '#eae7e0', panelHex: '#662ec4', accentHex: '#c8a64a', collarHex: 0x3d2462, ledHex: 0x62f0ff, metalness: 0.46, roughness: 0.32 },
+  r8b7: { domeHex: '#eae7e0', panelHex: '#662ec4', accentHex: '#c8a64a', collarHex: 0x3d2462, ledHex: 0x62f0ff, metalness: 0.64, roughness: 0.25 },
   // R5 / R2 Rebel Y-Wing unit: off-white dome, crimson-red & slate panels, amber optic
-  r5: { domeHex: '#e4e0d6', panelHex: '#a82a26', accentHex: '#505864', collarHex: 0x424852, ledHex: 0xffaa38, metalness: 0.38, roughness: 0.38 },
+  r5: { domeHex: '#e4e0d6', panelHex: '#a82a26', accentHex: '#505864', collarHex: 0x424852, ledHex: 0xffaa38, metalness: 0.52, roughness: 0.30 },
   // BB-8 / Poe Dameron Resistance dome: pearl white dome, Resistance orange panels, slate trim
-  bb8: { domeHex: '#f0eee8', panelHex: '#ef6016', accentHex: '#6c7480', collarHex: 0x2c3038, ledHex: 0x54d8ff, metalness: 0.42, roughness: 0.28 },
+  bb8: { domeHex: '#f0eee8', panelHex: '#ef6016', accentHex: '#6c7480', collarHex: 0x2c3038, ledHex: 0x54d8ff, metalness: 0.56, roughness: 0.24 },
 };
 
 const _astromechTexCache = new Map<AstromechStyle, THREE.CanvasTexture>();
 let _astromechBumpTex: THREE.CanvasTexture | null = null;
+let _astromechRoughTex: THREE.CanvasTexture | null = null;
+
+function getAstromechDomeRoughnessTexture(): THREE.CanvasTexture {
+  if (_astromechRoughTex) return _astromechRoughTex;
+  const w = 512;
+  const h = 256;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d')!;
+  const imgData = ctx.createImageData(w, h);
+  const px = imgData.data;
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      // Horizontal lathe-turned spun metal streaks + subtle hammered burnish patches
+      const lathe = jediValueNoise2(x * 0.04, y * 0.85, 311);
+      const patina = jediFbm2(x * 0.06, y * 0.06, 337);
+      const val = Math.max(0.55, Math.min(0.88, 0.72 + (lathe - 0.5) * 0.14 + (patina - 0.5) * 0.18));
+      const b = Math.round(val * 255);
+      const o = (y * w + x) * 4;
+      px[o] = b;
+      px[o + 1] = b;
+      px[o + 2] = b;
+      px[o + 3] = 255;
+    }
+  }
+  ctx.putImageData(imgData, 0, 0);
+
+  // Gritty high-roughness recessed grooves & panel seams
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 44, w, 4);
+  ctx.fillRect(0, 132, w, 4);
+  ctx.fillRect(0, 204, w, 4);
+  ctx.fillRect(0, 232, w, 6);
+
+  const panels = 10;
+  const step = w / panels;
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 3;
+  for (let i = 0; i < panels; i++) {
+    const cx = (i + 0.5) * step;
+    const hwTop = step * 0.31;
+    const hwBot = step * 0.37;
+    ctx.beginPath();
+    ctx.moveTo(cx - hwTop, 56);
+    ctx.lineTo(cx + hwTop, 56);
+    ctx.lineTo(cx + hwBot, 124);
+    ctx.lineTo(cx - hwBot, 124);
+    ctx.closePath();
+    ctx.stroke();
+    ctx.strokeRect(cx - hwBot + 2, 144, hwBot * 2 - 4, 52);
+  }
+
+  const rTex = new THREE.CanvasTexture(c);
+  rTex.wrapS = THREE.RepeatWrapping;
+  rTex.colorSpace = THREE.NoColorSpace;
+  rTex.anisotropy = 4;
+  rTex.needsUpdate = true;
+  _astromechRoughTex = rTex;
+  return rTex;
+}
 
 function getAstromechDomeBumpTexture(): THREE.CanvasTexture {
   if (_astromechBumpTex) return _astromechBumpTex;
@@ -6930,6 +8540,39 @@ function getAstromechDomeTexture(style: AstromechStyle): THREE.CanvasTexture {
   ctx.fillStyle = '#252932';
   ctx.fillRect(0, 232, w, 24);
 
+  // R4-G9 Utapau crimson/silver alternating base collar trim matching film reference
+  if (style === 'r4g9') {
+    for (let i = 0; i < panels; i++) {
+      const segX = Math.round(i * step);
+      ctx.fillStyle = i % 2 === 0 ? '#782622' : '#c2c8d0';
+      ctx.fillRect(segX + 2, 210, Math.round(step) - 4, 20);
+      ctx.fillStyle = '#262930';
+      ctx.fillRect(segX, 209, 2, 22);
+    }
+  }
+
+  // Horizontal spun-metal lathe grain, hammered copper/alloy patina, & oil grime in recessed panel seams
+  const imgData = ctx.getImageData(0, 0, w, h);
+  const px = imgData.data;
+  const patinaAmp = style === 'r4g9' ? 0.16 : 0.085;
+  for (let y = 0; y < h; y++) {
+    const grooveBand =
+      Math.exp(-Math.pow((y - 45) * 0.42, 2)) +
+      Math.exp(-Math.pow((y - 133) * 0.42, 2)) +
+      Math.exp(-Math.pow((y - 205) * 0.42, 2)) +
+      Math.exp(-Math.pow((y - 233) * 0.35, 2));
+    for (let x = 0; x < w; x++) {
+      const lathe = jediValueNoise2(x * 0.05, y * 0.9, 401);
+      const patch = jediFbm2(x * 0.055, y * 0.055, 439);
+      const tone = 1.0 + (lathe - 0.5) * 0.08 + (patch - 0.5) * patinaAmp - grooveBand * 0.18;
+      const o = (y * w + x) * 4;
+      px[o] = Math.max(0, Math.min(255, Math.round(px[o] * tone)));
+      px[o + 1] = Math.max(0, Math.min(255, Math.round(px[o + 1] * tone)));
+      px[o + 2] = Math.max(0, Math.min(255, Math.round(px[o + 2] * tone)));
+    }
+  }
+  ctx.putImageData(imgData, 0, 0);
+
   // Rear sensor strip micro-bars centered at u = 0.5 (-Z rear) between panels 4 and 5
   ctx.fillStyle = '#181c24';
   ctx.fillRect(236, 86, 40, 24);
@@ -6948,19 +8591,87 @@ function getAstromechDomeTexture(style: AstromechStyle): THREE.CanvasTexture {
 }
 
 /**
- * Build a crisp seamless Canon Astromech Droid Dome seated cleanly at local y = 0 (+Y up, +Z forward).
- * Uses a single continuous 32-segment LatheGeometry shell + recessed inner neck plug (zero z-fighting or sawtooth edges).
+ * Clone the sculpted GLB dome of R2-D2 or R5-D4 scaled cleanly to `radius` at local y = 0 (+Z forward).
+ * Returns null if the corresponding hangar GLB is not yet cached.
+ */
+function cloneSculptedAstromechDome(style: 'r2d2' | 'r5', radius: number): THREE.Group | null {
+  const key: FotgHangarAssetKey = style === 'r2d2' ? 'droid_r2' : 'droid_r5';
+  const cached = hangarAssetCache[key];
+  if (!cached) return null;
+  const srcDome = cached.getObjectByName('AstromechDome');
+  if (!srcDome) return null;
+
+  const domeClone = srcDome.clone(true);
+  domeClone.position.set(0, 0, 0);
+  domeClone.rotation.set(0, 0, 0);
+  domeClone.scale.set(1, 1, 1);
+
+  const wrap = new THREE.Group();
+  wrap.name = `SculptedAstromechDome_${style}`;
+  domeClone.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh || !m.material) return;
+    const mats = Array.isArray(m.material) ? m.material : [m.material];
+    for (const mat of mats) {
+      const sm = mat as THREE.MeshStandardMaterial;
+      if (sm && sm.isMeshStandardMaterial && (sm.emissiveIntensity ?? 0) < 0.5) {
+        sm.envMapIntensity = Math.max(sm.envMapIntensity ?? 1.0, 1.9);
+        sm.needsUpdate = true;
+      }
+    }
+  });
+  wrap.add(domeClone);
+
+  if (style === 'r2d2') {
+    const sc = radius / 0.2354;
+    wrap.scale.setScalar(sc);
+    wrap.position.set(0, -radius * 0.04, 0);
+  } else {
+    const box = new THREE.Box3().setFromObject(domeClone);
+    const rx = (box.max.x - box.min.x) * 0.5;
+    const rz = (box.max.z - box.min.z) * 0.5;
+    const rRaw = Math.max(0.14, 0.5 * (rx + rz));
+    const cx = 0.5 * (box.min.x + box.max.x);
+    const cz = 0.5 * (box.min.z + box.max.z);
+    const sc = radius / rRaw;
+    domeClone.position.set(-cx, 0, -cz);
+    wrap.scale.setScalar(sc);
+    wrap.position.set(0, -radius * 0.04, 0);
+  }
+  return wrap;
+}
+
+/**
+ * Build a crisp Canon Astromech Droid Dome seated cleanly at local y = 0 (+Y up, +Z forward).
+ * Uses the sculpted R2-D2 / R5-D4 GLB domes when cached (upgrading asynchronously if still loading),
+ * and procedural 32-segment LatheGeometry with sculpted holoprojectors for colored R4 / R7 / R8 / BB-8 units.
  */
 export function buildAstromechDroid(style: AstromechStyle, radius: number): THREE.Group {
   const pal = ASTROMECH_PALETTES[style];
   const root = new THREE.Group();
   root.name = `CanonAstromech_${style}`;
 
+  if (style === 'r2d2' || style === 'r5') {
+    const sculpted = cloneSculptedAstromechDome(style, radius);
+    if (sculpted) {
+      root.add(sculpted);
+      root.userData.astroYaw = 0;
+      root.userData.astroTarget = (Math.random() - 0.5) * 1.4;
+      root.userData.astroTimer = 1.6 + Math.random() * 2.4;
+      return root;
+    }
+  }
+
+  const content = new THREE.Group();
+  content.name = 'FallbackAstromechDome';
+  root.add(content);
+
   // Recessed inner neck plug strictly narrower than outer skirt (0.88r < 1.00r -> never clips through dome shell!)
   const collarMat = new THREE.MeshStandardMaterial({
     color: pal.collarHex,
-    roughness: 0.42,
-    metalness: 0.62,
+    roughness: 0.36,
+    metalness: 0.68,
+    envMapIntensity: 1.45,
   });
   const collar = new THREE.Mesh(
     new THREE.CylinderGeometry(radius * 0.88, radius * 0.90, radius * 0.22, 24),
@@ -6968,20 +8679,21 @@ export function buildAstromechDroid(style: AstromechStyle, radius: number): THRE
   );
   collar.name = 'AstromechCollar';
   collar.position.y = -radius * 0.13;
-  root.add(collar);
+  content.add(collar);
 
   // Sleek machined base flange ring cleanly grounding the dome rim
   const metalTrimMat = new THREE.MeshStandardMaterial({
     color: 0x3b424c,
-    roughness: 0.30,
-    metalness: 0.78,
+    roughness: 0.26,
+    metalness: 0.82,
+    envMapIntensity: 1.85,
   });
   const baseFlange = new THREE.Mesh(
     new THREE.TorusGeometry(radius * 0.995, radius * 0.024, 10, 32).rotateX(Math.PI * 0.5),
     metalTrimMat,
   );
   baseFlange.position.y = -radius * 0.042;
-  root.add(baseFlange);
+  content.add(baseFlange);
 
   // Single seamless 32-segment LatheGeometry shell: cylindrical base skirt -> smooth hemisphere apex
   const yC = radius * 0.14;
@@ -6999,20 +8711,27 @@ export function buildAstromechDroid(style: AstromechStyle, radius: number): THRE
   const domeMat = new THREE.MeshStandardMaterial({
     map: getAstromechDomeTexture(style),
     bumpMap: getAstromechDomeBumpTexture(),
-    bumpScale: 0.012,
-    roughness: pal.roughness,
+    bumpScale: 0.018,
+    roughnessMap: getAstromechDomeRoughnessTexture(),
+    roughness: Math.min(1.0, pal.roughness * 1.35),
     metalness: pal.metalness,
+    envMapIntensity: 2.0,
   });
   const dome = new THREE.Mesh(domeGeo, domeMat);
   dome.name = 'AstromechDomeShell';
-  root.add(dome);
+  content.add(dome);
 
   // Sculpted front photoreceptor bezel + dark chamfered radar eye housing + glossy curved optical lens (+Z)
-  const darkMat = new THREE.MeshStandardMaterial({ color: 0x161a22, roughness: 0.24, metalness: 0.78 });
+  const darkMat = new THREE.MeshStandardMaterial({
+    color: 0x161a22,
+    roughness: 0.22,
+    metalness: 0.80,
+    envMapIntensity: 1.65,
+  });
   const housing = new THREE.Mesh(new THREE.BoxGeometry(radius * 0.36, radius * 0.23, radius * 0.14), darkMat);
   housing.position.set(0, yC + radius * 0.44, radius * 0.85);
   housing.rotation.x = -0.44;
-  root.add(housing);
+  content.add(housing);
 
   const lensRing = new THREE.Mesh(
     new THREE.CylinderGeometry(radius * 0.115, radius * 0.115, radius * 0.06, 16).rotateX(Math.PI * 0.5),
@@ -7020,16 +8739,16 @@ export function buildAstromechDroid(style: AstromechStyle, radius: number): THRE
   );
   lensRing.position.set(0, yC + radius * 0.455, radius * 0.905);
   lensRing.rotation.x = -0.44;
-  root.add(lensRing);
+  content.add(lensRing);
 
   const lens = new THREE.Mesh(
     new THREE.SphereGeometry(radius * 0.09, 14, 10),
-    new THREE.MeshStandardMaterial({ color: 0x080b10, roughness: 0.05, metalness: 0.94 }),
+    new THREE.MeshStandardMaterial({ color: 0x080b10, roughness: 0.04, metalness: 0.95, envMapIntensity: 2.6 }),
   );
   lens.scale.set(1, 1, 0.55);
   lens.position.set(0, yC + radius * 0.46, radius * 0.92);
   lens.rotation.x = -0.44;
-  root.add(lens);
+  content.add(lens);
 
   // Proportional recessed status indicator bezel & crisp miniature LED beside photoreceptor
   const ledBezel = new THREE.Mesh(
@@ -7038,7 +8757,7 @@ export function buildAstromechDroid(style: AstromechStyle, radius: number): THRE
   );
   ledBezel.position.set(radius * 0.26, yC + radius * 0.29, radius * 0.88);
   ledBezel.rotation.set(-0.30, 0.26, 0);
-  root.add(ledBezel);
+  content.add(ledBezel);
 
   const led = new THREE.Mesh(
     new THREE.SphereGeometry(radius * 0.044, 10, 8),
@@ -7046,7 +8765,7 @@ export function buildAstromechDroid(style: AstromechStyle, radius: number): THRE
   );
   led.name = 'AstromechLed';
   led.position.set(radius * 0.265, yC + radius * 0.295, radius * 0.90);
-  root.add(led);
+  content.add(led);
 
   // Front-left metallic holoprojector bezel & curved lens sphere
   const holo = new THREE.Mesh(
@@ -7055,14 +8774,30 @@ export function buildAstromechDroid(style: AstromechStyle, radius: number): THRE
   );
   holo.position.set(-radius * 0.30, yC + radius * 0.58, radius * 0.72);
   holo.rotation.y = -0.35;
-  root.add(holo);
+  content.add(holo);
 
   const holoEye = new THREE.Mesh(
     new THREE.SphereGeometry(radius * 0.052, 10, 8),
-    new THREE.MeshStandardMaterial({ color: 0x0b1118, roughness: 0.08, metalness: 0.92 }),
+    new THREE.MeshStandardMaterial({ color: 0x0b1118, roughness: 0.06, metalness: 0.94, envMapIntensity: 2.6 }),
   );
   holoEye.position.set(-radius * 0.315, yC + radius * 0.60, radius * 0.745);
-  root.add(holoEye);
+  content.add(holoEye);
+
+  // Crown & rear holoprojector turrets matching ILM R2/R4 silhouette
+  const topHolo = new THREE.Mesh(
+    new THREE.CylinderGeometry(radius * 0.068, radius * 0.082, radius * 0.085, 12),
+    metalTrimMat,
+  );
+  topHolo.position.set(radius * 0.16, yC + radius * 0.95, -radius * 0.28);
+  topHolo.rotation.set(-0.28, 0, -0.15);
+  content.add(topHolo);
+
+  const rearHolo = new THREE.Mesh(
+    new THREE.CylinderGeometry(radius * 0.072, radius * 0.085, radius * 0.08, 12).rotateX(-Math.PI * 0.38),
+    metalTrimMat,
+  );
+  rearHolo.position.set(radius * 0.14, yC + radius * 0.48, -radius * 0.80);
+  content.add(rearHolo);
 
   // Flush rear sensor housing (-Z)
   const rearStrip = new THREE.Mesh(
@@ -7071,7 +8806,25 @@ export function buildAstromechDroid(style: AstromechStyle, radius: number): THRE
   );
   rearStrip.position.set(0, yC + radius * 0.34, -radius * 0.90);
   rearStrip.rotation.x = 0.28;
-  root.add(rearStrip);
+  content.add(rearStrip);
+
+  // Asynchronously upgrade uncached R2-D2 / R5-D4 sockets once hangar asset finishes loading
+  if ((style === 'r2d2' || style === 'r5') && !_ultraLowMode) {
+    const key: FotgHangarAssetKey = style === 'r2d2' ? 'droid_r2' : 'droid_r5';
+    void loadFotgHangarAsset(key).then(() => {
+      const upgraded = cloneSculptedAstromechDome(style, radius);
+      if (!upgraded || !content.parent) return;
+      upgraded.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh) return;
+        m.frustumCulled = dome.frustumCulled;
+        m.castShadow = dome.castShadow;
+        m.receiveShadow = dome.receiveShadow;
+      });
+      content.parent.remove(content);
+      root.add(upgraded);
+    });
+  }
 
   // Initialize smooth scanning animation state on userData
   root.userData.astroYaw = 0;
@@ -7153,7 +8906,7 @@ export function buildFotgFighterMesh(
     variant === 'tie_avenger';
   const isVulture = variant === 'vulture' || variant === 'vulture_tpm' || variant === 'tridroid' || variant === 'hyena' || variant === 'nantex';
   const isArc170 = variant === 'arc170';
-  const isJediHero = variant === 'delta7' || variant === 'eta2_anakin' || variant === 'eta2_obiwan' || variant === 'eta2_ahsoka' || variant === 'eta2_mace' || variant === 'eta2_mustafar' || variant === 'eta2_utapau';
+  const isJediHero = variant === 'delta7' || variant === 'delta7b' || variant === 'eta2_anakin' || variant === 'eta2_obiwan' || variant === 'eta2_ahsoka' || variant === 'eta2_mace' || variant === 'eta2_mustafar' || variant === 'eta2_utapau' || variant === 'eta2_yoda';
   const isSnowspeeder = variant === 'snowspeeder';
   const isBlueIon = variant === 'ywing' || variant === 'vwing' || variant === 'v19' || variant === 'laat' || variant === 'firespray' || variant === 'n1' || variant === 'uwing' || variant === 'yt1300' || variant === 'ravenclaw' || variant === 'lambda' || variant === 'cis_shuttle' || variant === 'ewing' || variant === 'cloud_car' || isJediHero;
   // Authentic Battlefront turbine palette:
@@ -7890,6 +9643,22 @@ export function buildFotgFighterMesh(
     muzzleOffsets = [new THREE.Vector3(-1.05, -0.05, 1.45), new THREE.Vector3(1.05, -0.05, 1.45)];
     contrailOffsets = [new THREE.Vector3(-2.45, -0.14, -1.9), new THREE.Vector3(2.45, -0.14, -1.9)];
     for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
+  } else if (variant === 'delta7b') {
+    gearHeight = 0.85;
+    // Clone Wars Anakin Delta-7B Aethersprite twin aft exhausts flanking dorsal stabilizer + forward cannon pods
+    makePlume(root, -0.27, 0.02, -3.85, 0.22, 2.8);
+    makePlume(root, 0.27, 0.02, -3.85, 0.22, 2.8);
+    muzzleOffsets = [new THREE.Vector3(-0.72, -0.29, 0.60), new THREE.Vector3(0.72, -0.29, 0.60)];
+    contrailOffsets = [new THREE.Vector3(-1.93, -0.54, -1.92), new THREE.Vector3(1.93, -0.54, -1.92)];
+    for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
+  } else if (variant === 'eta2_yoda') {
+    gearHeight = 1.42;
+    // Grand Master Yoda's Custom Eta-2 Starfighter twin rear Kuat engines + twin forward fork cannon tips
+    makePlume(root, -0.395, -0.496, -2.266, 0.20, 2.5);
+    makePlume(root, 0.418, -0.529, -2.291, 0.20, 2.5);
+    muzzleOffsets = [new THREE.Vector3(-0.943, -0.267, 2.325), new THREE.Vector3(1.075, -0.300, 2.321)];
+    contrailOffsets = [new THREE.Vector3(-1.95, -0.35, -1.45), new THREE.Vector3(2.04, -0.35, -1.45)];
+    for (const m of muzzleOffsets) makeFlash(root, m.x, m.y, m.z);
   } else if (variant === 'eta2_anakin' || variant === 'eta2_obiwan' || variant === 'eta2_ahsoka' || variant === 'eta2_mace' || variant === 'eta2_mustafar' || variant === 'eta2_utapau') {
     gearHeight = 1.5;
     // Episode III Eta-2 Actis Jedi Interceptor: 4 articulated S-foil radiator wings + twin Kuat ion engines
@@ -8303,7 +10072,11 @@ export function buildFotgFighterMesh(
     } | null =
       variant === 'eta2_anakin' || variant === 'eta2_mustafar'
         ? { style: 'r2d2', pos: [1.062, 0.14, -0.064], radius: 0.345 }
-        : variant === 'eta2_obiwan'
+        : variant === 'delta7b'
+          ? { style: 'r2d2', pos: [0.0, 0.26, -1.65], radius: 0.235 }
+          : variant === 'eta2_yoda'
+            ? { style: 'r2d2', pos: [0.0, 0.50, -1.16], radius: 0.25 }
+            : variant === 'eta2_obiwan'
           ? { style: 'r4p17', pos: [1.062, 0.14, -0.064], radius: 0.345 }
           : variant === 'eta2_utapau'
             ? { style: 'r4g9', pos: [1.062, 0.14, -0.064], radius: 0.345 }
@@ -8402,7 +10175,7 @@ export async function loadCoruscantBuildingTemplates(isMobile = false): Promise<
   if (!_coruscantBuildingPending) {
     const loader = new GLTFLoader();
     _coruscantBuildingPending = loader
-      .loadAsync(`${fotgBaseUrl}coruscant_buildings.glb`)
+      .loadAsync(withGlbCacheBust(`${fotgBaseUrl}coruscant_buildings.glb`))
       .then((gltf) => {
         const scene = gltf.scene;
         scene.updateMatrixWorld(true);
@@ -8450,6 +10223,13 @@ export async function loadCoruscantBuildingTemplates(isMobile = false): Promise<
                 sm.metalness = Math.max(sm.metalness ?? 0.45, 0.55);
                 sm.envMapIntensity = 1.45;
               } else {
+                if (!sm.map) {
+                  applyPbrSurface(sm, nm.includes('2') ? 'imperialDarkSteel' : 'cityTowerSteel', {
+                    repeatX: 4,
+                    repeatY: 6,
+                    normalScale: 0.55,
+                  });
+                }
                 sm.envMapIntensity = 1.22;
               }
               sm.needsUpdate = true;

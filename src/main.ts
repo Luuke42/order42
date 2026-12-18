@@ -4,11 +4,13 @@ import { Audio } from './core/audio';
 import { assetUrl } from './core/assetUrl';
 import { loadAvatarAssets } from './entities/avatar';
 import {
+  type FotgModelKey,
   loadCoruscantBuildingTemplates,
   loadFotgAssets,
   preloadFotgCockpits,
   preloadFotgHangarAssets,
   setFotgBaseUrl,
+  setFotgUltraLowMode,
 } from './entities/fotgModels';
 import { loadCloneTrooperSource } from './entities/cloneTrooper';
 import { preloadTerrainPhotoTextures } from './world/terrainTextures';
@@ -37,6 +39,7 @@ import {
 import { alignmentLabel, getAlignmentState, isDialogueOpen } from './ui/dialogue';
 import {
   checkForUpdates,
+  formatDisplayVersion,
   getInstalledVersion,
   initInstalledVersion,
   isAndroidApp,
@@ -73,7 +76,7 @@ const status = document.getElementById('loading')!;
 const progFill = document.getElementById('progressFill')!;
 const progPct = document.getElementById('progressPct')!;
 const versionBadge = document.getElementById('versionBadge');
-if (versionBadge) versionBadge.textContent = `v${getInstalledVersion()}`;
+if (versionBadge) versionBadge.textContent = formatDisplayVersion(getInstalledVersion());
 
 const menuOverlay = document.getElementById('menuOverlay')!;
 const galaxyMapCanvas = document.getElementById('galaxyMapCanvas') as HTMLCanvasElement;
@@ -455,10 +458,10 @@ let loadingPromise: Promise<Game | null> | null = null;
 const isMobileDevice = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && innerWidth < 1024);
 const menuPreview3d = new MenuPreview3D(menuPreview3dCanvas, saPlanetStage, menuOverlay, isMobileDevice);
 const isTauriDesktopApp = Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__);
-let savedGfx: GraphicsMode = isMobileDevice ? 'mobile' : 'pc';
+let savedGfx: GraphicsMode = isMobileDevice ? 'ultra_low' : 'pc';
 try {
-  const g = localStorage.getItem('eo42_gfx_mode_v2');
-  if (g === 'mobile' || g === 'auto' || g === 'performance' || g === 'pc' || g === 'quality') savedGfx = g;
+  const g = localStorage.getItem('eo42_gfx_mode_v3');
+  if (g === 'ultra_low' || g === 'mobile' || g === 'auto' || g === 'performance' || g === 'pc' || g === 'quality') savedGfx = g;
 } catch {}
 
 let probedGpuInfo: { label: string; isIntegratedOrSoftware: boolean } | null = null;
@@ -2653,7 +2656,7 @@ const syncChangelogFocus = (idx = changelogFocusIdx, scroll = true) => {
 
 const renderChangelogView = () => {
   const entries = getGitChangelog();
-  changelogBuildVer.textContent = `Build v${getInstalledVersion()}`;
+  changelogBuildVer.textContent = `Build ${formatDisplayVersion(getInstalledVersion())}`;
   const latestEntry = entries[0];
   if (latestEntry) {
     const lp = getCommitProgress(latestEntry);
@@ -2934,14 +2937,16 @@ if (updateInstallBtn) {
 const showUpdatePrompt = (info: UpdateInfo) => {
   if (!isNativeInstallApp()) return;
   latestUpdate = info;
-  if (versionBadge) versionBadge.textContent = `v${info.currentVersion}`;
+  const dispCurrent = formatDisplayVersion(info.currentVersion);
+  const dispLatest = formatDisplayVersion(info.latestVersion);
+  if (versionBadge) versionBadge.textContent = dispCurrent;
   if (info.available && updateBanner && updateText) {
-    updateText.textContent = `Update v${info.latestVersion} available`;
+    updateText.textContent = `Update ${dispLatest} available`;
     if (updateSubText && !updateInProgress) {
       updateSubText.style.color = '';
       updateSubText.textContent = isDesktopApp()
-        ? `Installed v${info.currentVersion} - ready to update & restart`
-        : `Installed v${info.currentVersion} - ready for in-app update`;
+        ? `Installed ${dispCurrent} - ready to update & restart`
+        : `Installed ${dispCurrent} - ready for in-app update`;
     }
     if (updateInstallBtn && !updateInProgress) {
       updateInstallBtn.disabled = false;
@@ -2949,9 +2954,9 @@ const showUpdatePrompt = (info: UpdateInfo) => {
     }
     updateBanner.style.display = 'flex';
     if (btnUpdate && !updateInProgress) {
-      btnUpdate.innerHTML = `Install v${info.latestVersion} <span class="key">New</span>`;
+      btnUpdate.innerHTML = `Install ${dispLatest} <span class="key">New</span>`;
     }
-    game?.hud.toast(`Update v${info.latestVersion} available in Menu`, '#88dcff');
+    game?.hud.toast(`Update ${dispLatest} available in Menu`, '#88dcff');
     if (currentView === 'main') selectMenu(0);
   }
 };
@@ -2985,7 +2990,7 @@ onUpdateProgress((p) => {
       updateInstallBtn.textContent = 'Retry';
     }
     if (btnUpdate && latestUpdate?.available) {
-      btnUpdate.innerHTML = `Retry v${latestUpdate.latestVersion} <span class="key">Retry</span>`;
+      btnUpdate.innerHTML = `Retry ${formatDisplayVersion(latestUpdate.latestVersion)} <span class="key">Retry</span>`;
     }
     game?.hud.toast(p.message || 'Update failed', '#ff7878');
   }
@@ -3015,7 +3020,7 @@ const ensureNativeUpdaterBooted = () => {
     if (btnUpdate) btnUpdate.style.display = '';
     if (isDesktopApp() && btnQuitDesktop) btnQuitDesktop.style.display = 'flex';
     void initInstalledVersion().then((v) => {
-      if (versionBadge) versionBadge.textContent = `v${v}`;
+      if (versionBadge) versionBadge.textContent = formatDisplayVersion(v);
       syncMenuLabels();
     });
     runBackgroundUpdateCheck();
@@ -3116,15 +3121,17 @@ const syncMenuLabels = () => {
   const gfxMode = game ? game.graphicsMode : pendingOpts.graphicsMode;
   if (btnGraphics) {
     const gLabel =
-      gfxMode === 'mobile'
-        ? 'Mobile'
-        : gfxMode === 'performance'
-          ? 'Performance'
-          : gfxMode === 'pc'
-            ? 'PC High (4x MSAA)'
-            : gfxMode === 'quality'
-              ? 'Ultra (GTAO)'
-              : 'Auto';
+      gfxMode === 'ultra_low'
+        ? 'Ultra-Lite (Handy)'
+        : gfxMode === 'mobile'
+          ? 'Mobile'
+          : gfxMode === 'performance'
+            ? 'Performance'
+            : gfxMode === 'pc'
+              ? 'PC High (4x MSAA)'
+              : gfxMode === 'quality'
+                ? 'Ultra (GTAO)'
+                : 'Auto';
     btnGraphics.innerHTML = `Graphics <span class="key">${gLabel}</span>`;
   }
   const gpuInfoBadge = document.getElementById('gpuInfoBadge');
@@ -3193,7 +3200,7 @@ const syncMenuLabels = () => {
   }
 
   if (isNativeInstallApp() && btnUpdate && !latestUpdate?.available && !updateInProgress) {
-    btnUpdate.innerHTML = `Check for Updates <span class="key">v${getInstalledVersion()}</span>`;
+    btnUpdate.innerHTML = `Check for Updates <span class="key">${formatDisplayVersion(getInstalledVersion())}</span>`;
   }
 };
 
@@ -3489,25 +3496,27 @@ const navigateAssaultGrid = (dx: number, dy: number) => {
 
 const cycleOptionDir = (act: string, dir: number): boolean => {
   if (act === 'graphics') {
-    const order: GraphicsMode[] = ['mobile', 'performance', 'auto', 'pc', 'quality'];
+    const order: GraphicsMode[] = ['ultra_low', 'mobile', 'performance', 'auto', 'pc', 'quality'];
     const cur = game ? game.graphicsMode : pendingOpts.graphicsMode;
     const next = order[(order.indexOf(cur) + dir + order.length) % order.length];
     pendingOpts.graphicsMode = next;
     if (game) {
       game.setGraphicsMode(next);
       const label =
-        next === 'mobile'
-          ? 'Mobile (Rogue Squadron 3D Fast)'
-          : next === 'performance'
-            ? 'Performance (High FPS)'
-            : next === 'pc'
-              ? 'PC High (4x MSAA + 60+ FPS dGPU)'
-              : next === 'quality'
-                ? 'Ultra Quality (Photorealistic GTAO)'
-                : 'Auto (Adaptive FPS)';
+        next === 'ultra_low'
+          ? 'Ultra-Lite (Handy / Low-RAM)'
+          : next === 'mobile'
+            ? 'Mobile (Rogue Squadron 3D Fast)'
+            : next === 'performance'
+              ? 'Performance (High FPS)'
+              : next === 'pc'
+                ? 'PC High (4x MSAA + 60+ FPS dGPU)'
+                : next === 'quality'
+                  ? 'Ultra Quality (Photorealistic GTAO)'
+                  : 'Auto (Adaptive FPS)';
       game.hud.toast(`Graphics: ${label}`, '#88dcff');
     } else {
-      try { localStorage.setItem('eo42_gfx_mode_v2', next); } catch {}
+      try { localStorage.setItem('eo42_gfx_mode_v3', next); } catch {}
     }
     syncMenuLabels();
     return true;
@@ -4093,6 +4102,13 @@ async function ensureGame(): Promise<Game | null> {
       menuPreview3d.syncVisible();
       loadingScreen.style.display = 'block';
 
+      const ultraLowBoot = pendingOpts.graphicsMode === 'ultra_low';
+      const lowMemBoot = isMobileDevice || ultraLowBoot || pendingOpts.graphicsMode === 'mobile';
+      setFotgUltraLowMode(ultraLowBoot);
+      if (lowMemBoot) {
+        menuPreview3d.releaseGpuResources(isMobileDevice);
+      }
+
       setProgress(4, 'Loading animated character (CC0 glTF)...');
       await loadAvatarAssets(assetUrl('assets/ual/AnimationLibrary_Godot_Standard.gltf'), (r) => {
         setProgress(4 + r * 14, 'Loading animated character (CC0 glTF)...');
@@ -4100,12 +4116,19 @@ async function ensureGame(): Promise<Game | null> {
 
       setProgress(19, 'Loading Fate of the Galaxy PBR starfighters & capital fleet...');
       try {
-        await loadFotgAssets(assetUrl('assets/fotg/'), (r) => {
-          setProgress(19 + r * 9, 'Loading Fate of the Galaxy PBR starfighters & capital fleet...');
-        }, isMobileDevice);
-        setProgress(24, 'Loading Open-Galaxy 3D hangars, gantries & droids...');
-        await preloadFotgHangarAssets();
-        if (!isMobileDevice) {
+        await loadFotgAssets(
+          assetUrl('assets/fotg/'),
+          (r) => {
+            setProgress(19 + r * 9, 'Loading Fate of the Galaxy PBR starfighters & capital fleet...');
+          },
+          lowMemBoot,
+          lowMemBoot,
+        );
+        if (!lowMemBoot) {
+          setProgress(24, 'Loading Open-Galaxy 3D hangars, gantries & droids...');
+          await preloadFotgHangarAssets();
+        }
+        if (!isMobileDevice && !lowMemBoot) {
           setProgress(26, 'Preloading 3D starfighter cockpits & VR interiors...');
           await preloadFotgCockpits((r) => {
             setProgress(26 + r * 3, 'Preloading 3D starfighter cockpits & VR interiors...');
@@ -4123,16 +4146,18 @@ async function ensureGame(): Promise<Game | null> {
 
       setProgress(30, 'Loading photogrammetry terrain & Star Wars textures...');
       try {
-        await preloadTerrainPhotoTextures(assetUrl('assets/terrain/'), isMobileDevice);
+        await preloadTerrainPhotoTextures(assetUrl('assets/terrain/'), lowMemBoot, ultraLowBoot);
       } catch (e) {
         console.warn('Terrain texture load fallback:', e);
       }
 
       const g = await Game.create(gameCanvas, (p, lbl) => {
         setProgress(32 + Math.round((p / 100) * 34), lbl);
-      }, audio);
-      setProgress(67, 'Preloading Star Wars starfighter & weapon audio...');
-      await ((audio as unknown as { loadFotgSfx?: (base: string) => Promise<void> }).loadFotgSfx?.(assetUrl('assets/fotg/sfx/')).catch(() => {}) ?? Promise.resolve());
+      }, audio, lowMemBoot);
+      if (!ultraLowBoot) {
+        setProgress(67, 'Preloading Star Wars starfighter & weapon audio...');
+        await ((audio as unknown as { loadFotgSfx?: (base: string) => Promise<void> }).loadFotgSfx?.(assetUrl('assets/fotg/sfx/')).catch(() => {}) ?? Promise.resolve());
+      }
 
       // Apply any options configured in the menu prior to engine boot
       g.setGraphicsMode(pendingOpts.graphicsMode);
@@ -4155,7 +4180,6 @@ async function ensureGame(): Promise<Game | null> {
           return;
         }
         battleEndWipeBusy = true;
-        g.audio.battleEndFanfare(outcome);
         const hudEl = document.getElementById('hud');
         if (hudEl) {
           hudEl.style.transition = 'opacity 0.4s ease';
@@ -4773,6 +4797,7 @@ const launchWithBattlefrontZoom = async (
   setupLevel: (g: Game) => void,
   title = 'Deploying Mission',
   sub = 'Preparing Theater',
+  preloadHint?: { mapId?: string; extraFotgKeys?: readonly FotgModelKey[] },
 ) => {
   audio.init();
   menuOverlay.style.display = 'none';
@@ -4793,7 +4818,7 @@ const launchWithBattlefrontZoom = async (
 
   try {
     g.setPaused(true);
-    await g.prepareAndVerifyMission(() => setupLevel(g), setProgress);
+    await g.prepareAndVerifyMission(() => setupLevel(g), setProgress, preloadHint);
   } catch (err) {
     status.textContent = 'Mission setup failed: ' + ((err as Error)?.message ?? String(err));
     status.style.color = '#ff7878';
@@ -4828,6 +4853,9 @@ const launchAssault = () => {
         ? ' / 2P Splitscreen Versus'
         : '';
   setView('main');
+  const p2Hint = selectedAssaultSplit === 'coop' || selectedAssaultSplit === 'versus'
+    ? [selectedAssaultP2Ship as FotgModelKey]
+    : [];
   void launchWithBattlefrontZoom(
     selectedMap,
     (g) => {
@@ -4842,6 +4870,7 @@ const launchAssault = () => {
     },
     mapMeta.name,
     `Starship Battle / ${eraMeta.name}${splitTag}`,
+    { mapId: selectedMap, extraFotgKeys: [selectedShip as FotgModelKey, ...p2Hint] },
   );
 };
 
@@ -4856,6 +4885,7 @@ const launchNonnah = () => {
       },
       'Defection at Corellia',
       `Rogue Squadron / Coronet Bay / ${shipMeta?.name ?? 'Rebel Starfighter'}`,
+      { mapId: 'corellia', extraFotgKeys: [selectedNonnahShip as FotgModelKey] },
     );
     return;
   }
@@ -4867,6 +4897,7 @@ const launchNonnah = () => {
       },
       'Assault on Kile II',
       `Rogue Squadron / Kile II Canyons / ${shipMeta?.name ?? 'Rebel Starfighter'}`,
+      { mapId: 'kile2', extraFotgKeys: [selectedNonnahShip as FotgModelKey] },
     );
     return;
   }
@@ -4877,6 +4908,7 @@ const launchNonnah = () => {
     },
     'The Search for the Nonnah',
     `Rogue Squadron / Chorax / ${shipMeta?.name ?? 'Rebel Starfighter'}`,
+    { mapId: 'nonnah', extraFotgKeys: [selectedNonnahShip as FotgModelKey] },
   );
 };
 
@@ -4890,6 +4922,7 @@ const launchSullust = (skipHangar = false, initialCraft: ShipVariant = 'starfigh
     },
     'Raid on Sullust',
     skipHangar ? 'Rogue Squadron / Mission 14 / Incom T-65B X-Wing' : 'Rogue Squadron / Mission 14 / Rebel Hangar Bay',
+    { mapId: 'sullust', extraFotgKeys: [initialCraft as FotgModelKey] },
   );
 };
 
@@ -4903,6 +4936,7 @@ const launchJediStarfighter = () => {
     },
     'Geonosis: Hammer and Anvil',
     'Star Wars: Jedi Starfighter / Republic Hangar Bay',
+    { mapId: 'geonosis', extraFotgKeys: ['delta7', 'delta7b', 'eta2_yoda'] },
   );
 };
 
@@ -5026,6 +5060,7 @@ const launchPodrace = () => {
     },
     `${circuitMeta.planet}: ${circuitMeta.name}`,
     `${circuitMeta.subtitle} / ${podMeta.pilotName} (${podMeta.craftName})${splitSub}`,
+    { mapId: 'tatooine_podrace' },
   );
 };
 
@@ -5180,11 +5215,15 @@ const runAction = (act: string) => {
     const saved = EscapeOrderCampaign.getSavedCheckpoint();
     const dest: BattlefrontDestId =
       saved && saved.cp >= 9 ? 'monolith' : saved && saved.cp >= 5 ? 'tython' : 'escape_campaign';
+    const hint = dest === 'tython' || dest === 'monolith'
+      ? { mapId: 'tython', extraFotgKeys: ['eta2_mace'] as FotgModelKey[] }
+      : undefined;
     void launchWithBattlefrontZoom(
       dest,
       (g) => g.startCampaign(true),
       'Escape the Order',
       saved ? `Continuing Story Campaign / ${saved.stageTag}` : 'Story Campaign / Acts I - IV',
+      hint,
     );
     return;
   }
@@ -5212,6 +5251,7 @@ const runAction = (act: string) => {
       (g) => g.startCampaign(false, 5),
       'Escape the Order',
       'Story Campaign / Act III: Planet Tython',
+      { mapId: 'tython', extraFotgKeys: ['eta2_mace'] },
     );
     return;
   }
@@ -5221,6 +5261,7 @@ const runAction = (act: string) => {
       (g) => g.startTythonFreeRoam(),
       'Tython Free Roam',
       'Open World Sandbox / All Gear, Workbench & Rebel Fleet Unlocked',
+      { mapId: 'tython', extraFotgKeys: ['eta2_mace'] },
     );
     return;
   }
@@ -5230,6 +5271,7 @@ const runAction = (act: string) => {
       (g) => g.startCampaign(false, 10),
       'Escape the Order',
       'Story Campaign / Act IV: Tython Summit - The Shadow Master',
+      { mapId: 'tython', extraFotgKeys: ['eta2_mace'] },
     );
     return;
   }
@@ -5316,22 +5358,24 @@ const runAction = (act: string) => {
       const next = game.cycleGraphicsMode();
       pendingOpts.graphicsMode = next;
       const label =
-        next === 'mobile'
-          ? 'Mobile (Rogue Squadron 3D Fast)'
-          : next === 'performance'
-            ? 'Performance (High FPS)'
-            : next === 'pc'
-              ? 'PC High (4x MSAA + 60+ FPS dGPU)'
-              : next === 'quality'
-                ? 'Ultra Quality (Photorealistic GTAO)'
-                : 'Auto (Adaptive FPS)';
+        next === 'ultra_low'
+          ? 'Ultra-Lite (Handy / Low-RAM)'
+          : next === 'mobile'
+            ? 'Mobile (Rogue Squadron 3D Fast)'
+            : next === 'performance'
+              ? 'Performance (High FPS)'
+              : next === 'pc'
+                ? 'PC High (4x MSAA + 60+ FPS dGPU)'
+                : next === 'quality'
+                  ? 'Ultra Quality (Photorealistic GTAO)'
+                  : 'Auto (Adaptive FPS)';
       game.hud.toast(`Graphics: ${label}`, '#88dcff');
     } else {
-      const order: GraphicsMode[] = ['mobile', 'performance', 'auto', 'pc', 'quality'];
+      const order: GraphicsMode[] = ['ultra_low', 'mobile', 'performance', 'auto', 'pc', 'quality'];
       const cur = pendingOpts.graphicsMode;
       const next: GraphicsMode = order[(order.indexOf(cur) + 1) % order.length];
       pendingOpts.graphicsMode = next;
-      try { localStorage.setItem('eo42_gfx_mode_v2', next); } catch {}
+      try { localStorage.setItem('eo42_gfx_mode_v3', next); } catch {}
     }
     syncMenuLabels();
     return;
@@ -5406,7 +5450,7 @@ const runAction = (act: string) => {
         if (updateSubText && updateBanner && updateBanner.style.display !== 'none') {
           updateBanner.style.display = 'none';
         }
-        game?.hud.toast(`Escape the Order v${info.currentVersion} is up to date`, '#70ffaa');
+        game?.hud.toast(`Escape the Order ${formatDisplayVersion(info.currentVersion)} is up to date`, '#70ffaa');
         syncMenuLabels();
       }
     });

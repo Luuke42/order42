@@ -4,7 +4,12 @@ import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { Avatar } from './avatar';
 import { assetUrl } from '../core/assetUrl';
 import { clamp, smoothstep } from '../core/math';
-import { protectCustomShaderObject } from './fotgModels';
+import {
+  isFotgUltraLowMode,
+  protectCustomShaderObject,
+  runSerializedMobile,
+  stripSecondaryPbrMapsOnMobile,
+} from './fotgModels';
 import { aimBoneBodyDir, applyBoneBodyEuler, solveArmBodyIK } from './autoRig';
 
 export type CloneGuardVariant = 'clone_p2' | 'clone_p1';
@@ -26,7 +31,7 @@ const sourcePending: Partial<Record<CloneGuardVariant, Promise<CloneSource | nul
 
 function downscaleTexIfMobile(tex: THREE.Texture | null | undefined, maxDim: number): void {
   if (!tex || !tex.image) return;
-  const img = tex.image as { width?: number; height?: number };
+  const img = tex.image as { width?: number; height?: number; close?: () => void };
   const w = img.width ?? 0;
   const h = img.height ?? 0;
   if (w <= maxDim && h <= maxDim) return;
@@ -41,6 +46,9 @@ function downscaleTexIfMobile(tex: THREE.Texture | null | undefined, maxDim: num
   if (!ctx) return;
   try {
     ctx.drawImage(tex.image as CanvasImageSource, 0, 0, nw, nh);
+    if (typeof img.close === 'function') {
+      try { img.close(); } catch {}
+    }
     tex.image = c;
     tex.needsUpdate = true;
   } catch {
@@ -55,46 +63,53 @@ export async function loadCloneTrooperSource(
   const cached = sourceCache[variant];
   if (cached) return cached;
 
+  const ultraLow = isFotgUltraLowMode();
+  const lowMem = isMobile || ultraLow;
   let pending = sourcePending[variant];
   if (!pending) {
     const loader = new GLTFLoader();
-    pending = loader
-      // Resolve through assetUrl() at load time so window.__ASSET_BASE__ (GitHub Pages ./public/)
-      // is always honored (fixes the hardcoded './assets/...' 404).
-      .loadAsync(assetUrl(CLONE_FILES[variant]))
-      .then((gltf) => {
-        const scene = gltf.scene;
-        scene.traverse((obj) => {
-          const sm = obj as THREE.SkinnedMesh;
-          if ((obj as THREE.Mesh).isMesh) {
-            obj.castShadow = !isMobile;
-            obj.receiveShadow = true;
-            if (sm.isSkinnedMesh) {
-              sm.frustumCulled = false;
-            }
-            const mats = Array.isArray(sm.material) ? sm.material : [sm.material];
-            for (const mat of mats) {
-              if (mat && (mat as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
-                const std = mat as THREE.MeshStandardMaterial;
-                if (isMobile) {
-                  downscaleTexIfMobile(std.map, 512);
-                  downscaleTexIfMobile(std.normalMap, 256);
-                  downscaleTexIfMobile(std.roughnessMap, 256);
-                  downscaleTexIfMobile(std.metalnessMap, 256);
-                } else {
-                  for (const t of [std.map, std.normalMap, std.roughnessMap, std.metalnessMap]) {
-                    if (t) {
-                      t.anisotropy = 8;
-                      t.needsUpdate = true;
+    pending = runSerializedMobile(lowMem, () =>
+      loader
+        // Resolve through assetUrl() at load time so window.__ASSET_BASE__ (GitHub Pages ./public/)
+        // is always honored (fixes the hardcoded './assets/...' 404).
+        .loadAsync(assetUrl(CLONE_FILES[variant]))
+        .then((gltf) => {
+          const scene = gltf.scene;
+          scene.traverse((obj) => {
+            const sm = obj as THREE.SkinnedMesh;
+            if ((obj as THREE.Mesh).isMesh) {
+              obj.castShadow = !lowMem;
+              obj.receiveShadow = true;
+              if (sm.isSkinnedMesh) {
+                sm.frustumCulled = false;
+              }
+              const mats = Array.isArray(sm.material) ? sm.material : [sm.material];
+              for (const mat of mats) {
+                if (mat && (mat as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
+                  const std = mat as THREE.MeshStandardMaterial;
+                  if (ultraLow) {
+                    downscaleTexIfMobile(std.map, 256);
+                    downscaleTexIfMobile(std.emissiveMap, 128);
+                    stripSecondaryPbrMapsOnMobile(std, true);
+                  } else if (lowMem) {
+                    downscaleTexIfMobile(std.map, 512);
+                    downscaleTexIfMobile(std.normalMap, 256);
+                    downscaleTexIfMobile(std.emissiveMap, 256);
+                    stripSecondaryPbrMapsOnMobile(std, false);
+                  } else {
+                    for (const t of [std.map, std.normalMap, std.roughnessMap, std.metalnessMap]) {
+                      if (t) {
+                        t.anisotropy = 8;
+                        t.needsUpdate = true;
+                      }
                     }
                   }
+                  std.envMapIntensity = 1.25;
+                  std.needsUpdate = true;
                 }
-                std.envMapIntensity = 1.25;
-                std.needsUpdate = true;
               }
             }
-          }
-        });
+          });
 
         scene.updateMatrixWorld(true);
         // Measure true humanoid height & ground plane directly from the rigged skeleton bones
@@ -159,7 +174,8 @@ export async function loadCloneTrooperSource(
       .catch((e) => {
         console.warn(`Clone Trooper GLB load fallback (${variant}):`, e);
         return null;
-      });
+      }),
+    );
     sourcePending[variant] = pending;
   }
   return pending;
@@ -483,13 +499,19 @@ export class CloneTrooperSkin {
     this.group.updateMatrixWorld(true);
     this.group.getWorldQuaternion(_qBody);
 
-    // 1. Pelvis / Hips orientation + subtle vertical stride bounce from av.hips
+    // 1. Pelvis / Hips orientation + full 3D center-of-mass transfer from av.hips
     if (this.hips) {
       av.hips.getWorldPosition(_vA);
-      // Convert av.hips position into av.body local Y to track walk bounce / crouch cleanly
-      const localHipsY = _vB.copy(_vA).applyMatrix4(_mBasis.copy(av.body.matrixWorld).invert()).y;
-      const dyBody = Math.max(-0.55, Math.min(0.28, localHipsY - this.hipsRestBodyY));
+      // Convert av.hips position into av.body local space to track walk bounce, crouch & lunge weight cleanly
+      const localHips = _vB.copy(_vA).applyMatrix4(_mBasis.copy(av.body.matrixWorld).invert());
+      const avStandingHipY = 0.94;
+      const scaleH = this.hipsRestBodyY / avStandingHipY;
+      const dxBody = Math.max(-0.22, Math.min(0.22, localHips.x * scaleH));
+      const dyBody = Math.max(-0.55, Math.min(0.28, (localHips.y - avStandingHipY) * scaleH));
+      const dzBody = Math.max(-0.26, Math.min(0.26, localHips.z * scaleH));
+      this.hips.position.x = this.hipsRestLocalPos.x + dxBody / this.hipsParentWorldScale;
       this.hips.position.y = this.hipsRestLocalPos.y + dyBody / this.hipsParentWorldScale;
+      this.hips.position.z = this.hipsRestLocalPos.z + dzBody / this.hipsParentWorldScale;
 
       av.spine[0].getWorldPosition(_vB);
       _vUp.subVectors(_vB, _vA);
@@ -611,12 +633,12 @@ export class CloneTrooperSkin {
     this.group.updateMatrixWorld(true);
     this.group.getWorldQuaternion(_qBody);
 
-    const breathPhase = Math.sin(time * 2.15);
-    const breath2 = Math.sin(time * 2.15 - 0.55);
-    const breathe = breathPhase * 0.025;
-    const weightShift = Math.sin(time * 0.82);
-    const scanYaw = actionActive ? Math.sin(time * 1.85) * 0.26 : Math.sin(time * 0.82) * 0.17;
-    const scanPitch = actionActive ? -0.04 + Math.sin(time * 2.4) * 0.045 : Math.sin(time * 1.15) * 0.038;
+    const breathPhase = Math.sin(time * 1.25);
+    const breath2 = Math.sin(time * 1.25 - 0.55);
+    const breathe = breathPhase * 0.020;
+    const weightShift = Math.sin(time * 0.46);
+    const scanYaw = actionActive ? Math.sin(time * 0.95) * 0.22 : Math.sin(time * 0.48) * 0.14;
+    const scanPitch = actionActive ? -0.04 + Math.sin(time * 1.15) * 0.036 : Math.sin(time * 0.62) * 0.030;
 
     if (this.hips) {
       const drop = actionActive ? 0.045 : 0.008;
@@ -657,7 +679,7 @@ export class CloneTrooperSkin {
       setBoneWorldQuat(this.footR, _qTarget);
     }
 
-    const sway = Math.sin(time * 2.15) * 0.028;
+    const sway = Math.sin(time * 1.25) * 0.022;
 
     if (actionActive) {
       // Combat alert shouldered DC-15S stance (pistol grip at right chest/shoulder, left hand on forward shroud)

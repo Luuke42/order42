@@ -50,15 +50,15 @@ export const STANCES: Stance[] = [
     counterDesc: 'Single-Blade Duelists',
     color: '#e8c468',
     hex: 0xe8c468,
-    dur: 0.33,
+    dur: 0.44,
     dmg: 34,
     chain: 5,
     heavyChain: 5,
-    recover: 0.13,
-    moveMul: 0.88,
+    recover: 0.20,
+    moveMul: 0.72,
     staggerDmg: 26,
     heavyStaggerDmg: 42,
-    lunge: 5.4,
+    lunge: 4.1,
     twoHanded: true,
     swingPitch: 1.00,
   },
@@ -72,15 +72,15 @@ export const STANCES: Stance[] = [
     counterDesc: 'Single Blasters & Scouts',
     color: '#56d8ff',
     hex: 0x56d8ff,
-    dur: 0.22,
+    dur: 0.31,
     dmg: 24,
     chain: 5,
     heavyChain: 5,
-    recover: 0.09,
-    moveMul: 0.96,
+    recover: 0.14,
+    moveMul: 0.84,
     staggerDmg: 22,
     heavyStaggerDmg: 34,
-    lunge: 5.2,
+    lunge: 3.9,
     twoHanded: false,
     swingPitch: 1.26,
   },
@@ -94,15 +94,15 @@ export const STANCES: Stance[] = [
     counterDesc: 'Blaster Swarms & B1 Droids',
     color: '#66f0a8',
     hex: 0x66f0a8,
-    dur: 0.34,
+    dur: 0.46,
     dmg: 30,
     chain: 5,
     heavyChain: 5,
-    recover: 0.13,
-    moveMul: 0.90,
+    recover: 0.21,
+    moveMul: 0.74,
     staggerDmg: 28,
     heavyStaggerDmg: 46,
-    lunge: 5.8,
+    lunge: 4.2,
     twoHanded: true,
     swingPitch: 1.12,
   },
@@ -116,15 +116,15 @@ export const STANCES: Stance[] = [
     counterDesc: 'Heavy Armor, AT-ST & 2-Blade',
     color: '#c870ff',
     hex: 0xc870ff,
-    dur: 0.50,
+    dur: 0.64,
     dmg: 62,
     chain: 5,
     heavyChain: 5,
-    recover: 0.19,
-    moveMul: 0.78,
+    recover: 0.28,
+    moveMul: 0.58,
     staggerDmg: 44,
     heavyStaggerDmg: 72,
-    lunge: 6.2,
+    lunge: 4.6,
     twoHanded: true,
     swingPitch: 0.76,
     isVaapad: true,
@@ -941,44 +941,112 @@ const SPRINT_SINGLE = { hilt: new THREE.Vector3(-0.34, 0.90, -0.14), dir: new TH
 const SPRINT_STAFF = { hilt: new THREE.Vector3(-0.36, 1.12, -0.06), dir: new THREE.Vector3(-0.28, 0.10, -0.95).normalize() };
 
 /** Crisp katana curve: coiled windup (0..0.22), explosive strike (0.22..0.70), planted Zanshin settle (0.70..1). */
+interface MartialProfile {
+  hipProg: number;
+  chestProg: number;
+  bladeProg: number;
+  drop: number;
+  lunge: number;
+  spineRoll: number;
+  leanFwd: number;
+  active: boolean;
+}
+
+const _martialProf: MartialProfile = {
+  hipProg: 0,
+  chestProg: 0,
+  bladeProg: 0,
+  drop: 0,
+  lunge: 0,
+  spineRoll: 0,
+  leanFwd: 0,
+  active: false,
+};
+
+function swingPhaseScalar(t01: number, windEnd: number, strikeEnd: number, coilDepth: number, overshoot: number): number {
+  const p = Math.max(0, Math.min(1, t01));
+  if (p < windEnd) {
+    const u = p / windEnd;
+    const ease = 1 - Math.pow(1 - u, 2.2);
+    return -coilDepth * ease;
+  }
+  if (p < strikeEnd) {
+    const u = (p - windEnd) / (strikeEnd - windEnd);
+    const snap = 1 - Math.pow(1 - u, 2.65);
+    return -coilDepth * (1 - snap) + (1 + overshoot) * snap;
+  }
+  const u = (p - strikeEnd) / Math.max(0.001, 1 - strikeEnd);
+  const settle = u * u * (3 - 2 * u);
+  return 1 + overshoot * (1 - settle);
+}
+
+/**
+ * Ghost of Tsushima kinetic-chain sampler (zero heap allocation):
+ * 1) Coiled anticipation (weight settles onto rear foot, knees load)
+ * 2) Front-loaded whip (hips lead -> chest follows -> blade snaps)
+ * 3) Planted Zanshin hold & damped absorb
+ */
+function martialSwingProfile(p: number, isHeavy: boolean, isStaff: boolean): MartialProfile {
+  const pp = Math.max(0, Math.min(1, p));
+  const windEnd = isHeavy ? 0.32 : isStaff ? 0.20 : 0.24;
+  const strikeEnd = isHeavy ? 0.62 : isStaff ? 0.60 : 0.58;
+  const coil = isHeavy ? 0.34 : isStaff ? 0.16 : 0.24;
+
+  // Hips initiate ~18% earlier than chest and ~28% earlier than blade
+  _martialProf.hipProg = swingPhaseScalar(pp, windEnd * 0.80, strikeEnd * 0.86, coil * 0.85, 0.04);
+  _martialProf.chestProg = swingPhaseScalar(pp, windEnd * 0.92, strikeEnd * 0.94, coil * 0.95, 0.06);
+  _martialProf.bladeProg = swingPhaseScalar(pp, windEnd, strikeEnd, coil, isHeavy ? 0.09 : 0.07);
+
+  if (pp < windEnd) {
+    const u = pp / windEnd;
+    _martialProf.drop = 0.45 * Math.sin(u * Math.PI * 0.5);
+    _martialProf.lunge = 0;
+    _martialProf.leanFwd = -0.36 * u;
+  } else if (pp < strikeEnd) {
+    const u = (pp - windEnd) / (strikeEnd - windEnd);
+    const s = 1 - Math.pow(1 - u, 2.3);
+    _martialProf.drop = 0.45 + 0.55 * s;
+    _martialProf.lunge = s;
+    _martialProf.leanFwd = -0.36 * (1 - s) + s;
+  } else {
+    const u = (pp - strikeEnd) / Math.max(0.001, 1 - strikeEnd);
+    const hold = 1 - u * u;
+    _martialProf.drop = hold;
+    _martialProf.lunge = Math.max(0, 1 - u * 1.12);
+    _martialProf.leanFwd = 1 - u * 0.92;
+  }
+  _martialProf.spineRoll = Math.sin(Math.max(0, Math.min(1, (_martialProf.chestProg + coil) / (1 + coil))) * Math.PI);
+  _martialProf.active = isHeavy
+    ? (pp > 0.30 && pp < 0.66)
+    : isStaff
+      ? (pp > 0.18 && pp < 0.64)
+      : (pp > 0.22 && pp < 0.60);
+  return _martialProf;
+}
+
 function swingCurve(p: number): number {
-  if (p < 0.22) {
-    const t = p / 0.22;
-    return -0.22 * Math.sin(t * Math.PI);
-  }
-  if (p < 0.70) {
-    const t = (p - 0.22) / 0.48;
-    return t * t * (3 - 2 * t) * 1.06;
-  }
-  const t = (p - 0.70) / 0.30;
-  return 1.06 - 0.06 * (t * t * (3 - 2 * t));
+  return swingPhaseScalar(p, 0.24, 0.58, 0.24, 0.07);
 }
 
-/** Weighty Heavy Stagger-Breaker curve: deep telegraphed windup (0..0.32), blistering arc (0.32..0.74), Zanshin settle. */
+/** Weighty Heavy Stagger-Breaker curve: deep telegraphed windup (0..0.32), blistering arc (0.32..0.62), Zanshin settle. */
 function heavySwingCurve(p: number): number {
-  if (p < 0.32) {
-    const t = p / 0.32;
-    return -0.32 * Math.sin(t * Math.PI * 0.86);
-  }
-  if (p < 0.74) {
-    const t = (p - 0.32) / 0.42;
-    const s = t * t * (3 - 2 * t);
-    return -0.15 * (1 - s) + 1.08 * s;
-  }
-  const t = (p - 0.74) / 0.26;
-  return 1.08 - 0.08 * (t * t * (3 - 2 * t));
+  return swingPhaseScalar(p, 0.32, 0.62, 0.34, 0.09);
 }
 
-/** Smooth, rhythmic quintic S-curve for Dual-Blade Staff & Whirlwinds. */
+/** Smooth, weighted S-curve for Dual-Blade Staff & Whirlwinds with grounded settle. */
 function staffCurve(p: number): number {
-  const s = Math.max(0, Math.min(1, p));
-  return s * s * s * (s * (s * 6 - 15) + 10);
+  return swingPhaseScalar(p, 0.20, 0.60, 0.14, 0.05);
 }
 
 export interface PoseResult {
   active: boolean;
   twistYaw: number;
   twistPitch: number;
+  hipYaw?: number;
+  chestYaw?: number;
+  spineRoll?: number;
+  headCounterYaw?: number;
+  leadFoot?: 'L' | 'R' | null;
   bodyDip: number;
   bodyLeanX: number;
   bodyLeanZ: number;
@@ -1004,28 +1072,40 @@ export function bladePose(
 
   if (swing) {
     const p = Math.min(1, swing.t / swing.dur);
-    const bell = Math.sin(p * Math.PI);
-    const dip = (swing.bodyDip ?? 0.12) * bell;
-    const leanX = (swing.bodyLeanX ?? 0) * bell;
-    const leanZ = (swing.bodyLeanZ ?? 0.16) * bell;
-    const lungeStride = (swing.lungeStride ?? 0) * bell;
+    const isHeavy = swing.kind === 'heavy' || swing.weight === 'heavy';
+    const mp = martialSwingProfile(p, isHeavy, staffMode);
+    const drop = mp.drop;
+    const dip = (swing.bodyDip ?? 0.16) * (0.45 + 0.55 * drop);
+    const leanX = (swing.bodyLeanX ?? 0) * drop;
+    const leanZ = (swing.bodyLeanZ ?? 0.18) * mp.leanFwd;
+    const lungeStride = Math.max(0, (swing.lungeStride ?? 0.45) * mp.lunge);
+    const swingDirSign = swing.u.x >= 0 ? 1 : -1;
+    const leadFoot: 'L' | 'R' = swing.chain % 2 === 0 ? 'L' : 'R';
 
     // ---- Ghost of Tsushima Heavenly Strike (Lightning Iaido Dash-Slash!) ----
     if (swing.kind === 'heavenly_strike' || swing.arc === 'iaido_dash') {
-      const c = p < 0.18 ? -(p / 0.18) * 0.26 : p < 0.56 ? Math.pow((p - 0.18) / 0.38, 0.75) * 1.12 : 1.12 - ((p - 0.56) / 0.44) * 0.12;
+      const imp = martialSwingProfile(p, false, false);
+      const c = imp.bladeProg;
       const s = -2.25 + c * 4.35;
       _vAxis.set(0.92, -0.36, 0.14).normalize();
       dir.set(0.06, 0.04, 0.99).normalize().multiplyScalar(Math.cos(s)).addScaledVector(_vAxis, Math.sin(s)).normalize();
-      hilt.set(-0.10 + c * 0.16, 0.98 + 0.14 * Math.sin(p * Math.PI), 0.36 + 0.40 * bell).addScaledVector(dir, 0.42);
+      hilt.set(-0.10 + c * 0.16, 0.98 + 0.12 * imp.drop, 0.36 + 0.38 * imp.lunge).addScaledVector(dir, 0.42);
+      const hipYaw = 0.42 - imp.hipProg * 0.92;
+      const chestYaw = 0.36 - imp.chestProg * 0.80;
       return {
-        active: p > 0.16 && p < 0.72,
-        twistYaw: 0.75 - c * 1.65,
-        twistPitch: 0.30 * bell,
-        bodyDip: 0.30 * bell,
-        bodyLeanX: -0.18 * bell,
-        bodyLeanZ: 0.42 * bell,
+        active: p > 0.20 && p < 0.62,
+        twistYaw: hipYaw + chestYaw,
+        twistPitch: 0.28 * imp.leanFwd,
+        hipYaw,
+        chestYaw,
+        spineRoll: -0.22 * imp.spineRoll,
+        headCounterYaw: -(hipYaw + chestYaw) * 0.72,
+        leadFoot: 'R',
+        bodyDip: 0.30 * imp.drop,
+        bodyLeanX: -0.18 * imp.drop,
+        bodyLeanZ: 0.42 * imp.leanFwd,
         bodySpinYaw: 0,
-        lungeStride: Math.min(1, bell * 1.25),
+        lungeStride: Math.min(1, imp.lunge * 1.15),
         twoHandOverride: p < 0.62,
       };
     }
@@ -1033,20 +1113,28 @@ export function bladePose(
     // ---- Perfect Parry Riposte & Perfect Dodge Sidestep Counter ----
     if (swing.kind === 'riposte' || swing.kind === 'dodge_counter') {
       const isDodge = swing.kind === 'dodge_counter';
-      const c = swingCurve(p);
+      const c = mp.bladeProg;
       const s = (isDodge ? -2.0 : -1.85) + c * 3.95;
       _vAxis.set(isDodge ? -0.88 : 0.82, isDodge ? 0.42 : -0.56, 0.12).normalize();
       dir.copy(F).multiplyScalar(Math.cos(s)).addScaledVector(_vAxis, Math.sin(s)).normalize();
       hilt.copy(CHEST).addScaledVector(dir, 0.48).add(_off.set(isDodge ? 0.10 : -0.06, -0.06, 0.32));
+      const sign = isDodge ? 1 : -1;
+      const hipYaw = sign * (-0.36 + impYaw(mp.hipProg) * 0.78);
+      const chestYaw = sign * (-0.34 + impYaw(mp.chestProg) * 0.72);
       return {
-        active: p > 0.14 && p < 0.78,
-        twistYaw: (isDodge ? -0.68 : 0.68) + (isDodge ? 1.45 : -1.45) * c,
-        twistPitch: 0.24 * bell,
-        bodyDip: 0.24 * bell,
-        bodyLeanX: (isDodge ? -0.18 : 0.14) * bell,
-        bodyLeanZ: 0.36 * bell,
+        active: p > 0.18 && p < 0.64,
+        twistYaw: hipYaw + chestYaw,
+        twistPitch: 0.24 * mp.leanFwd,
+        hipYaw,
+        chestYaw,
+        spineRoll: sign * 0.18 * mp.spineRoll,
+        headCounterYaw: -(hipYaw + chestYaw) * 0.68,
+        leadFoot: isDodge ? 'L' : 'R',
+        bodyDip: 0.24 * drop,
+        bodyLeanX: (isDodge ? -0.18 : 0.14) * drop,
+        bodyLeanZ: 0.36 * mp.leanFwd,
         bodySpinYaw: 0,
-        lungeStride: 0.95 * bell,
+        lungeStride: 0.95 * mp.lunge,
         twoHandOverride: true,
       };
     }
@@ -1056,66 +1144,86 @@ export function bladePose(
       const a = -Math.PI * 0.55 + sp * Math.PI * 2.15;
       dir.set(Math.sin(a), -0.02, Math.cos(a)).normalize();
       hilt.set(0, 1.16, 0.08).addScaledVector(dir, 0.48);
+      const hipYaw = Math.sin(sp * Math.PI * 2) * 0.28;
+      const chestYaw = Math.sin(sp * Math.PI * 2) * 0.34;
       return {
-        active: p > 0.10 && p < 0.92,
-        twistYaw: Math.sin(sp * Math.PI * 2) * 0.60,
+        active: p > 0.14 && p < 0.76,
+        twistYaw: hipYaw + chestYaw,
         twistPitch: 0.15,
-        bodyDip: 0.16 * bell,
+        hipYaw,
+        chestYaw,
+        headCounterYaw: -(hipYaw + chestYaw) * 0.5,
+        leadFoot,
+        bodyDip: 0.16 * drop,
         bodyLeanX: 0,
-        bodyLeanZ: 0.16 * bell,
+        bodyLeanZ: 0.16 * mp.leanFwd,
         bodySpinYaw: sp * Math.PI * 2,
       };
     }
 
     if (swing.kind === 'dfa') {
-      const s = -2.05 + Math.min(1, p * 1.65) * 3.45;
+      const s = -2.05 + Math.min(1, p * 1.55) * 3.45;
       dir.copy(F).multiplyScalar(Math.cos(s)).addScaledVector(swing.u, Math.sin(s)).normalize();
       hilt.copy(CHEST).addScaledVector(dir, 0.48).add(_off.set(0, 0.08, 0.22));
       return {
         active: p > 0.18,
         twistYaw: 0,
         twistPitch: -0.25 + p * 0.85,
-        bodyDip: -0.14 * bell,
+        hipYaw: 0,
+        chestYaw: 0,
+        leadFoot: 'R',
+        bodyDip: -0.14 * drop,
         bodyLeanX: 0,
-        bodyLeanZ: 0.34 * bell,
+        bodyLeanZ: 0.34 * mp.leanFwd,
         bodySpinYaw: 0,
       };
     }
 
     if (swing.kind === 'dash_strike') {
-      const c = swingCurve(p);
+      const c = mp.bladeProg;
       const s = -1.65 + c * 3.35;
       _vAxis.set(0.76, -0.58, 0.28).normalize();
       dir.set(0.08, 0.04, 0.99).normalize().multiplyScalar(Math.cos(s)).addScaledVector(_vAxis, Math.sin(s)).normalize();
-      hilt.set(-0.08, 1.04, 0.34 + 0.38 * bell).addScaledVector(dir, 0.38);
+      hilt.set(-0.08, 1.04, 0.34 + 0.38 * mp.lunge).addScaledVector(dir, 0.38);
+      const hipYaw = 0.28 - mp.hipProg * 0.64;
+      const chestYaw = 0.26 - mp.chestProg * 0.58;
       return {
-        active: p > 0.14 && p < 0.84,
-        twistYaw: 0.55 - c * 1.25,
-        twistPitch: 0.26 * bell,
-        bodyDip: 0.24 * bell,
-        bodyLeanX: -0.12 * bell,
-        bodyLeanZ: 0.36 * bell,
+        active: p > 0.18 && p < 0.66,
+        twistYaw: hipYaw + chestYaw,
+        twistPitch: 0.26 * mp.leanFwd,
+        hipYaw,
+        chestYaw,
+        spineRoll: -0.18 * mp.spineRoll,
+        headCounterYaw: -(hipYaw + chestYaw) * 0.70,
+        leadFoot: 'R',
+        bodyDip: 0.24 * drop,
+        bodyLeanX: -0.12 * drop,
+        bodyLeanZ: 0.36 * mp.leanFwd,
         bodySpinYaw: 0,
-        lungeStride: 0.90 * bell,
+        lungeStride: 0.90 * mp.lunge,
       };
     }
 
-    const isHeavy = swing.kind === 'heavy' || swing.weight === 'heavy';
-    const actStart = isHeavy ? 0.30 : 0.18;
-    const actEnd = isHeavy ? 0.78 : 0.80;
+    const actStart = isHeavy ? 0.30 : 0.20;
+    const actEnd = isHeavy ? 0.66 : 0.64;
     const arc = swing.arc ?? 'slash';
 
     // ---- Wind Stance Typhoon Kick (dramatic high side-kick leg extension + wide counter-sweep!) ----
     if (arc === 'kick_cleave') {
-      const kickBell = p < 0.22 ? p / 0.22 : p < 0.68 ? 1.0 : Math.max(0, 1 - (p - 0.68) / 0.32);
-      const c = heavySwingCurve(p);
-      // Keep hilt pulled cleanly back-left as right leg snaps forward in an acrobatic samurai kick
+      const kickBell = p < 0.26 ? p / 0.26 : p < 0.64 ? 1.0 : Math.max(0, 1 - (p - 0.64) / 0.36);
+      const c = mp.bladeProg;
       hilt.set(0.24 - c * 0.18, 1.18 + 0.08 * kickBell, 0.22 + 0.14 * kickBell);
       dir.set(-0.48 - 0.35 * c, 0.56, -0.58 + 0.45 * c).normalize();
+      const hipYaw = 0.26 - kickBell * 0.44;
+      const chestYaw = 0.18 - kickBell * 0.34;
       return {
-        active: p > 0.24 && p < 0.72,
-        twistYaw: 0.42 - kickBell * 0.78,
+        active: p > 0.26 && p < 0.66,
+        twistYaw: hipYaw + chestYaw,
         twistPitch: -0.16 * kickBell,
+        hipYaw,
+        chestYaw,
+        spineRoll: 0.22 * kickBell,
+        headCounterYaw: -(hipYaw + chestYaw) * 0.75,
         bodyDip: 0.06 * kickBell,
         bodyLeanX: 0.26 * kickBell,
         bodyLeanZ: -0.14 * kickBell,
@@ -1128,7 +1236,7 @@ export function bladePose(
 
     // ---- Dual-Blade Staff overlay (works across ALL 4 Ghost of Tsushima stances!) ----
     if (staffMode) {
-      const c = isHeavy ? heavySwingCurve(p) : staffCurve(p);
+      const c = mp.bladeProg;
       const rotDir = swing.chain % 2 === 0 ? 1 : -1;
       const sweep = arc === 'whirlwind' ? Math.PI * 1.72 : arc === 'flurry' ? Math.PI * 1.48 : arc === 'overhead' ? Math.PI * 1.25 : Math.PI * 1.35;
       const startA = arc === 'overhead' ? -Math.PI * 0.62 : -Math.PI * 0.58;
@@ -1144,40 +1252,54 @@ export function bladePose(
       }
 
       const yHilt = arc === 'lowsweep' ? 0.96 : arc === 'overhead' ? 1.32 : 1.18;
-      const zReach = arc === 'thrust' ? 0.50 + 0.38 * bell : 0.46 + 0.12 * bell;
+      const zReach = arc === 'thrust' ? 0.50 + 0.38 * mp.lunge : 0.46 + 0.12 * mp.lunge;
       hilt.set(-0.04 + Math.sin(a) * 0.18, yHilt + Math.sin(c * Math.PI) * (arc === 'overhead' ? 0.14 : -0.03), zReach);
 
       const spinYaw = ((arc === 'whirlwind' || (isHeavy && arc === 'lowsweep')) && swing.bodySpinDir) ? swing.bodySpinDir * staffCurve(p) * Math.PI * 2 : 0;
+      const hipYaw = -rotDir * (mp.hipProg - 0.5) * 0.52;
+      const chestYaw = -rotDir * (mp.chestProg - 0.5) * 0.54;
       return {
-        active: p > actStart && p < Math.max(actEnd, 0.86),
-        twistYaw: -rotDir * (c - 0.5) * 1.02,
-        twistPitch: 0.12 + (arc === 'lowsweep' ? 0.16 : 0) * bell,
+        active: p > actStart && p < actEnd,
+        twistYaw: hipYaw + chestYaw,
+        twistPitch: 0.12 + (arc === 'lowsweep' ? 0.16 : 0) * drop,
+        hipYaw,
+        chestYaw,
+        spineRoll: rotDir * 0.16 * mp.spineRoll,
+        headCounterYaw: -(hipYaw + chestYaw) * 0.65,
+        leadFoot,
         bodyDip: dip,
         bodyLeanX: leanX,
         bodyLeanZ: leanZ,
         bodySpinYaw: spinYaw,
         kickSide: swing.kickSide ?? null,
-        kickAmt: swing.kickSide ? bell * 0.85 : 0,
+        kickAmt: swing.kickSide ? drop * 0.85 : 0,
         lungeStride,
         twoHandOverride: true,
       };
     }
 
     // ---- Single-Blade Ghost of Tsushima Stance Arcs ----
-    const c = isHeavy ? heavySwingCurve(p) : swingCurve(p);
+    const c = mp.bladeProg;
 
     if (arc === 'thrust') {
       // Stone Stance Makashi Piercing Thrust: coiled waist pullback -> blinding straight lunge stab!
-      const thrustBell = p < 0.22 ? -(p / 0.22) * 0.26 : p < 0.66 ? Math.sin(((p - 0.22) / 0.44) * Math.PI * 0.5) : 1 - (p - 0.66) / 0.34;
+      const thrustBell = p < 0.24 ? -(p / 0.24) * 0.28 : p < 0.58 ? Math.sin(((p - 0.24) / 0.34) * Math.PI * 0.5) : 1 - (p - 0.58) / 0.42;
       dir.set(swing.u.x * 0.14, 0.04 + swing.u.y * 0.10, 0.99).normalize();
       hilt.set(-0.14 + thrustBell * 0.12, 1.08 - thrustBell * 0.06, 0.24 + thrustBell * 0.62);
+      const hipYaw = 0.28 - thrustBell * 0.54;
+      const chestYaw = 0.26 - thrustBell * 0.50;
       return {
-        active: p > 0.22 && p < 0.74,
-        twistYaw: 0.54 - thrustBell * 1.02,
+        active: p > 0.22 && p < 0.62,
+        twistYaw: hipYaw + chestYaw,
         twistPitch: 0.22 * thrustBell,
+        hipYaw,
+        chestYaw,
+        spineRoll: -0.14 * mp.spineRoll,
+        headCounterYaw: -(hipYaw + chestYaw) * 0.72,
+        leadFoot: 'R',
         bodyDip: dip,
         bodyLeanX: leanX,
-        bodyLeanZ: leanZ + 0.16 * thrustBell,
+        bodyLeanZ: leanZ + 0.18 * thrustBell,
         bodySpinYaw: 0,
         lungeStride: Math.max(lungeStride, Math.max(0, thrustBell)),
         twoHandOverride: true,
@@ -1191,10 +1313,17 @@ export function bladePose(
       _vAxis.set(swing.u.x, swing.u.y + fig8Y, 0.12).normalize();
       dir.copy(F).multiplyScalar(Math.cos(s)).addScaledVector(_vAxis, Math.sin(s)).normalize();
       hilt.copy(CHEST).addScaledVector(dir, 0.46).add(_off.set(-0.04, 0.02, 0.28));
+      const hipYaw = -swingDirSign * (mp.hipProg - 0.48) * 0.58;
+      const chestYaw = -swingDirSign * (mp.chestProg - 0.48) * 0.72;
       return {
-        active: p > 0.16 && p < 0.84,
-        twistYaw: -swing.u.x * (c - 0.48) * 1.28,
-        twistPitch: 0.14 * bell,
+        active: p > 0.18 && p < 0.64,
+        twistYaw: hipYaw + chestYaw,
+        twistPitch: 0.14 * mp.leanFwd,
+        hipYaw,
+        chestYaw,
+        spineRoll: swingDirSign * 0.16 * mp.spineRoll,
+        headCounterYaw: -(hipYaw + chestYaw) * 0.66,
+        leadFoot,
         bodyDip: dip,
         bodyLeanX: leanX,
         bodyLeanZ: leanZ,
@@ -1210,10 +1339,17 @@ export function bladePose(
       dir.set(0, -0.30, 0.95).normalize().multiplyScalar(Math.cos(s)).addScaledVector(_vAxis, Math.sin(s)).normalize();
       hilt.set(-0.04, 0.82, 0.16).addScaledVector(dir, 0.44);
       if (hilt.y < 0.56) hilt.y = 0.56;
+      const hipYaw = -swingDirSign * (mp.hipProg - 0.48) * 0.60;
+      const chestYaw = -swingDirSign * (mp.chestProg - 0.48) * 0.68;
       return {
         active: p > actStart && p < actEnd,
-        twistYaw: -swing.u.x * (c - 0.48) * 1.25,
-        twistPitch: 0.24 * bell,
+        twistYaw: hipYaw + chestYaw,
+        twistPitch: 0.24 * mp.leanFwd,
+        hipYaw,
+        chestYaw,
+        spineRoll: swingDirSign * 0.20 * mp.spineRoll,
+        headCounterYaw: -(hipYaw + chestYaw) * 0.66,
+        leadFoot,
         bodyDip: dip,
         bodyLeanX: leanX,
         bodyLeanZ: leanZ,
@@ -1228,10 +1364,17 @@ export function bladePose(
       hilt.set(0, 1.42 - c * 0.38, 0.14).addScaledVector(dir, 0.46);
       if (hilt.y < 0.62) hilt.y = 0.62;
       const spinYaw = swing.spinFinisher && swing.bodySpinDir ? swing.bodySpinDir * staffCurve(p) * Math.PI * 2 : 0;
+      const hipYaw = -swingDirSign * (mp.hipProg - 0.5) * 0.26;
+      const chestYaw = -swingDirSign * (mp.chestProg - 0.5) * 0.32;
       return {
         active: p > actStart && p < actEnd,
-        twistYaw: -swing.u.x * (c - 0.5) * 0.55,
+        twistYaw: hipYaw + chestYaw,
         twistPitch: -0.26 + c * 0.72,
+        hipYaw,
+        chestYaw,
+        spineRoll: swingDirSign * 0.12 * mp.spineRoll,
+        headCounterYaw: -(hipYaw + chestYaw) * 0.62,
+        leadFoot: 'R',
         bodyDip: dip,
         bodyLeanX: leanX,
         bodyLeanZ: leanZ,
@@ -1245,10 +1388,17 @@ export function bladePose(
       const s = -1.85 + c * 3.65;
       dir.copy(F).multiplyScalar(Math.cos(s)).addScaledVector(swing.u, Math.sin(s)).normalize();
       hilt.set(-0.04, 0.92 + c * 0.44, 0.16).addScaledVector(dir, 0.46);
+      const hipYaw = -swingDirSign * (mp.hipProg - 0.46) * 0.52;
+      const chestYaw = -swingDirSign * (mp.chestProg - 0.46) * 0.58;
       return {
         active: p > actStart && p < actEnd,
-        twistYaw: -swing.u.x * (c - 0.46) * 1.08,
+        twistYaw: hipYaw + chestYaw,
         twistPitch: 0.24 - c * 0.48,
+        hipYaw,
+        chestYaw,
+        spineRoll: -swingDirSign * 0.14 * mp.spineRoll,
+        headCounterYaw: -(hipYaw + chestYaw) * 0.66,
+        leadFoot,
         bodyDip: dip,
         bodyLeanX: leanX,
         bodyLeanZ: leanZ,
@@ -1259,21 +1409,28 @@ export function bladePose(
 
     if (arc === 'whirlwind') {
       const sp = staffCurve(p);
-      const sDir = swing.bodySpinDir || (swing.u.x >= 0 ? 1 : -1);
+      const sDir = swing.bodySpinDir || swingDirSign;
       const s = -1.95 + c * 4.30;
       dir.copy(F).multiplyScalar(Math.cos(s)).addScaledVector(swing.u, Math.sin(s)).normalize();
       hilt.copy(CHEST).addScaledVector(dir, 0.48).add(_off.set(-0.02, -0.04, 0.26));
       if (hilt.y < 0.62) hilt.y = 0.62;
+      const hipYaw = -swingDirSign * (mp.hipProg - 0.48) * 0.56;
+      const chestYaw = -swingDirSign * (mp.chestProg - 0.48) * 0.64;
       return {
-        active: p > actStart && p < 0.86,
-        twistYaw: -swing.u.x * (c - 0.48) * 1.18,
-        twistPitch: 0.16 * bell,
+        active: p > actStart && p < 0.68,
+        twistYaw: hipYaw + chestYaw,
+        twistPitch: 0.16 * drop,
+        hipYaw,
+        chestYaw,
+        spineRoll: swingDirSign * 0.18 * mp.spineRoll,
+        headCounterYaw: -(hipYaw + chestYaw) * 0.55,
+        leadFoot,
         bodyDip: dip,
         bodyLeanX: leanX,
         bodyLeanZ: leanZ,
         bodySpinYaw: sDir * sp * Math.PI * 2,
         kickSide: swing.kickSide ?? null,
-        kickAmt: swing.kickSide ? bell * 0.85 : 0,
+        kickAmt: swing.kickSide ? drop * 0.85 : 0,
         lungeStride,
         twoHandOverride: true,
       };
@@ -1285,12 +1442,20 @@ export function bladePose(
     dir.copy(F).multiplyScalar(Math.cos(s)).addScaledVector(swing.u, Math.sin(s)).normalize();
     hilt.copy(CHEST).addScaledVector(dir, 0.46).add(_off.set(-0.04, -0.04, 0.24));
     if (hilt.y < 0.62) hilt.y = 0.62;
-    const twistYaw = -swing.u.x * (c - 0.48) * (isHeavy ? 1.28 : 1.12);
+    const hipMul = isHeavy ? 0.64 : 0.54;
+    const chestMul = isHeavy ? 0.68 : 0.60;
+    const hipYaw = -swingDirSign * (mp.hipProg - 0.48) * hipMul;
+    const chestYaw = -swingDirSign * (mp.chestProg - 0.48) * chestMul;
     const twistPitch = -swing.u.y * (c - 0.45) * 0.36 + 0.12;
     return {
       active: p > actStart && p < actEnd,
-      twistYaw,
+      twistYaw: hipYaw + chestYaw,
       twistPitch,
+      hipYaw,
+      chestYaw,
+      spineRoll: swingDirSign * (isHeavy ? 0.22 : 0.16) * mp.spineRoll,
+      headCounterYaw: -(hipYaw + chestYaw) * 0.68,
+      leadFoot,
       bodyDip: dip,
       bodyLeanX: leanX,
       bodyLeanZ: leanZ,
@@ -1310,7 +1475,7 @@ export function bladePose(
         : BLOCK_SINGLE;
   const spr = staffMode ? SPRINT_STAFF : SPRINT_SINGLE;
   const sp = Math.max(0, Math.min(1, sprintBlend)) * (1 - blocking);
-  const b = Math.sin(breathT * (2.1 + sp * 4.5)) * (0.018 + sp * 0.022) * (1 - blocking * 0.8);
+  const b = Math.sin(breathT * (1.35 + sp * 2.6)) * (0.015 + sp * 0.018) * (1 - blocking * 0.8);
 
   hilt.copy(idle.hilt).lerp(spr.hilt, sp).lerp(blk.hilt, blocking);
   hilt.y += b;
@@ -1327,16 +1492,26 @@ export function bladePose(
   }
 
   const idleWeight = (1 - sp) * (1 - blocking);
+  const yawTotal = idle.twistYaw * idleWeight + blocking * 0.18 - sp * 0.20 + zanshinAmt * -0.22;
   return {
     active: false,
-    twistYaw: idle.twistYaw * idleWeight + blocking * 0.18 - sp * 0.20 + zanshinAmt * -0.22,
+    twistYaw: yawTotal,
     twistPitch: idle.twistPitch * idleWeight + blocking * 0.09 + sp * 0.14,
+    hipYaw: yawTotal * 0.44,
+    chestYaw: yawTotal * 0.56,
+    spineRoll: 0,
+    headCounterYaw: -yawTotal * 0.52,
+    leadFoot: null,
     bodyDip: idle.bodyDip * idleWeight + blocking * 0.10 + sp * 0.04,
     bodyLeanX: idle.bodyLeanX * idleWeight - sp * 0.05,
     bodyLeanZ: idle.bodyLeanZ * idleWeight + blocking * 0.06 + sp * 0.16,
     bodySpinYaw: 0,
     twoHandOverride: blocking > 0.25 ? true : sp > 0.35 ? false : zanshinAmt > 0.1 ? false : idle.twoHanded,
   };
+}
+
+function impYaw(v: number): number {
+  return Math.max(-0.5, Math.min(1.3, v));
 }
 
 /**
@@ -1351,8 +1526,17 @@ export function poseAvatarToSaber(
   poseExtra?: PoseResult | null,
 ) {
   const leftMissing = avatar.maceWinduMissingArm;
-  // Normal right-handed axial twist (right arm is intact when Mace's left forearm is severed).
-  avatar.twist(twistYaw, twistPitch, 0);
+  // Asymmetric kinetic chain: hips lead -> chest/spine whip -> neck/head stabilize
+  if (poseExtra?.hipYaw !== undefined || poseExtra?.chestYaw !== undefined) {
+    avatar.twistSegmented(
+      poseExtra.hipYaw ?? twistYaw * 0.44,
+      poseExtra.chestYaw ?? twistYaw * 0.56,
+      twistPitch,
+      poseExtra.spineRoll ?? 0,
+    );
+  } else {
+    avatar.twist(twistYaw, twistPitch, 0);
+  }
   const hilt = avatar.saber.hiltLocal;
 
   avatar.reach('R', hilt, 1);
@@ -1387,16 +1571,20 @@ export function poseAvatarToSaber(
     _kneeTmp.set(0, 0.15, 1).applyQuaternion(avatar.root.quaternion).normalize();
     avatar.plantFoot(sup, _footTmp, _kneeTmp, Math.min(0.85, kickAmt * 0.85));
   } else if ((poseExtra?.lungeStride ?? 0) > 0.08) {
-    // Wide planted swordsmanship lunge stride
+    // Alternating wide planted samurai lunge stride (lead leg steps forward, rear braces)
     const ls = Math.min(1, poseExtra!.lungeStride!);
-    const leadZ = 0.46 * ls;
-    const trailZ = -0.44 * ls;
+    const lead: 'L' | 'R' = poseExtra?.leadFoot === 'R' ? 'R' : 'L';
+    const trail: 'L' | 'R' = lead === 'L' ? 'R' : 'L';
+    const leadZ = 0.50 * ls;
+    const trailZ = -0.46 * ls;
+    const leadX = lead === 'L' ? 0.22 : -0.22;
+    const trailX = trail === 'L' ? 0.24 : -0.24;
     _kneeTmp.set(0, 0.2, 1).applyQuaternion(avatar.root.quaternion).normalize();
-    _footTmp.set(0.20, 0.02, leadZ);
+    _footTmp.set(leadX, 0.02, leadZ);
     avatar.root.localToWorld(_footTmp);
-    avatar.plantFoot('L', _footTmp, _kneeTmp, ls * 0.72);
-    _footTmp.set(-0.22, 0.02, trailZ);
+    avatar.plantFoot(lead, _footTmp, _kneeTmp, ls * 0.78);
+    _footTmp.set(trailX, 0.02, trailZ);
     avatar.root.localToWorld(_footTmp);
-    avatar.plantFoot('R', _footTmp, _kneeTmp, ls * 0.72);
+    avatar.plantFoot(trail, _footTmp, _kneeTmp, ls * 0.78);
   }
 }

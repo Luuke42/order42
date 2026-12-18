@@ -4,6 +4,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { mulberry32, smoothstep } from '../core/math';
 import { addInkOutline, toonMat } from '../core/toon';
 import {
+  animateAstromechDome,
   cloneFotgHangarAssetSync,
   cloneFotgModel,
   loadFotgHangarAsset,
@@ -14,6 +15,7 @@ import { FLATTEN_ZONES, SHARDS, TEMPLE, TRACK_WIDTH, WALKER_SPAWNS } from './lay
 import { Physics } from './physics';
 import { PathSample, Surface, Terrain, WATER_LEVEL } from './terrain';
 import { getTerrainPhotoTexture } from './terrainTextures';
+import { applyPbrSurface } from './pbrMaterials';
 
 export interface Shard { mesh: THREE.Mesh; pos: THREE.Vector3; taken: boolean }
 
@@ -866,6 +868,8 @@ export class WorldBuilder {
   private benchHoloGroup: THREE.Group | null = null;
   private benchHoloBaseY = 0;
   private holocronMeshes: { grp: THREE.Group; baseY: number; phase: number }[] = [];
+  private plazaAstromechRoots: THREE.Group[] = [];
+  private astromechDomes: THREE.Object3D[] = [];
   private workbenchPos = new THREE.Vector3(-12, 4.2, 336);
   private holocronSpots: THREE.Vector3[] = [];
   private lastExplicitFXWall = -99;
@@ -901,6 +905,32 @@ export class WorldBuilder {
     MAT.concrete.bumpMap = concTex;
     MAT.concrete.bumpScale = 0.015;
     MAT.concrete.needsUpdate = true;
+
+    applyPbrSurface(MAT.concreteDark, 'ferrocrete', { repeatX: 2, repeatY: 2 });
+    applyPbrSurface(MAT.concreteTrim, 'imperialDarkSteel', { repeatX: 2, repeatY: 2 });
+    applyPbrSurface(MAT.metal, 'imperialSteel', { repeatX: 2, repeatY: 2 });
+    applyPbrSurface(MAT.copingMetal, 'imperialSteel', { repeatX: 3, repeatY: 1 });
+    applyPbrSurface(MAT.copingGold, 'templeGold', { repeatX: 3, repeatY: 1 });
+    applyPbrSurface(MAT.railRed, 'imperialSteel', { repeatX: 3, repeatY: 1 });
+    applyPbrSurface(MAT.railYellow, 'imperialSteel', { repeatX: 3, repeatY: 1 });
+    applyPbrSurface(MAT.railTeal, 'imperialSteel', { repeatX: 3, repeatY: 1 });
+    applyPbrSurface(MAT.brakeRed, 'ferrocrete', { repeatX: 2, repeatY: 1 });
+    applyPbrSurface(MAT.obsidian, 'sithObsidian', { repeatX: 2, repeatY: 2 });
+    applyPbrSurface(MAT.templeGold, 'templeGold', { repeatX: 2, repeatY: 2 });
+    applyPbrSurface(MAT.pad, 'landingPadDeck', { repeatX: 3, repeatY: 3 });
+    applyPbrSurface(MAT.stripe, 'republicArmor', { repeatX: 3, repeatY: 1 });
+    applyPbrSurface(MAT.white, 'republicArmor', { repeatX: 2, repeatY: 2 });
+    applyPbrSurface(MAT.hangar, 'imperialSteel', { repeatX: 3, repeatY: 3 });
+    applyPbrSurface(MAT.dark, 'imperialDarkSteel', { repeatX: 2, repeatY: 2 });
+    applyPbrSurface(MAT.rust, 'darkBasalt', { repeatX: 2, repeatY: 2 });
+    applyPbrSurface(MAT.swSlate, 'imperialSteel', { repeatX: 2, repeatY: 2 });
+    applyPbrSurface(MAT.swSlateDark, 'imperialDarkSteel', { repeatX: 2, repeatY: 2 });
+    applyPbrSurface(MAT.swBronze, 'agedBronze', { repeatX: 2, repeatY: 2 });
+    applyPbrSurface(MAT.swPlaster, 'weatheredPlaster', { repeatX: 2, repeatY: 2 });
+    applyPbrSurface(MAT.swPlasterWarm, 'weatheredPlaster', { repeatX: 2, repeatY: 2 });
+    applyPbrSurface(MAT.swDomeSand, 'sandstoneAshlar', { repeatX: 2, repeatY: 2 });
+    applyPbrSurface(MAT.swDomeTeal, 'cisMetal', { repeatX: 2, repeatY: 2 });
+    applyPbrSurface(MAT.swDomeCopper, 'agedBronze', { repeatX: 2, repeatY: 2 });
   }
 
   private box(w: number, h: number, d: number, mat: THREE.Material, x: number, yBottom: number, z: number, yaw = 0, opts: { walk?: boolean; collide?: boolean; shadow?: boolean } = {}) {
@@ -991,7 +1021,9 @@ export class WorldBuilder {
       // Subtle stationary sentinel head-pan while legs stay locked on the berth
       this.parkedAtstRoot.rotation.y = this.parkedAtstBaseYaw + Math.sin(time * 0.52) * 0.24;
     }
-    void dt;
+    for (let i = 0; i < this.astromechDomes.length; i++) {
+      animateAstromechDome(this.astromechDomes[i], dt, false);
+    }
     // 2. Giant levitating Kyber monolith crystal, satellite shards, point light & sky beam
     if (this.kyberGroup) {
       const bob = Math.sin(time * 1.35) * 0.72;
@@ -1334,6 +1366,7 @@ export class WorldBuilder {
     const dynamicRoots = new Set<THREE.Object3D>();
     if (this.plazaHoloGroup) dynamicRoots.add(this.plazaHoloGroup);
     if (this.skyportOpenGalaxyGroup) dynamicRoots.add(this.skyportOpenGalaxyGroup);
+    for (const ar of this.plazaAstromechRoots) dynamicRoots.add(ar);
     if (this.benchHoloGroup) dynamicRoots.add(this.benchHoloGroup);
     for (const hm of this.holocronMeshes) dynamicRoots.add(hm.grp);
     if (this.plazaHoloCore) dynamicRoots.add(this.plazaHoloCore);
@@ -1527,7 +1560,11 @@ export class WorldBuilder {
 
     // Episode I Boonta Eve / Ord Ibanna Monumental Sandstone & Rusted-Durasteel Starting Arch
     const pierOff = TRACK_WIDTH / 2 + 3.6;
-    const tuskMat = new THREE.MeshStandardMaterial({ color: 0x6c5442, roughness: 0.72, metalness: 0.38 });
+    const tuskMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0x6c5442, roughness: 0.72, metalness: 0.38 }),
+      'sandstoneAshlar',
+      { repeatX: 2, repeatY: 3 },
+    );
     for (const sd of [-1, 1]) {
       const px = s0.x + rx * sd * pierOff;
       const pz = s0.z + rz * sd * pierOff;
@@ -1583,8 +1620,16 @@ export class WorldBuilder {
     }
 
     // Terraced Tatooine / Mos Espa Sandstone Grandstand Bleachers + Weathered Desert Sun-Canopies (West of Arena)
-    const canopyClothMat = new THREE.MeshStandardMaterial({ color: 0xb85a38, roughness: 0.88, side: THREE.DoubleSide });
-    const canopySandMat = new THREE.MeshStandardMaterial({ color: 0xd4be98, roughness: 0.9, side: THREE.DoubleSide });
+    const canopyClothMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0xb85a38, roughness: 0.88, side: THREE.DoubleSide }),
+      'canvasWeave',
+      { repeatX: 2, repeatY: 3 },
+    );
+    const canopySandMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0xd4be98, roughness: 0.9, side: THREE.DoubleSide }),
+      'canvasWeave',
+      { repeatX: 2, repeatY: 3 },
+    );
     for (let k = 0; k < 4; k++) {
       this.box(5.5, 1.8 + k * 1.85, 98, k % 2 === 0 ? MAT.stone : MAT.stoneDark, 273 - k * 5.6, y, 8, 0);
     }
@@ -1706,8 +1751,16 @@ export class WorldBuilder {
     this.box(6.4, 0.36, 4.6, MAT.swSlate, bx, base + 3.44, bz, 0, { collide: false });
 
     // Metallic Jedi Lightsaber Workbench Table (Fallen Order inspired craft bench)
-    const tableMat = new THREE.MeshStandardMaterial({ color: 0x262b36, metalness: 0.72, roughness: 0.36 });
-    const brassMat = new THREE.MeshStandardMaterial({ color: 0xd4a448, metalness: 0.88, roughness: 0.26 });
+    const tableMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0x262b36, metalness: 0.72, roughness: 0.36 }),
+      'imperialDarkSteel',
+      { repeatX: 2, repeatY: 1 },
+    );
+    const brassMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0xd4a448, metalness: 0.88, roughness: 0.26 }),
+      'templeGold',
+      { repeatX: 2, repeatY: 1 },
+    );
     const holoVioletMat = new THREE.MeshBasicMaterial({
       color: 0xb660ff,
       transparent: true,
@@ -2256,8 +2309,16 @@ export class WorldBuilder {
     this.scene.add(this.plazaHoloGroup);
 
     // ---- Iconic Star Wars Outpost Bazaar Stalls, Entrance Archway, Droids & Moisture Vaporators ----
-    const stallCanopyA = new THREE.MeshStandardMaterial({ color: 0xb64e32, roughness: 0.88, side: THREE.DoubleSide });
-    const stallCanopyB = new THREE.MeshStandardMaterial({ color: 0x3b6874, roughness: 0.86, side: THREE.DoubleSide });
+    const stallCanopyA = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0xb64e32, roughness: 0.88, side: THREE.DoubleSide }),
+      'canvasWeave',
+      { repeatX: 2, repeatY: 2 },
+    );
+    const stallCanopyB = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0x3b6874, roughness: 0.86, side: THREE.DoubleSide }),
+      'canvasWeave',
+      { repeatX: 2, repeatY: 2 },
+    );
     const stallSpots: [number, number, number][] = [
       [-31, 304, 0.46],
       [-31, 336, -0.46],
@@ -2294,32 +2355,36 @@ export class WorldBuilder {
     this.box(2.4, 1.45, 16.8, MAT.swSlate, archX, base + 7.6, archZ, 0, { collide: false });
     this.box(2.55, 0.22, 12.6, MAT.swGlowCyan, archX, base + 7.48, archZ, 0, { collide: false, walk: false, shadow: false });
 
-    // Stationary Astromech (R2-series) & GNK ("Gonk") Power Droids stationed around the Outpost Cantina Plaza
-    const r2Spots: [number, number, number][] = [[-20.5, 314, 0.8], [21.5, 326, -2.1]];
-    for (let ri = 0; ri < r2Spots.length; ri++) {
-      const [dx, dz, dyaw] = r2Spots[ri];
-      const dGrp = new THREE.Group();
-      dGrp.position.set(dx, base, dz);
-      dGrp.rotation.y = dyaw;
-      const body = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.78, 14), MAT.white);
-      body.position.y = 0.56;
-      body.castShadow = true;
-      const dome = new THREE.Mesh(new THREE.SphereGeometry(0.34, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.52), ri === 0 ? MAT.metal : MAT.swDomeCopper);
-      dome.position.y = 0.95;
-      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.348, 0.348, 0.14, 14), MAT.swSlate);
-      band.position.y = 0.84;
-      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.065, 8, 6), MAT.swGlowCyan);
-      eye.position.set(0, 1.1, 0.31);
-      for (const ls of [-0.39, 0.39]) {
-        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.72, 0.2), MAT.white);
-        leg.position.set(ls, 0.42, 0);
-        const foot = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.12, 0.34), MAT.swSlate);
-        foot.position.set(ls, 0.06, 0.04);
-        dGrp.add(leg, foot);
+    // Sculpted 3D R2-D2 & R5-D4 Astromech Droids stationed around the Outpost Cantina Plaza
+    const plazaAstros: { x: number; z: number; yaw: number; key: 'droid_r2' | 'droid_r5' }[] = [
+      { x: -20.5, z: 314, yaw: 0.8, key: 'droid_r2' },
+      { x: 21.5, z: 326, yaw: -2.1, key: 'droid_r5' },
+    ];
+    for (const sp of plazaAstros) {
+      const anchor = new THREE.Group();
+      anchor.position.set(sp.x, base, sp.z);
+      anchor.rotation.y = sp.yaw;
+      this.scene.add(anchor);
+      this.plazaAstromechRoots.push(anchor);
+      this.phys.addOBB(sp.x, sp.z, 0.48, 0.48, sp.yaw, base, base + 1.32);
+
+      const mountPlazaAstro = (inst: THREE.Group | null) => {
+        if (!inst) return;
+        const dome = inst.getObjectByName('AstromechDome');
+        if (dome) {
+          dome.userData.astroYaw = 0;
+          dome.userData.astroTarget = (Math.random() - 0.5) * 1.4;
+          dome.userData.astroTimer = 1.4 + Math.random() * 2.2;
+          this.astromechDomes.push(dome);
+        }
+        anchor.add(inst);
+      };
+      const cachedAstro = cloneFotgHangarAssetSync(sp.key);
+      if (cachedAstro) {
+        mountPlazaAstro(cachedAstro);
+      } else {
+        void loadFotgHangarAsset(sp.key).then(mountPlazaAstro);
       }
-      dGrp.add(body, dome, band, eye);
-      this.scene.add(dGrp);
-      this.phys.addOBB(dx, dz, 0.48, 0.48, dyaw, base, base + 1.32);
     }
     const gonkSpots: [number, number, number][] = [[-27.5, 306.5, 0.3], [33.5, 338.5, -1.2]];
     for (const [gx, gz, gyaw] of gonkSpots) {
@@ -2896,15 +2961,23 @@ export class WorldBuilder {
       'container_red',
       'hangar_light',
       'droid_r2',
+      'droid_r5',
       'droid_gonk',
       'droid_wed',
     ];
-    const mountSkyportProps = ([lad, gantry, cGreen, cRed, hLight, r2, gonk, wed]: (THREE.Group | null)[]) => {
+    const mountSkyportProps = ([lad, gantry, cGreen, cRed, hLight, r2, r5, gonk, wed]: (THREE.Group | null)[]) => {
       const place = (tpl: THREE.Group | null, px: number, pz: number, rotY: number) => {
         if (!tpl) return;
         const inst = tpl.clone(true);
         inst.position.set(px, y + 0.02, pz);
         inst.rotation.y = rotY;
+        const dome = inst.getObjectByName('AstromechDome');
+        if (dome) {
+          dome.userData.astroYaw = 0;
+          dome.userData.astroTarget = (Math.random() - 0.5) * 1.4;
+          dome.userData.astroTimer = 1.2 + Math.random() * 2.5;
+          this.astromechDomes.push(dome);
+        }
         ogGroup.add(inst);
       };
       // Main ARC-170 / X-Wing pad (-480, 300)
@@ -2916,12 +2989,14 @@ export class WorldBuilder {
       place(hLight, -464.5, 311.5, -0.7);
       // East A-Wing pad (-410, 360)
       place(lad, -404.2, 355.5, -0.6);
+      place(r5, -417.5, 366.5, -1.2);
       place(wed, -420.5, 368.0, 1.1);
       place(cGreen, -397.8, 371.5, 0.4);
       // West pad (-560, 360) & Rebel Outpost Hangar apron (-547, 240)
       place(lad, -553.5, 354.5, 0.55);
       place(lad, -547.5, 232.5, 0.35);
       place(r2, -542.5, 241.0, -0.4);
+      place(r5, -556.0, 243.5, 0.9);
       place(gonk, -560.5, 239.5, 0.7);
       place(wed, -550.5, 246.0, -0.9);
       place(gantry, -555.0 - 6.0 * hSin, 220.0 - 6.0 * hCos, Math.PI + hYaw);

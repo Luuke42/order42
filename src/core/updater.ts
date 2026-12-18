@@ -7,11 +7,35 @@
  */
 
 declare const __APP_BUILD_VERSION__: string | undefined;
+declare const __EO42_BUILD_PLATFORM__: string | undefined;
+declare const __EO42_PC_BUILD__: boolean | undefined;
 
 export const APP_VERSION =
   typeof __APP_BUILD_VERSION__ === 'string' && __APP_BUILD_VERSION__.length > 0
     ? __APP_BUILD_VERSION__
-    : '0.23.39';
+    : '0.24.0';
+
+/** Platform ID suffix appended to unified version displays: p = PC, a = Android, w = Web. */
+export type PlatformVersionId = 'p' | 'a' | 'w';
+
+export function getPlatformVersionId(): PlatformVersionId {
+  if (isDesktopApp()) return 'p';
+  if (isAndroidApp()) return 'a';
+  if (typeof __EO42_BUILD_PLATFORM__ === 'string') {
+    if (__EO42_BUILD_PLATFORM__ === 'pc') return 'p';
+    if (__EO42_BUILD_PLATFORM__ === 'android') return 'a';
+  }
+  if (typeof __EO42_PC_BUILD__ === 'boolean' && __EO42_PC_BUILD__) return 'p';
+  return 'w';
+}
+
+export function formatDisplayVersion(
+  rawVersion: string = getInstalledVersion(),
+  platformId: PlatformVersionId = getPlatformVersionId(),
+): string {
+  const clean = rawVersion.trim().replace(/^v/i, '').replace(/[a-z]+$/i, '') || APP_VERSION;
+  return `v${clean}${platformId}`;
+}
 
 const RELEASES_LIST_API = 'https://api.github.com/repos/Luuke42/order42/releases?per_page=5';
 
@@ -74,7 +98,7 @@ function parseVersionParts(v: string): number[] {
     .replace(/^v/i, '')
     .split('-')[0]
     .split('.')
-    .map((n) => parseInt(n, 10) || 0);
+    .map((n) => parseInt(n.replace(/[a-z]+$/i, ''), 10) || 0);
 }
 
 export function isNewerVersion(latest: string, current: string): boolean {
@@ -401,10 +425,11 @@ export async function triggerUpdateInstall(info: UpdateInfo): Promise<void> {
   // 1. Native Windows EXE self-update
   const tauri = getTauriCore();
   if (tauri) {
+    const dispVer = formatDisplayVersion(info.latestVersion);
     emitProgress({
       state: 'downloading',
       pct: 2,
-      message: `Connecting to GitHub Releases for v${info.latestVersion}...`,
+      message: `Connecting to GitHub Releases for ${dispVer}...`,
       error: '',
     });
     try {
@@ -431,10 +456,11 @@ export async function triggerUpdateInstall(info: UpdateInfo): Promise<void> {
   if (!native) return;
   if (native.installWebUpdate && info.bundleUrl) {
     gotNativeAndroidProgress = false;
+    const dispVer = formatDisplayVersion(info.latestVersion);
     emitProgress({
       state: 'downloading',
       pct: 5,
-      message: `Downloading v${info.latestVersion}...`,
+      message: `Downloading ${dispVer}...`,
       error: '',
     });
     // Smooth estimated progress bar fallback for pre-v0.17 APK shells that do not stream byte progress
@@ -450,7 +476,7 @@ export async function triggerUpdateInstall(info: UpdateInfo): Promise<void> {
       emitProgress({
         state: 'downloading',
         pct: est,
-        message: `Downloading & applying v${info.latestVersion}... ${est}%`,
+        message: `Downloading & applying ${dispVer}... ${est}%`,
         error: '',
       });
     }, 450);

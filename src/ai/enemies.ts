@@ -3,8 +3,8 @@ import type { Game } from '../game';
 import { Avatar } from '../entities/avatar';
 import { CloneTrooperSkin, loadCloneTrooperSource, type CloneGuardVariant } from '../entities/cloneTrooper';
 
-export type TrooperVariant = 'stormtrooper' | CloneGuardVariant;
-import { buildBlasterRifle, buildStormtrooperHelmet } from '../entities/characterGear';
+export type TrooperVariant = CloneGuardVariant;
+import { buildBlasterRifle } from '../entities/characterGear';
 import { buildFotgFighterMesh, cloneFotgModel } from '../entities/fotgModels';
 import { buildRogueLiteFighterMesh, buildTieInterceptorMesh } from '../entities/shipMeshes';
 import { bladePose, poseAvatarToSaber, STANCES, Swing, swingForStance } from '../combat/saber';
@@ -15,7 +15,6 @@ import type { ForceProp } from '../world/builders';
 
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _h = new THREE.Vector3(), _d = new THREE.Vector3();
 const _pa = new THREE.Vector3(), _pb = new THREE.Vector3();
-const _headP = new THREE.Vector3(), _spP = new THREE.Vector3(), _armLP = new THREE.Vector3(), _armRP = new THREE.Vector3();
 const _upV = new THREE.Vector3(), _leftV = new THREE.Vector3(), _fwdV = new THREE.Vector3(), _handP = new THREE.Vector3();
 const _vReachL = new THREE.Vector3(), _vReachR = new THREE.Vector3();
 const _vMuzzle = new THREE.Vector3(), _vTgt = new THREE.Vector3(), _vFace = new THREE.Vector3();
@@ -315,51 +314,51 @@ function initRagdoll(
     if (arc === 'overhead' || arc === 'dfa' || sy < -0.58) {
       // Overhead cleave / DFA slam: crumple / slam face-down with NO upward pop!
       vel.set(sw.x * 0.55 + _d.x * 0.45, 0, sw.z * 0.55 + _d.z * 0.45);
-      if (vel.lengthSq() > 1e-4) vel.normalize().multiplyScalar(3.4 * mag);
-      vel.y = -2.4;
-      pitchV = 6.6 * mag;
+      if (vel.lengthSq() > 1e-4) vel.normalize().multiplyScalar(2.8 * mag);
+      vel.y = -2.8;
+      pitchV = 5.4 * mag;
       targetPitch = Math.PI * 0.46;
-      rollV = -sx * 2.4;
-      yawV = sx * 2.6;
+      rollV = -sx * 1.9;
+      yawV = sx * 2.1;
     } else if (arc === 'uppercut' || sy > 0.52) {
       // Rising uppercut: dramatic upward launch & backflip arc!
       vel.set(sw.x * 0.45 + _d.x * 0.55, 0, sw.z * 0.45 + _d.z * 0.55);
-      if (vel.lengthSq() > 1e-4) vel.normalize().multiplyScalar(5.4 * mag);
-      vel.y = clamp(5.8 * mag, 4.8, 8.6);
-      pitchV = -8.4 * mag;
+      if (vel.lengthSq() > 1e-4) vel.normalize().multiplyScalar(4.4 * mag);
+      vel.y = clamp(4.8 * mag, 3.8, 7.0);
+      pitchV = -6.8 * mag;
       targetPitch = -Math.PI * 0.48;
-      rollV = -sx * 3.4;
-      yawV = sx * 4.8;
+      rollV = -sx * 2.6;
+      yawV = sx * 3.8;
     } else if (arc === 'lowsweep' || hitZone === 'legs') {
       // Low sweep: legs swept out sideways from underneath!
       vel.set(sw.x * 0.8 + _d.x * 0.2, 0, sw.z * 0.8 + _d.z * 0.2);
-      if (vel.lengthSq() > 1e-4) vel.normalize().multiplyScalar(6.2 * mag);
-      vel.y = 2.6 * mag;
-      pitchV = sz < 0 ? -4.2 : 4.2;
+      if (vel.lengthSq() > 1e-4) vel.normalize().multiplyScalar(5.0 * mag);
+      vel.y = 2.1 * mag;
+      pitchV = sz < 0 ? -3.6 : 3.6;
       targetPitch = sz < 0 ? -Math.PI * 0.46 : Math.PI * 0.46;
-      rollV = -dirSign * (6.8 * mag);
-      yawV = dirSign * (6.2 * mag);
+      rollV = -dirSign * (5.4 * mag);
+      yawV = dirSign * (4.8 * mag);
     } else if (arc === 'thrust' || arc === 'riposte' || arc === 'heavenly_strike' || arc === 'dodge_counter' || arc === 'kick_cleave') {
       // Piercing thrust / Riposte / Heavenly Strike / Kick: drives torso sharply backward & skids far!
-      const spd = (arc === 'heavenly_strike' || arc === 'riposte' ? 12.2 : arc === 'kick_cleave' ? 11.4 : 9.4) * mag;
+      const spd = (arc === 'heavenly_strike' || arc === 'riposte' ? 9.6 : arc === 'kick_cleave' ? 9.0 : 7.6) * mag;
       vel.set(sw.x * 0.72 + _d.x * 0.28, 0, sw.z * 0.72 + _d.z * 0.28);
       if (vel.lengthSq() > 1e-4) vel.normalize().multiplyScalar(spd);
-      vel.y = clamp(2.8 * mag, 2.0, 4.4);
-      pitchV = -6.4 * mag;
+      vel.y = clamp(2.2 * mag, 1.5, 3.4);
+      pitchV = -5.2 * mag;
       targetPitch = -Math.PI * 0.48;
-      rollV = -sx * 3.2;
-      yawV = sx * 3.8;
+      rollV = -sx * 2.6;
+      yawV = sx * 3.0;
     } else {
       // Horizontal / diagonal slash / reverse / flurry / whirlwind: spin & roll body along cut direction!
-      const spd = (hitInfo.heavy ? 9.2 : 6.8) * mag;
+      const spd = (hitInfo.heavy ? 7.4 : 5.6) * mag;
       vel.set(sw.x * 0.76 + _d.x * 0.24, 0, sw.z * 0.76 + _d.z * 0.24);
       if (vel.lengthSq() > 1e-4) vel.normalize().multiplyScalar(spd);
-      vel.y = clamp(2.2 * mag, 1.5, 3.6);
+      vel.y = clamp(1.8 * mag, 1.2, 2.9);
       const backHit = sz > 0.32;
-      pitchV = backHit ? (5.2 * mag) : (-5.0 * mag);
+      pitchV = backHit ? (4.2 * mag) : (-4.0 * mag);
       targetPitch = backHit ? Math.PI * 0.46 : -Math.PI * 0.47;
-      rollV = -dirSign * clamp(3.8 + Math.abs(sx) * 3.6, 3.2, 7.6) * mag;
-      yawV = dirSign * clamp(5.2 + Math.abs(sx) * 4.4, 4.5, 9.8) * mag;
+      rollV = -dirSign * clamp(3.0 + Math.abs(sx) * 2.8, 2.6, 6.0) * mag;
+      yawV = dirSign * clamp(4.2 + Math.abs(sx) * 3.4, 3.6, 7.6) * mag;
     }
 
     if (hitZone === 'head') {
@@ -405,7 +404,7 @@ function stepRagdoll(
 ) {
   rd.age += dt;
   rd.wallBounceCD = Math.max(0, rd.wallBounceCD - dt);
-  rd.vel.y -= 22 * dt;
+  rd.vel.y -= 24 * dt;
   pos.addScaledVector(rd.vel, dt);
 
   // Obstacle / wall bounce with velocity reflection & spin reversal
@@ -440,16 +439,16 @@ function stepRagdoll(
     } else {
       rd.vel.y = 0;
     }
-    const damp = Math.exp(-6.2 * dt);
+    const damp = Math.exp(-7.4 * dt);
     rd.vel.x *= damp;
     rd.vel.z *= damp;
-    rd.yawV *= Math.exp(-5.4 * dt);
+    rd.yawV *= Math.exp(-6.4 * dt);
   }
 
   rd.pitch = clamp(rd.pitch + rd.pitchV * dt, -Math.PI * 0.49, Math.PI * 0.49);
   rd.roll = clamp(rd.roll + rd.rollV * dt, -0.95, 0.95);
-  rd.pitchV *= Math.exp(-3.4 * dt);
-  rd.rollV *= Math.exp(-3.8 * dt);
+  rd.pitchV *= Math.exp(-4.0 * dt);
+  rd.rollV *= Math.exp(-4.4 * dt);
   // Gently settle body down onto targetPitch once on ground and angular velocity fades
   if (onGround && Math.abs(rd.pitchV) < 1.2) {
     rd.pitch += (rd.targetPitch - rd.pitch) * Math.min(1, 5.5 * dt);
@@ -822,11 +821,10 @@ class ForceGrabRig {
   }
 }
 
-// ======================================================================= Imperial Stormtrooper (animated CC0 Avatar + helmet + blaster)
+// ======================================================================= Imperial Clone Trooper (animated CC0 Avatar rig + 3D Clone armor skin + blaster)
 export class Droid implements GroundEnemy {
   kind = 'droid' as const;
   avatar: Avatar;
-  helmet: THREE.Group;
   rifle: THREE.Group;
   pos = new THREE.Vector3();
   vel = new THREE.Vector3();
@@ -877,12 +875,9 @@ export class Droid implements GroundEnemy {
     private game: Game,
     private patrol: THREE.Vector3[],
     private noRespawn = false,
-    public readonly trooperVariant: TrooperVariant = 'stormtrooper',
+    public readonly trooperVariant: TrooperVariant = 'clone_p2',
   ) {
-    const isClone = trooperVariant !== 'stormtrooper';
-    this.avatar = new Avatar(
-      isClone ? { main: 0xebeef4, joints: 0x8c1e24 } : { main: 0xf1f4f8, joints: 0x151921 },
-    );
+    this.avatar = new Avatar({ main: 0xebeef4, joints: 0x8c1e24 });
     this.avatar.model.traverse((o) => {
       if ((o as THREE.SkinnedMesh).isSkinnedMesh) {
         this.avatarSkinnedMeshes.push(o);
@@ -894,28 +889,23 @@ export class Droid implements GroundEnemy {
     this.avatar.root.add(this.bar.spr);
     game.scene.add(this.avatar.root);
 
-    this.helmet = buildStormtrooperHelmet();
     this.rifle = buildBlasterRifle();
-    game.scene.add(this.helmet);
     game.scene.add(this.rifle);
 
     this.pos.copy(patrol[0]);
     this.avatar.root.position.copy(this.pos);
 
-    if (isClone) {
-      this.cloneSkinPromise = loadCloneTrooperSource(trooperVariant, game.input.isMobile)
-        .then((src) => {
-          if (!src || this.disposed) return;
-          this.cloneSkin = new CloneTrooperSkin(src);
-          this.avatar.body.add(this.cloneSkin.group);
-          for (const sm of this.avatarSkinnedMeshes) {
-            sm.visible = false;
-          }
-          this.helmet.visible = false;
-          this.syncGearTransforms();
-        })
-        .catch(() => {});
-    }
+    this.cloneSkinPromise = loadCloneTrooperSource(trooperVariant, game.input.isMobile)
+      .then((src) => {
+        if (!src || this.disposed) return;
+        this.cloneSkin = new CloneTrooperSkin(src);
+        this.avatar.body.add(this.cloneSkin.group);
+        for (const sm of this.avatarSkinnedMeshes) {
+          sm.visible = false;
+        }
+        this.syncGearTransforms();
+      })
+      .catch(() => {});
   }
 
   /** Wait until this trooper's rigged 3D Clone Trooper skin is attached (called behind loading screen). */
@@ -927,14 +917,12 @@ export class Droid implements GroundEnemy {
     this.enabled = v;
     const vis = v && (this.alive || this.dyingT > 0);
     this.avatar.setVisible(vis);
-    this.helmet.visible = vis && !this.cloneSkin;
     this.rifle.visible = vis && this.alive;
   }
 
   dispose() {
     this.disposed = true;
     this.game.scene.remove(this.avatar.root);
-    this.game.scene.remove(this.helmet);
     this.game.scene.remove(this.rifle);
   }
 
@@ -1002,7 +990,7 @@ export class Droid implements GroundEnemy {
     this.vel.copy(v);
     this.stun = Math.max(this.stun, 1.35);
     this.avatar.play('Idle_Loop', 0.04);
-    this.avatar.oneShot('Hit_Chest', { timeScale: 1.25 });
+    this.avatar.oneShot('Hit_Chest', { timeScale: 0.98 });
   }
   stagger(dur = 0.95) {
     this.vel.set(0, this.vel.y, 0);
@@ -1067,14 +1055,13 @@ export class Droid implements GroundEnemy {
       }
       this.game.audio.hit();
       this.game.player.onEnemyDefeated(this.pos);
-      this.game.research.log('enemy_defeated', { kind: 'stormtrooper' });
+      this.game.research.log('enemy_defeated', { kind: 'clone_trooper' });
     }
   }
 
   private syncGearTransforms() {
     const av = this.avatar;
     if (this.cloneSkin) {
-      this.helmet.visible = false;
       this.cloneSkin.syncFromAvatar(av);
       if (this.alive) {
         this.cloneSkin.getRightHandWorldPosition(_handP);
@@ -1105,22 +1092,6 @@ export class Droid implements GroundEnemy {
       }
       return;
     }
-    av.head.getWorldPosition(_headP);
-    av.spine[2].getWorldPosition(_spP);
-    av.arm.L[0].getWorldPosition(_armLP);
-    av.arm.R[0].getWorldPosition(_armRP);
-
-    _upV.subVectors(_headP, _spP);
-    if (_upV.lengthSq() < 1e-6) _upV.set(0, 1, 0); else _upV.normalize();
-    _leftV.subVectors(_armLP, _armRP);
-    _leftV.addScaledVector(_upV, -_leftV.dot(_upV));
-    if (_leftV.lengthSq() < 1e-6) _leftV.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw)); else _leftV.normalize();
-    _fwdV.crossVectors(_leftV, _upV).normalize();
-    _upV.crossVectors(_fwdV, _leftV).normalize();
-
-    _basisM.makeBasis(_leftV, _upV, _fwdV);
-    this.helmet.quaternion.setFromRotationMatrix(_basisM);
-    this.helmet.position.copy(_headP).addScaledVector(_upV, 0.128).addScaledVector(_fwdV, -0.005);
 
     if (this.alive) {
       av.arm.R[2].getWorldPosition(_handP);
@@ -1167,7 +1138,6 @@ export class Droid implements GroundEnemy {
           av.body.position.set(0, 0, 0);
           av.body.rotation.set(0, 0, 0);
           av.setVisible(false);
-          this.helmet.visible = false;
           this.ragdoll = null;
         }
         return;
@@ -1178,7 +1148,7 @@ export class Droid implements GroundEnemy {
         this.alive = true; this.hp = this.maxHp; this.guard = this.maxGuard; this.guardBrokenT = 0; this.pos.copy(this.patrol[0]);
         av.body.position.set(0, 0, 0); av.body.rotation.set(0, 0, 0);
         av.setVisible(true); av.clearShot(0); av.play('Idle_Loop', 0);
-        this.helmet.visible = !this.cloneSkin; this.rifle.visible = true;
+        this.rifle.visible = true;
         this.vel.set(0, 0, 0);
         this.ragdoll = null;
       }
@@ -1190,12 +1160,10 @@ export class Droid implements GroundEnemy {
     const activeDist = game.isMobileGraphics ? (game.order66?.active ? 125 : 100) : (game.order66?.active ? 190 : 145);
     if (dist > activeDist) {
       av.setVisible(false);
-      this.helmet.visible = false;
       this.rifle.visible = false;
       return;
     }
     av.setVisible(true);
-    this.helmet.visible = !this.cloneSkin;
     this.rifle.visible = !this.grabRig.active || this.grabRig.phase === 'getup';
 
     if (this.grabRig.active) {
@@ -1282,7 +1250,7 @@ export class Droid implements GroundEnemy {
           const dSpot = Math.hypot(dxS, dzS);
           if (dSpot > 0.72) {
             tx = dxS / dSpot; tz = dzS / dSpot;
-            sp = dSpot > 2.4 ? 4.8 : 2.9;
+            sp = dSpot > 2.4 ? 3.8 : 2.3;
             wantCrouch = dSpot < 1.35 && this.coverHiding;
           } else {
             // In position behind cover: alternate hiding crouched (fully protected!) & peeking up to fire
@@ -1303,7 +1271,7 @@ export class Droid implements GroundEnemy {
           const invD = 1 / (dist || 1);
           tx = toP.x * invD * want + toP.z * invD * side;
           tz = toP.z * invD * want - toP.x * invD * side;
-          sp = dist > 24 ? 3.8 : 2.3;
+          sp = dist > 24 ? 3.1 : 1.9;
           this.fireCD -= dt;
           if (this.fireCD <= 0 && dist < 48) { this.fire(); this.fireCD = 0.95 + rnd() * 0.95; }
         }
@@ -1312,7 +1280,7 @@ export class Droid implements GroundEnemy {
         const w = this.patrol[this.wp];
         const dx = w.x - this.pos.x, dz = w.z - this.pos.z, dl = Math.hypot(dx, dz);
         if (dl < 2) this.wp = (this.wp + 1) % this.patrol.length;
-        tx = dx / (dl || 1); tz = dz / (dl || 1); sp = 1.9;
+        tx = dx / (dl || 1); tz = dz / (dl || 1); sp = 1.5;
         this.yaw = dampAngle(this.yaw, Math.atan2(tx, tz), 3.5, dt);
       }
       this.vel.x += (tx * sp - this.vel.x) * Math.min(1, 6.5 * dt);
@@ -1341,7 +1309,10 @@ export class Droid implements GroundEnemy {
     if (!farLod || this.lodToggle === 0) {
       const animDt = farLod ? dt * 2 : dt;
       const spd = Math.hypot(this.vel.x, this.vel.z);
-      av.locomotion(spd, this.pos.y <= g.h + 0.15, false, this.vel.y, false, false, 1, 0, animDt);
+      const sinY = Math.sin(this.yaw), cosY = Math.cos(this.yaw);
+      const localFwd = spd > 0.2 ? (this.vel.x * sinY + this.vel.z * cosY) / spd : 1;
+      const localRight = spd > 0.2 ? (this.vel.x * (-cosY) + this.vel.z * sinY) / spd : 0;
+      av.locomotion(spd, this.pos.y <= g.h + 0.15, false, this.vel.y, false, false, localFwd, localRight, animDt, this.crouching);
       // Apply cover-crouch & directional hit-stagger body offsets AFTER av.locomotion so they are never wiped!
       av.body.position.set(0, -0.38 * this.crouchBlend + this.hitReactBodyY * hrK, -0.04 * rk);
       av.body.rotation.set(
@@ -1400,14 +1371,13 @@ export class Droid implements GroundEnemy {
     _vTgt.z += (rnd() - 0.5) * 1.5;
     _vTgt.addScaledVector(p.vel, (_vMuzzle.distanceTo(_vTgt) / 42) * 0.52);
     _vTgt.sub(_vMuzzle).normalize().multiplyScalar(42);
-    const isClone = this.trooperVariant !== 'stormtrooper';
     this.game.bolts.fire(_vMuzzle, _vTgt, 'enemy', {
       damage: 8,
       life: 2.5,
       length: 1.65,
-      color: isClone ? 0x3898ff : 0xff2e28,
+      color: 0x3898ff,
     });
-    this.game.fx.flash(_vMuzzle, isClone ? 0x54b8ff : 0xff4030, 0.5, 0.06);
+    this.game.fx.flash(_vMuzzle, 0x54b8ff, 0.5, 0.06);
     this.game.audio.blaster(this.pos);
   }
 }
@@ -1715,7 +1685,8 @@ export class Duelist implements GroundEnemy {
         from,
         hitInfo,
       );
-      this.avatar.oneShot('Hit_Chest', { timeScale: 1.12 });
+      const hitClip = hitInfo?.hitZone === 'head' && this.avatar.has('Hit_Head') ? 'Hit_Head' : 'Hit_Chest';
+      this.avatar.oneShot(hitClip, { timeScale: 0.95 });
     }
     if (this.hp <= 0) {
       this.alive = false; this.grabRig.reset(); this.dyingT = 3.6; this.respawnT = 45;
@@ -1814,10 +1785,10 @@ export class Duelist implements GroundEnemy {
     } else if (this.aggro && this.recoil <= 0 && this.guardBrokenT <= 0) {
       this.yaw = dampAngle(this.yaw, Math.atan2(toP.x, toP.z), 9, dt);
       const nx = toP.x / (dist || 1), nz = toP.z / (dist || 1);
-      if (dist > 2.5) { tx = nx; tz = nz; sp = dist > 6.5 ? 5.2 : 3.2; }
-      else if (dist < 1.55) { tx = -nx; tz = -nz; sp = 2.1; }
+      if (dist > 2.5) { tx = nx; tz = nz; sp = dist > 6.5 ? 4.1 : 2.6; }
+      else if (dist < 1.55) { tx = -nx; tz = -nz; sp = 1.7; }
       else {
-        tx = nz * this.strafeDir; tz = -nx * this.strafeDir; sp = 1.9;
+        tx = nz * this.strafeDir; tz = -nx * this.strafeDir; sp = 1.5;
         if (Math.random() < dt * 0.45) this.strafeDir *= -1;
       }
       if (!this.swing && this.attackCD <= 0 && dist < 3.25) {
@@ -1828,7 +1799,7 @@ export class Duelist implements GroundEnemy {
         this.swing = {
           u: r.u,
           t: 0,
-          dur: Math.max(0.58, st.dur * (unblockable ? 2.15 : isHeavy ? 1.85 : 1.65)),
+          dur: Math.max(0.72, st.dur * (unblockable ? 1.95 : isHeavy ? 1.68 : 1.52)),
           dmg: Math.round(st.dmg * (unblockable ? 0.78 : isHeavy ? 0.62 : 0.46)),
           staggerDmg: 16,
           stanceId: this.stance,
@@ -1852,21 +1823,21 @@ export class Duelist implements GroundEnemy {
       }
     } else if (!this.aggro) {
       const dx = this.home.x - this.pos.x, dz = this.home.z - this.pos.z, dl = Math.hypot(dx, dz);
-      if (dl > 1.5) { tx = dx / dl; tz = dz / dl; sp = 2; this.yaw = dampAngle(this.yaw, Math.atan2(tx, tz), 4, dt); }
+      if (dl > 1.5) { tx = dx / dl; tz = dz / dl; sp = 1.6; this.yaw = dampAngle(this.yaw, Math.atan2(tx, tz), 4, dt); }
     }
 
     if (this.stun <= 0) {
       if (this.swing) sp *= 0.42;
       if (this.recoil > 0 || this.guardBrokenT > 0) sp = 0;
-      this.vel.x += (tx * sp - this.vel.x) * Math.min(1, 8 * dt);
-      this.vel.z += (tz * sp - this.vel.z) * Math.min(1, 8 * dt);
+      this.vel.x += (tx * sp - this.vel.x) * Math.min(1, 7.2 * dt);
+      this.vel.z += (tz * sp - this.vel.z) * Math.min(1, 7.2 * dt);
       this.vel.y = 0;
     }
 
     if (this.swing && !this.swing.lungeDone && this.swing.t >= this.swing.dur * 0.30) {
       this.swing.lungeDone = true;
-      this.vel.x += Math.sin(this.yaw) * 3.8;
-      this.vel.z += Math.cos(this.yaw) * 3.8;
+      this.vel.x += Math.sin(this.yaw) * 2.8;
+      this.vel.z += Math.cos(this.yaw) * 2.8;
     }
 
     this.pos.addScaledVector(this.vel, dt);
@@ -1963,30 +1934,38 @@ export class Duelist implements GroundEnemy {
 
     const dHr = this.hitReactT > 0 ? Math.sin((this.hitReactT / Math.max(0.08, this.hitReactDur)) * Math.PI) : 0;
     const stagSlump = this.guardBrokenT > 0 ? clamp(this.guardBrokenT / 0.35, 0, 1) : 0;
+    const armed = av.saber.on || av.saber.extended > 0;
+    const pr = armed ? bladePose(this.swing, this.stance, this.blockT > 0 ? 1 : 0, _h, _a, game.time, 0, false) : null;
     av.root.position.copy(this.pos);
     av.root.rotation.set(0, this.yaw, 0);
-    av.locomotion(Math.hypot(this.vel.x, this.vel.z), true, false, 0, av.saber.on, this.blockT > 0, 1, 0, dt);
-    // Apply duelist stagger slump & directional hit-react AFTER av.locomotion so they are visibly preserved!
-    av.body.position.set(0, this.hitReactBodyY * dHr - 0.24 * stagSlump, 0);
+    const dSpd = Math.hypot(this.vel.x, this.vel.z);
+    const dSinY = Math.sin(this.yaw), dCosY = Math.cos(this.yaw);
+    const dFwd = dSpd > 0.2 ? (this.vel.x * dSinY + this.vel.z * dCosY) / dSpd : 1;
+    const dRight = dSpd > 0.2 ? (this.vel.x * (-dCosY) + this.vel.z * dSinY) / dSpd : 0;
+    av.locomotion(dSpd, true, false, 0, av.saber.on, this.blockT > 0, dFwd, dRight, dt, false);
+    // Apply Ghost of Tsushima full-body dip/spin, stagger slump & directional hit-react AFTER av.locomotion
+    av.body.position.set(0, this.hitReactBodyY * dHr - 0.24 * stagSlump - (pr?.bodyDip ?? 0) * 0.45, 0);
     av.body.rotation.set(
-      this.hitReactPitch * 0.55 * dHr + 0.30 * stagSlump,
-      0,
-      this.hitReactRoll * 0.65 * dHr + Math.sin(game.time * 7) * 0.06 * stagSlump,
+      this.hitReactPitch * 0.55 * dHr + 0.30 * stagSlump + (pr?.bodyLeanZ ?? 0) * 0.45,
+      pr?.bodySpinYaw ?? 0,
+      this.hitReactRoll * 0.65 * dHr + Math.sin(game.time * 5.2) * 0.05 * stagSlump + (pr?.bodyLeanX ?? 0) * 0.45,
     );
     av.update(dt);
-    const armed = av.saber.on || av.saber.extended > 0;
     av.saber.unblockableGlow = this.swing?.unblockable ? 1 : 0;
-    if (armed) {
-      const pr = bladePose(this.swing, this.stance, this.blockT > 0 ? 1 : 0, _h, _a, game.time, 0, false);
+    if (armed && pr) {
       if (stagSlump > 0.1) {
         _h.y -= 0.18 * stagSlump;
         _a.set(-0.55, -0.62, 0.56).normalize();
       }
       av.saber.pose(_h, _a);
       poseAvatarToSaber(av, true, (this.swing ? twistYaw : pr.twistYaw) + this.hitReactYaw * dHr, (this.swing ? twistPitch : pr.twistPitch) + this.hitReactPitch * dHr + 0.18 * stagSlump, pr);
+      const lookYawTotal = (dHr > 0.02 ? this.hitReactHeadYaw * dHr : 0) + (pr.headCounterYaw ?? 0);
+      const lookPitchTotal = dHr > 0.02 ? this.hitReactHeadPitch * dHr : 0;
+      if (Math.abs(lookYawTotal) > 0.01 || Math.abs(lookPitchTotal) > 0.01) {
+        av.look(clamp(lookYawTotal, -0.65, 0.65), lookPitchTotal);
+      }
       if (dHr > 0.02) {
         av.twist(0, 0, this.hitReactRoll * 0.7 * dHr);
-        av.look(this.hitReactHeadYaw * dHr, this.hitReactHeadPitch * dHr);
       }
     } else if (dHr > 0.02) {
       av.twist(this.hitReactYaw * dHr, this.hitReactPitch * dHr, this.hitReactRoll * dHr);
@@ -2160,7 +2139,7 @@ export class AtStWalkerEnemy implements GroundEnemy {
       if (wl < 3.0) this.wp = (this.wp + 1) % this.patrol.length;
       const tx = wx / (wl || 1);
       const tz = wz / (wl || 1);
-      const walkSpd = engaged ? 3.8 : 3.0;
+      const walkSpd = engaged ? 3.2 : 2.5;
       this.yaw = dampAngle(this.yaw, engaged ? Math.atan2(dxP, dzP) : Math.atan2(tx, tz), 1.8, dt);
       const fwdX = Math.sin(this.yaw);
       const fwdZ = Math.cos(this.yaw);
@@ -2176,7 +2155,7 @@ export class AtStWalkerEnemy implements GroundEnemy {
     this.pos.y = this.game.terrain.heightAt(this.pos.x, this.pos.z);
 
     if (moving) {
-      this.walkPhase += dt * 3.1;
+      this.walkPhase += dt * 2.6;
       const s = Math.sin(this.walkPhase);
       if (this.legL) this.legL.rotation.x = s * 0.34;
       if (this.legR) this.legR.rotation.x = -s * 0.34;
@@ -2401,22 +2380,21 @@ export class EnemyManager {
   constructor(private game: Game) {
     const tY = game.terrain.zoneHeight['temple'];
     const { x, z } = TEMPLE;
-    // 10 Stormtrooper defenders across the Grand Temple Ruins courtyard, amphitheater & flanks
+    // 10 Clone Trooper defenders across the Grand Temple Ruins courtyard, amphitheater & flanks
     for (let i = 0; i < 10; i++) {
       const a0 = (i / 10) * Math.PI * 2;
       const r = i < 6 ? (22 + (i % 2) * 10) : (38 + (i % 2) * 8);
       const pts: THREE.Vector3[] = [];
       for (let k = 0; k < 4; k++) { const a = a0 + k * 0.45; pts.push(new THREE.Vector3(x + Math.cos(a) * r, tY, z + Math.sin(a) * r)); }
       pts.push(...pts.slice(1, -1).reverse());
-      const templeVariant: TrooperVariant =
-        i === 1 || i === 4 ? 'clone_p2' : i === 7 ? 'clone_p1' : 'stormtrooper';
+      const templeVariant: TrooperVariant = i % 3 === 2 ? 'clone_p1' : 'clone_p2';
       this.sandboxGround.push(new Droid(game, pts, false, templeVariant));
     }
-    // 4 Town Plaza & Outpost Stormtrooper patrols
+    // 4 Town Plaza & Outpost Clone Trooper patrols
     for (const [px, pz] of [[-560, -330], [-600, -200], [-14, 316], [14, 322]]) {
       const pts = [new THREE.Vector3(px, 0, pz), new THREE.Vector3(px + 14, 0, pz + 10)];
       pts.forEach((p) => { p.y = game.terrain.heightAt(p.x, p.z); });
-      this.sandboxGround.push(new Droid(game, pts));
+      this.sandboxGround.push(new Droid(game, pts, false, 'clone_p2'));
     }
     // 4 Rogue Sith Duelists around the Temple steps & upper dueling plaza
     for (const [dx, dz] of [[-9, 27], [9, 27], [-14, 44], [14, 44]]) {

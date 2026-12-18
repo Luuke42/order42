@@ -126,7 +126,7 @@ export class ScorchMarks {
    * Stamp a glowing lightsaber scorch mark on a surface at `pos` with normal `normal`,
    * stretched along `dir`. Returns true if a new mark was stamped (respecting distance throttle).
    */
-  stamp(pos: THREE.Vector3, normal: THREE.Vector3, dir: THREE.Vector3, width = 0.24, length = 0.62): boolean {
+  stamp(pos: THREE.Vector3, normal: THREE.Vector3, dir: THREE.Vector3, width = 0.12, length = 0.42): boolean {
     if (this.time - this.lastStampT < 0.14 && pos.distanceToSquared(this.lastPos) < 0.24 * 0.24) {
       return false;
     }
@@ -158,7 +158,7 @@ export class ScorchMarks {
 
     slot.charMesh.position.copy(pos).addScaledVector(_n, 0.016);
     slot.charMesh.quaternion.setFromRotationMatrix(_m);
-    slot.charMesh.scale.set(w * 1.18, l * 1.06, 1);
+    slot.charMesh.scale.set(w * 1.02, l * 0.94, 1);
     slot.charMesh.visible = true;
     slot.charMat.opacity = 0.85;
 

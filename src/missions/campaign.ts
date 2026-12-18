@@ -7,7 +7,6 @@ import { loadSaberConfig, saveSaberConfig } from '../core/saberConfig';
 import {
   attachCapitalEngineGlows,
   buildFotgFighterMesh,
-  buildVenatorDorsalHangar,
   cloneFotgModel,
   loadFotgModel,
 } from '../entities/fotgModels';
@@ -19,6 +18,7 @@ import { GlowingBolt } from '../fx/lightning';
 import { StarClusterMaelstrom } from '../fx/starClusterMaelstrom';
 import { openDialogue, isDialogueOpen, type DialogueTree } from '../ui/dialogue';
 import type { ForceProp } from '../world/builders';
+import { applyPbrSurface } from '../world/pbrMaterials';
 import type { OBB } from '../world/physics';
 import type { Bolt } from '../fx/bolts';
 import { Ship, type LockableTarget } from '../vehicles/ship';
@@ -480,7 +480,11 @@ function buildVenatorBreakupChunks(source: THREE.Object3D, hullScale: number): V
   });
 
   if (slicedMeshes === 0) {
-    const steelMat = new THREE.MeshStandardMaterial({ color: 0xb6bec8, roughness: 0.44, metalness: 0.56 });
+    const steelMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0xb6bec8, roughness: 0.44, metalness: 0.56 }),
+      'imperialSteel',
+      { repeatX: 4, repeatY: 4 },
+    );
     const sizes: [number, number, number, number, number, number][] = [
       [46, 20, 105, 0, 0, 130],
       [52, 18, 150, -40, 0, -10],
@@ -516,6 +520,9 @@ export class EscapeOrderCampaign {
   onCutsceneBannerChange?: (open: boolean, speaker: string, line: string, hint: string) => void;
 
   private built = false;
+  private worldGroupMounted = false;
+  private assetsReadyPromise: Promise<void> | null = null;
+  private assetsReadyModeKey = '';
   private phase: CampaignPhase = 'act1_intro_cutscene';
   private phaseT = 0;
   private currentCp = 0;
@@ -559,6 +566,7 @@ export class EscapeOrderCampaign {
   private conduitBolts: { bolt: GlowingBolt; pts: Float32Array; a: THREE.Vector3; b: THREE.Vector3 }[] = [];
   private captainGroup = new THREE.Group();
   private captainFallback = new THREE.Group();
+  private captainSkinGroup: THREE.Group | null = null;
   private captainSkinPromise: Promise<void> | null = null;
   private captainDialogueDone = false;
   private bayDoorLeft!: THREE.Mesh;
@@ -743,41 +751,56 @@ export class EscapeOrderCampaign {
   // Async Asset Preload (called behind loading screen)
   // ---------------------------------------------------------------------------
   async ensureAssetsReady(): Promise<void> {
-    if (!this.maceSkin) {
-      const src = await loadMaceWinduSource(this.game.input.isMobile);
-      if (src) {
-        this.maceSkin = new MaceWinduSkin(src, this.game.input.isMobile);
-      }
-    }
-    if (this.active && this.maceSkin) {
-      const useDroid = this.phase === 'act3_tython' && (this.tythonWorld.progress.droidArmEquipped || this.freeRoamMode);
-      this.game.player.avatar.setMaceWinduSkin(this.maceSkin, !useDroid);
-      if (useDroid) this.maceSkin.setProstheticDroidArm(true);
-    }
-    if (this.maceEta2) {
-      await this.maceEta2.preloadCockpit();
-    }
     const isTythonOnly = this.freeRoamMode || this.phase === 'act3_tython';
-    const readyJobs: Promise<unknown>[] = [];
-    if (!isTythonOnly) {
-      // Act I Coruscant Guard & Act II Republic Venator: warm caches behind loading screen on all devices
-      readyJobs.push(
-        loadCloneTrooperSource('clone_p2', this.game.input.isMobile),
-        this.ensureCaptainSkin(),
-        this.game.enemies.ensureTrooperSkinsReady(),
-        loadFotgModel('venator', this.game.input.isMobile).then((venModel) => {
-          if (venModel && this.built && !this.venatorGlbAttached) {
-            this.attachVenatorHull(venModel);
-          }
-        }),
-      );
+    const modeKey = `${isTythonOnly ? 'tython' : 'full'}:${this.game.isUltraLowGraphics ? 'ul' : 'std'}`;
+    if (this.assetsReadyPromise && this.assetsReadyModeKey === modeKey) {
+      return this.assetsReadyPromise;
     }
-    if (isTythonOnly || !this.game.input.isMobile) {
-      readyJobs.push(this.tythonWorld.preloadAssets());
-    }
-    if (readyJobs.length > 0) {
-      await Promise.all(readyJobs);
-    }
+    this.assetsReadyModeKey = modeKey;
+    const job = (async () => {
+      const lowMem = this.game.isMobileGraphics || this.game.input.isMobile;
+      if (!this.maceSkin) {
+        const src = await loadMaceWinduSource(lowMem);
+        if (src) {
+          this.maceSkin = new MaceWinduSkin(src, lowMem);
+        }
+      }
+      if (this.active && this.maceSkin) {
+        const useDroid = this.phase === 'act3_tython' && (this.tythonWorld.progress.droidArmEquipped || this.freeRoamMode);
+        this.game.player.avatar.setMaceWinduSkin(this.maceSkin, !useDroid);
+        if (useDroid) this.maceSkin.setProstheticDroidArm(true);
+      }
+      if (this.maceEta2 && !(this.game.isUltraLowGraphics && this.game.shipCamMode !== 'cockpit')) {
+        await this.maceEta2.preloadCockpit();
+      }
+      const readyJobs: Promise<unknown>[] = [];
+      if (!isTythonOnly) {
+        // Act I Coruscant Guard & Act II Republic Venator: warm caches behind loading screen on all devices
+        readyJobs.push(
+          loadCloneTrooperSource('clone_p2', lowMem),
+          this.ensureCaptainSkin(),
+          this.game.enemies.ensureTrooperSkinsReady(),
+          loadFotgModel('venator', lowMem).then((venModel) => {
+            if (venModel && this.built && !this.venatorGlbAttached) {
+              this.attachVenatorHull(venModel);
+            }
+          }),
+        );
+      }
+      if (isTythonOnly || !lowMem) {
+        if (lowMem && readyJobs.length > 0) {
+          await Promise.all(readyJobs);
+          await this.tythonWorld.preloadAssets();
+          return;
+        }
+        readyJobs.push(this.tythonWorld.preloadAssets());
+      }
+      if (readyJobs.length > 0) {
+        await Promise.all(readyJobs);
+      }
+    })();
+    this.assetsReadyPromise = job;
+    return job;
   }
 
   /** Swap Captain CT-4119's placeholder for the real posed Phase II Coruscant Guard clone skin (once). */
@@ -787,6 +810,7 @@ export class EscapeOrderCampaign {
         .then((skinGroup) => {
           if (!skinGroup) return;
           skinGroup.name = 'CaptainCT4119CloneSkin';
+          this.captainSkinGroup = skinGroup;
           this.captainGroup.add(skinGroup);
           this.captainFallback.visible = false;
         })
@@ -1211,16 +1235,30 @@ export class EscapeOrderCampaign {
   // ---------------------------------------------------------------------------
   // Lifecycle: enter / respawnAtCheckpoint / exit
   // ---------------------------------------------------------------------------
-  enter(useCheckpoint = false, forcedCp?: number): void {
-    this.freeRoamMode = false;
+  private ensureWorldGroupMounted(): void {
+    if (this.worldGroupMounted) return;
+    this.worldGroupMounted = true;
+    this.worldGroup.add(
+      this.act1Group,
+      this.spaceBackdropGroup,
+      this.isdGroup,
+      this.iceMoonGroup,
+      this.ringGroup,
+      this.clusterGroup,
+      this.tythonWorld.group,
+    );
+  }
+
+  private ensureAct12Built(): void {
+    this.ensureWorldGroupMounted();
     if (!this.built) {
       this.buildScene();
       this.built = true;
     }
-    if (!this.worldGroup.parent) {
-      this.game.scene.add(this.worldGroup);
-    }
+  }
 
+  enter(useCheckpoint = false, forcedCp?: number): void {
+    this.freeRoamMode = false;
     const saved = useCheckpoint ? EscapeOrderCampaign.getSavedCheckpoint() : null;
     const resumeCp =
       typeof forcedCp === 'number'
@@ -1228,6 +1266,14 @@ export class EscapeOrderCampaign {
         : saved
           ? clamp(saved.cp, 0, CHECKPOINT_DEFS.length - 1)
           : 0;
+    if (resumeCp >= 5 && this.game.isUltraLowGraphics) {
+      this.ensureWorldGroupMounted();
+    } else {
+      this.ensureAct12Built();
+    }
+    if (!this.worldGroup.parent) {
+      this.game.scene.add(this.worldGroup);
+    }
     this.pendingTythonProgress =
       typeof forcedCp === 'number'
         ? null
@@ -1300,10 +1346,7 @@ export class EscapeOrderCampaign {
 
   /** Boot directly into unlocked Planet Tython Free Roam (full Samurai-Jedi gear, Droid arm, purified saber, all Rebel ships, zero story locks). */
   startTythonFreeRoam(): void {
-    if (!this.built) {
-      this.buildScene();
-      this.built = true;
-    }
+    this.ensureWorldGroupMounted();
     if (!this.worldGroup.parent) {
       this.game.scene.add(this.worldGroup);
     }
@@ -1513,6 +1556,7 @@ export class EscapeOrderCampaign {
     }
 
     // Restore Mace Act I-II left-arm stump appearance & active ForceProps
+    this.ensureAct12Built();
     if (this.game.world) {
       this.game.world.forceProps = this.campaignForceProps;
     }
@@ -1666,15 +1710,7 @@ export class EscapeOrderCampaign {
   // Scene Construction (called once lazily on first campaign launch)
   // ---------------------------------------------------------------------------
   private buildScene(): void {
-    this.worldGroup.add(
-      this.act1Group,
-      this.spaceBackdropGroup,
-      this.isdGroup,
-      this.iceMoonGroup,
-      this.ringGroup,
-      this.clusterGroup,
-      this.tythonWorld.group,
-    );
+    this.ensureWorldGroupMounted();
 
     this.buildAct1CoruscantDepths();
     this.buildSpaceBackdrop();
@@ -1882,7 +1918,11 @@ export class EscapeOrderCampaign {
     }
 
     // 4. Two Shatterable Blast-Door Debris Barricades (z = 276 & z = 178)
-    const slabMat = new THREE.MeshStandardMaterial({ color: 0x3b424e, roughness: 0.48, metalness: 0.72 });
+    const slabMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0x3b424e, roughness: 0.48, metalness: 0.72 }),
+      'imperialDarkSteel',
+      { repeatX: 2, repeatY: 2 },
+    );
     const slabConfigs: [number, number, number, number, number, number][] = [
       [-4.4, 1.8, 0, 5.6, 3.6, 1.3],
       [4.4, 1.8, 0, 5.6, 3.6, 1.3],
@@ -1938,7 +1978,10 @@ export class EscapeOrderCampaign {
 
     // 10 Force-interactive canisters & crates across the expanded Level 1313 trench
     const crateGeo = new THREE.BoxGeometry(1.15, 1.15, 1.15);
-    const crateMat = new THREE.MeshStandardMaterial({ color: 0x4b5868, roughness: 0.45, metalness: 0.65 });
+    const crateMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0x4b5868, roughness: 0.45, metalness: 0.65 }),
+      'imperialSteel',
+    );
     const propPositions = [
       new THREE.Vector3(-4.5, ACT1_FLOOR_Y + 0.6, 290),
       new THREE.Vector3(4.5, ACT1_FLOOR_Y + 0.6, 286),
@@ -2002,7 +2045,10 @@ export class EscapeOrderCampaign {
     // this lightweight silhouette only covers the first frames if the GLB is still streaming.
     this.captainGroup.position.copy(ACT1_CAPTAIN_POS);
     this.captainGroup.rotation.y = 0;
-    const armorWhite = new THREE.MeshStandardMaterial({ color: 0xe6eaf0, roughness: 0.36, metalness: 0.25 });
+    const armorWhite = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0xe6eaf0, roughness: 0.36, metalness: 0.25 }),
+      'republicArmor',
+    );
     const visorMat = new THREE.MeshStandardMaterial({ color: 0x0e1218, roughness: 0.18, metalness: 0.85 });
     const torso = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.68, 0.32), armorWhite);
     torso.position.y = 1.26;
@@ -2016,7 +2062,10 @@ export class EscapeOrderCampaign {
     // Crimson captain's command pauldron (left shoulder) kept on top of the real armor skin
     const pauldron = new THREE.Mesh(
       new THREE.CylinderGeometry(0.13, 0.15, 0.2, 10, 1, true, -Math.PI * 0.2, Math.PI * 1.4),
-      new THREE.MeshStandardMaterial({ color: 0xa42228, roughness: 0.5, metalness: 0.2, side: THREE.DoubleSide }),
+      applyPbrSurface(
+        new THREE.MeshStandardMaterial({ color: 0xa42228, roughness: 0.5, metalness: 0.2, side: THREE.DoubleSide }),
+        'republicArmor',
+      ),
     );
     pauldron.rotation.z = Math.PI * 0.5;
     pauldron.position.set(0.24, 1.47, 0);
@@ -2030,7 +2079,11 @@ export class EscapeOrderCampaign {
     void this.ensureCaptainSkin();
 
     // Sliding Landing Bay Blast Doors at z = -66
-    const doorMat = new THREE.MeshStandardMaterial({ color: 0x2b3340, roughness: 0.45, metalness: 0.78 });
+    const doorMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0x2b3340, roughness: 0.45, metalness: 0.78 }),
+      'imperialDarkSteel',
+      { repeatX: 3, repeatY: 2 },
+    );
     this.bayDoorLeft = new THREE.Mesh(new THREE.BoxGeometry(11.8, 7.6, 1.4), doorMat);
     this.bayDoorLeft.position.set(-5.9, ACT1_FLOOR_Y + 3.8, ACT1_BAY_DOOR_Z);
     this.bayDoorRight = new THREE.Mesh(new THREE.BoxGeometry(11.8, 7.6, 1.4), doorMat);
@@ -2083,13 +2136,17 @@ export class EscapeOrderCampaign {
     // Distant glowing Coruscant city-planet sphere below Act II-A battle
     const coruscantSphere = new THREE.Mesh(
       new THREE.SphereGeometry(520, 32, 24),
-      new THREE.MeshStandardMaterial({
-        color: 0x2a3548,
-        emissive: 0x7a4822,
-        emissiveIntensity: 0.55,
-        roughness: 0.75,
-        metalness: 0.18,
-      }),
+      applyPbrSurface(
+        new THREE.MeshStandardMaterial({
+          color: 0x38465e,
+          emissive: 0x7a4822,
+          emissiveIntensity: 0.55,
+          roughness: 0.75,
+          metalness: 0.18,
+        }),
+        'cityTowerSteel',
+        { repeatX: 14, repeatY: 7 },
+      ),
     );
     coruscantSphere.position.set(180, SPACE_Y - 760, -1450);
     g.add(coruscantSphere);
@@ -2103,8 +2160,6 @@ export class EscapeOrderCampaign {
       this.isdGroup.remove(c.group);
     }
 
-    const dorsalHangar = buildVenatorDorsalHangar(this.game.input.isMobile, 'venator');
-    venatorModel.add(dorsalHangar.group);
     const engGlow = attachCapitalEngineGlows(venatorModel, 'venator', {
       color: 0x52d4ff,
       lite: this.game.input.isMobile,
@@ -2139,8 +2194,16 @@ export class EscapeOrderCampaign {
     } else {
       // Crisp fallback Republic Venator double-bridge wedge until ensureAssetsReady attaches GLB
       const hull = new THREE.Group();
-      const steel = new THREE.MeshStandardMaterial({ color: 0xb0b8c2, roughness: 0.44, metalness: 0.54 });
-      const stripe = new THREE.MeshStandardMaterial({ color: 0x7a1e24, roughness: 0.52, metalness: 0.35 });
+      const steel = applyPbrSurface(
+        new THREE.MeshStandardMaterial({ color: 0xb0b8c2, roughness: 0.44, metalness: 0.54 }),
+        'imperialSteel',
+        { repeatX: 6, repeatY: 6 },
+      );
+      const stripe = applyPbrSurface(
+        new THREE.MeshStandardMaterial({ color: 0x7a1e24, roughness: 0.52, metalness: 0.35 }),
+        'republicArmor',
+        { repeatX: 1, repeatY: 6 },
+      );
       const wedge = new THREE.Mesh(new THREE.ConeGeometry(92, 420, 4).rotateY(Math.PI * 0.25).rotateX(Math.PI * 0.5), steel);
       wedge.scale.set(1.0, 0.22, 1.0);
       const dorsalStripe = new THREE.Mesh(new THREE.BoxGeometry(24, 3, 250), stripe);
@@ -2455,11 +2518,11 @@ export class EscapeOrderCampaign {
     this.shrineSaberGroup.position.set(0, 2.15, 0);
     const hilt = new THREE.Mesh(
       new THREE.CylinderGeometry(0.055, 0.068, 0.56, 12),
-      new THREE.MeshStandardMaterial({ color: 0x1b1d24, metalness: 0.88, roughness: 0.24 }),
+      applyPbrSurface(new THREE.MeshStandardMaterial({ color: 0x1b1d24, metalness: 0.88, roughness: 0.24 }), 'imperialDarkSteel'),
     );
     const emitter = new THREE.Mesh(
       new THREE.CylinderGeometry(0.08, 0.06, 0.14, 10),
-      new THREE.MeshStandardMaterial({ color: 0x8e2428, metalness: 0.82, roughness: 0.28 }),
+      applyPbrSurface(new THREE.MeshStandardMaterial({ color: 0x8e2428, metalness: 0.82, roughness: 0.28 }), 'agedBronze'),
     );
     emitter.position.y = 0.30;
     this.shrineBladeInner = new THREE.Mesh(
@@ -2535,18 +2598,26 @@ export class EscapeOrderCampaign {
     g.position.copy(RING_POS);
 
     // Gilded brushed electrum gold & burnished obsidian-bronze metallic PBR materials
-    const goldMat = new THREE.MeshStandardMaterial({
-      color: 0xdfb152,
-      roughness: 0.22,
-      metalness: 0.90,
-      emissive: 0x2a1b04,
-      emissiveIntensity: 0.28,
-    });
-    const bronzeMat = new THREE.MeshStandardMaterial({
-      color: 0x725426,
-      roughness: 0.30,
-      metalness: 0.86,
-    });
+    const goldMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({
+        color: 0xdfb152,
+        roughness: 0.22,
+        metalness: 0.90,
+        emissive: 0x2a1b04,
+        emissiveIntensity: 0.28,
+      }),
+      'templeGold',
+      { repeatX: 6, repeatY: 2 },
+    );
+    const bronzeMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({
+        color: 0x725426,
+        roughness: 0.30,
+        metalness: 0.86,
+      }),
+      'agedBronze',
+      { repeatX: 4, repeatY: 2 },
+    );
 
     // Grand Distant Outer Golden Hyperspace Docking Ring (radius 32m)
     const outerRing = new THREE.Mesh(new THREE.TorusGeometry(32, 2.8, 14, 52), goldMat);
@@ -2654,21 +2725,33 @@ export class EscapeOrderCampaign {
     }
 
     // 2. Drifting Crystalline Asteroids flanking the serpentine corridor
-    const rockMat = new THREE.MeshStandardMaterial({ color: 0x383244, roughness: 0.72, metalness: 0.28 });
-    const crystalMat = new THREE.MeshStandardMaterial({
-      color: 0xe8b070,
-      emissive: 0x6a3a12,
-      emissiveIntensity: 0.75,
-      roughness: 0.18,
-      metalness: 0.4,
-    });
-    const goldMat = new THREE.MeshStandardMaterial({
-      color: 0xffd068,
-      emissive: 0x986416,
-      emissiveIntensity: 0.65,
-      roughness: 0.22,
-      metalness: 0.55,
-    });
+    const rockMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0x463f54, roughness: 0.72, metalness: 0.28 }),
+      'darkBasalt',
+      { repeatX: 2, repeatY: 2 },
+    );
+    const crystalMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({
+        color: 0xe8b070,
+        emissive: 0x6a3a12,
+        emissiveIntensity: 0.75,
+        roughness: 0.18,
+        metalness: 0.4,
+      }),
+      'kyberCrystal',
+      { repeatX: 2, repeatY: 2 },
+    );
+    const goldMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({
+        color: 0xffd068,
+        emissive: 0x986416,
+        emissiveIntensity: 0.65,
+        roughness: 0.22,
+        metalness: 0.55,
+      }),
+      'kyberCrystal',
+      { repeatX: 2, repeatY: 2 },
+    );
     const astGeo = new THREE.DodecahedronGeometry(1, 0);
 
     const astCount = this.game.input.isMobile ? 40 : 68;
@@ -3437,6 +3520,12 @@ export class EscapeOrderCampaign {
       this.bayDoorOpen = Math.min(1, this.bayDoorOpen + dt * 1.1);
       this.bayDoorLeft.position.x = -5.9 - this.bayDoorOpen * 9.5;
       this.bayDoorRight.position.x = 5.9 + this.bayDoorOpen * 9.5;
+    }
+
+    // Conflicted Clone Captain CT-4119 guard idle breathing & scan motion
+    const updateGuard = this.captainSkinGroup?.userData.updateIdle as ((time: number, actionActive?: boolean) => void) | undefined;
+    if (updateGuard) {
+      updateGuard(this.game.time, !this.captainDialogueDone);
     }
 
     // Pulse landing pad beacon & ambient neon lights

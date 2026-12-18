@@ -417,6 +417,12 @@ export const POI_MONOLITH = makePoi('monolith', 'Far-Side Monolith Summit', 'MON
 export const POI_RELAY_SPIRE = makePoi('relay_spire', 'Imperial Relay Spire', 'RELAY SPIRE', 10.0, -15, 76, 36, 86, 'landmark');
 export const POI_LIGHTHOUSE = makePoi('lighthouse', 'Tython Coastal Lighthouse', 'LIGHTHOUSE', 68.0, 12, 20, 26, 64, 'landmark');
 export const POI_STONE_CIRCLE = makePoi('stone_circle', 'Ancient Standing Stone Circle', 'STONE CIRCLE', 48.0, 95, 40, 32, 74, 'landmark');
+export const POI_WATERFALL_SHRINE = makePoi('waterfall_shrine', 'Kaleth Falls Meditation Shrine', 'FALLS SHRINE', 72.0, -32, 34, 28, 66, 'temple');
+export const POI_SUNKEN_AQUEDUCT = makePoi('sunken_aqueduct', "Ancient Je'daii Aqueduct", 'AQUEDUCT', 57.0, 28, 28, 30, 68, 'landmark');
+export const POI_LAAT_CRASH = makePoi('laat_crash', 'Downed Republic LAAT/i Gunship', 'LAAT WRECK', 46.5, -52, 30, 28, 66, 'landmark');
+export const POI_CRYSTAL_ARCH = makePoi('crystal_arch', 'Kyber Crystal Arch Canyon', 'CRYSTAL ARCH', 35.0, 92, 46, 30, 70, 'landmark');
+export const POI_WATCHTOWER_CITADEL = makePoi('watchtower_citadel', "Highland Je'daii Watchtower", 'WATCHTOWER', 53.0, -88, 62, 30, 70, 'temple');
+export const POI_HIGHLAND_VILLAGE = makePoi('highland_village', 'Tythos Highland Village', 'HIGHLAND VILLAGE', 31.0, 58, 22, 40, 82, 'landmark');
 
 // 5 Liberatable Imperial-Occupied Towns distributed across all continents (~1.5 km to ~5.1 km from Base)
 export const POI_TOWNS: readonly TythonSpherePoiDef[] = [
@@ -448,9 +454,130 @@ export const ALL_TYTHON_SPHERE_POIS: readonly TythonSpherePoiDef[] = [
   POI_RELAY_SPIRE,
   POI_LIGHTHOUSE,
   POI_STONE_CIRCLE,
+  POI_WATERFALL_SHRINE,
+  POI_SUNKEN_AQUEDUCT,
+  POI_LAAT_CRASH,
+  POI_CRYSTAL_ARCH,
+  POI_WATCHTOWER_CITADEL,
+  POI_HIGHLAND_VILLAGE,
   ...POI_TOWNS,
   ...POI_SPACEPORTS,
 ];
+
+export interface TythonSphereRiver {
+  readonly id: string;
+  readonly widthM: number;
+  readonly depthM: number;
+  readonly points: readonly THREE.Vector3[];
+}
+
+export const TYTHON_SPHERE_RIVERS: readonly TythonSphereRiver[] = [
+  {
+    id: 'kaleth_river',
+    widthM: 18,
+    depthM: 4.8,
+    points: [
+      latLonToDir(69.5, -48),
+      latLonToDir(72.0, -35),
+      latLonToDir(73.8, -18),
+      latLonToDir(72.4, -2),
+      latLonToDir(69.5, 14),
+    ],
+  },
+  {
+    id: 'aqueduct_river',
+    widthM: 16,
+    depthM: 4.6,
+    points: [
+      latLonToDir(61.5, 44),
+      latLonToDir(58.8, 35),
+      latLonToDir(57.0, 28),
+      latLonToDir(54.2, 21),
+      latLonToDir(50.2, 26),
+    ],
+  },
+  {
+    id: 'crystal_gorge_river',
+    widthM: 17,
+    depthM: 5.0,
+    points: [
+      latLonToDir(35.5, 108),
+      latLonToDir(35.0, 95),
+      latLonToDir(33.2, 79),
+      latLonToDir(31.2, 62),
+      latLonToDir(29.8, 52),
+    ],
+  },
+  {
+    id: 'western_canyon_river',
+    widthM: 19,
+    depthM: 5.2,
+    points: [
+      latLonToDir(47.0, -68),
+      latLonToDir(44.2, -82),
+      latLonToDir(40.5, -94),
+      latLonToDir(35.5, -104),
+      latLonToDir(30.0, -112),
+    ],
+  },
+];
+
+interface MountainRangeSpec {
+  readonly a: THREE.Vector3;
+  readonly b: THREE.Vector3;
+  readonly halfWidthM: number;
+  readonly ridgeBoost: number;
+  readonly freq: number;
+  readonly minDot: number;
+}
+
+const TYTHON_MOUNTAIN_RANGES: readonly MountainRangeSpec[] = (
+  [
+    [latLonToDir(69, -66), latLonToDir(53, -94), 210, 74, 15.0],
+    [latLonToDir(40, 84), latLonToDir(18, 114), 235, 84, 13.5],
+    [latLonToDir(-26, 154), latLonToDir(-49, 169), 245, 90, 12.8],
+  ] as const
+).map(([a, b, halfWidthM, ridgeBoost, freq]) => {
+  const mid = new THREE.Vector3().addVectors(a, b).normalize();
+  const halfSpan = a.angleTo(b) * 0.5 + (halfWidthM + 120) / TYTHON_SPHERE_RADIUS;
+  return {
+    a,
+    b,
+    halfWidthM,
+    ridgeBoost,
+    freq,
+    minDot: Math.cos(Math.min(Math.PI * 0.9, halfSpan)),
+  };
+});
+
+interface RiverSegPrecomp {
+  readonly a: THREE.Vector3;
+  readonly b: THREE.Vector3;
+  readonly widthM: number;
+  readonly depthM: number;
+  readonly minDot: number;
+}
+
+const TYTHON_RIVER_SEGMENTS: readonly RiverSegPrecomp[] = (() => {
+  const out: RiverSegPrecomp[] = [];
+  for (const rv of TYTHON_SPHERE_RIVERS) {
+    for (let i = 0; i < rv.points.length - 1; i++) {
+      const a = rv.points[i];
+      const b = rv.points[i + 1];
+      const mid = new THREE.Vector3().addVectors(a, b).normalize();
+      const ang = a.angleTo(mid) + (rv.widthM * 1.8) / TYTHON_SPHERE_RADIUS;
+      void mid;
+      out.push({
+        a,
+        b,
+        widthM: rv.widthM,
+        depthM: rv.depthM,
+        minDot: Math.cos(Math.min(Math.PI * 0.5, ang * 2.2)),
+      });
+    }
+  }
+  return out;
+})();
 
 // 5 Expansive Continents across the 5.2 km sphere (unit centers + angular radii in radians)
 const CONTINENT_CENTERS: readonly { dir: THREE.Vector3; innerRad: number; outerRad: number; elevBoost: number }[] = [
@@ -653,6 +780,13 @@ export const REBEL_BASE_PAD_OFFSETS: readonly [number, number][] = [
     registerWalkableDisc(padADir, 18.0, 20.2, sp.elev, 1.1);
     registerWalkableDisc(padBDir, 15.0, 17.2, sp.elev, 1.1);
   }
+
+  // 9. New Exploration POIs walkable stone terraces, aqueduct bridge & landing platforms
+  registerWalkableDisc(POI_WATERFALL_SHRINE.dir, 14.0, 16.5, POI_WATERFALL_SHRINE.elev, 1.0);
+  registerWalkableBox(POI_SUNKEN_AQUEDUCT.dir, 5.2, 16.5, 1.8, POI_SUNKEN_AQUEDUCT.elev, 2.2);
+  registerWalkableDisc(POI_CRYSTAL_ARCH.dir, 11.5, 13.8, POI_CRYSTAL_ARCH.elev, 0.8);
+  registerWalkableDisc(POI_WATCHTOWER_CITADEL.dir, 15.5, 18.0, POI_WATCHTOWER_CITADEL.elev, 1.2);
+  registerWalkableDisc(POI_HIGHLAND_VILLAGE.dir, 18.0, 20.5, POI_HIGHLAND_VILLAGE.elev, 0.65);
 })();
 
 // Precompute cosine bounds for all POI plateaus so tythonSphereElev is ultra-fast
@@ -769,6 +903,52 @@ export function tythonSphereElev(dir: THREE.Vector3): number {
   }
 
   let h = -22 + landMask * (26 + contBoost + nBroad + nMid + nFine + ridge + peakBoost) - bayCut;
+
+  // 4b. 3 Dramatic Alpine Mountain Ranges (Kaleth Spine, Ashla Cordilleras, Southern Rift Peaks)
+  for (let i = 0; i < TYTHON_MOUNTAIN_RANGES.length; i++) {
+    const mr = TYTHON_MOUNTAIN_RANGES[i];
+    const dotA = clamp(nx * mr.a.x + ny * mr.a.y + nz * mr.a.z, -1, 1);
+    const dotB = clamp(nx * mr.b.x + ny * mr.b.y + nz * mr.b.z, -1, 1);
+    if (dotA < mr.minDot && dotB < mr.minDot) continue;
+    const abx = mr.b.x - mr.a.x;
+    const aby = mr.b.y - mr.a.y;
+    const abz = mr.b.z - mr.a.z;
+    const abLenSq = abx * abx + aby * aby + abz * abz;
+    const tSeg = clamp(((nx - mr.a.x) * abx + (ny - mr.a.y) * aby + (nz - mr.a.z) * abz) / Math.max(1e-6, abLenSq), 0, 1);
+    const px = mr.a.x + abx * tSeg;
+    const py = mr.a.y + aby * tSeg;
+    const pz = mr.a.z + abz * tSeg;
+    const pInv = 1 / Math.max(1e-6, Math.hypot(px, py, pz));
+    const arcM = Math.acos(clamp(nx * px * pInv + ny * py * pInv + nz * pz * pInv, -1, 1)) * TYTHON_SPHERE_RADIUS;
+    if (arcM < mr.halfWidthM) {
+      const mW = 1 - smoothstep(18, mr.halfWidthM, arcM);
+      const sharp = Math.pow(Math.abs(Math.sin(nx * mr.freq + nz * (mr.freq * 0.88) - ny * (mr.freq * 0.72))), 0.75);
+      const spur = 0.55 + 0.45 * sharp;
+      h += mW * mr.ridgeBoost * spur;
+    }
+  }
+
+  // 4c. Carve 4 Winding Spherical River Channels before POI plateau blending
+  for (let i = 0; i < TYTHON_RIVER_SEGMENTS.length; i++) {
+    const rs = TYTHON_RIVER_SEGMENTS[i];
+    const dotA = nx * rs.a.x + ny * rs.a.y + nz * rs.a.z;
+    if (dotA < rs.minDot) continue;
+    const abx = rs.b.x - rs.a.x;
+    const aby = rs.b.y - rs.a.y;
+    const abz = rs.b.z - rs.a.z;
+    const abLenSq = abx * abx + aby * aby + abz * abz;
+    const tSeg = clamp(((nx - rs.a.x) * abx + (ny - rs.a.y) * aby + (nz - rs.a.z) * abz) / Math.max(1e-6, abLenSq), 0, 1);
+    const px = rs.a.x + abx * tSeg;
+    const py = rs.a.y + aby * tSeg;
+    const pz = rs.a.z + abz * tSeg;
+    const pInv = 1 / Math.max(1e-6, Math.hypot(px, py, pz));
+    const arcM = Math.acos(clamp(nx * px * pInv + ny * py * pInv + nz * pz * pInv, -1, 1)) * TYTHON_SPHERE_RADIUS;
+    const bankW = rs.widthM * 1.45;
+    if (arcM < bankW) {
+      const carveW = 1 - smoothstep(rs.widthM * 0.35, bankW, arcM);
+      h -= carveW * rs.depthM;
+    }
+  }
 
   // 5. Smooth POI plateau blending (guarantees flat clearings for every temple, town, base & spaceport)
   for (let i = 0; i < POI_PLATEAUS.length; i++) {

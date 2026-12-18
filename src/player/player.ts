@@ -314,6 +314,8 @@ export class Player {
   private wasGroundedAnim = true;
   private prevAirVertVel = 0;
   private landCompress = 0;
+  private stopPlantT = 0;
+  private accelLeanFwd = 0;
   private prevFrameYaw = Math.PI;
   private prevFrameFwd = new THREE.Vector3(0, 0, -1);
   private turnBank = 0;
@@ -653,14 +655,14 @@ export class Player {
       const toE = _d.copy(target.pos).sub(this.pos);
       if (toE.lengthSq() > 0.04) this.faceTangentDir(toE);
       this.arkhamTarget = target;
-      this.arkhamDashT = clamp((toE.length() - 1.1) / 28, 0.08, 0.22);
+      this.arkhamDashT = clamp((toE.length() - 1.1) / 20, 0.10, 0.28);
     }
-    this.setTangentVel(this.forward, 24);
+    this.setTangentVel(this.forward, 17.5);
 
     this.swing = {
       u: new THREE.Vector3(0.92, -0.36, 0).normalize(),
       t: 0,
-      dur: 0.46,
+      dur: 0.56,
       dmg: 112,
       staggerDmg: 95,
       stanceId: this.stance,
@@ -690,6 +692,7 @@ export class Player {
     this.game.audio.heavenlyStrike(mid);
     this.game.triggerSlowMo(0.24, 0.26);
     this.game.cam.shake(0.55);
+    this.game.cam.punchFov(2.2);
     this.game.input.rumble(210, 0.85, 0.95);
     this.game.hud.flashCombatBanner('HEAVENLY STRIKE!', '#ffe478');
     return true;
@@ -707,7 +710,7 @@ export class Player {
       }
     }
     if (!otherNear && this.saberOn) {
-      this.zanshinT = 0.88;
+      this.zanshinT = 1.25;
       this.game.triggerSlowMo(0.22, 0.36);
     }
   }
@@ -1397,7 +1400,7 @@ export class Player {
       if (l > 0.01) { wx /= l; wz /= l; } else { wx = -Math.sin(this.yaw); wz = -Math.cos(this.yaw); }
       this.evadeDir.set(wx, 0, wz);
     }
-    this.evadeT = 0.25;
+    this.evadeT = 0.34;
     this.evadeRealStart = performance.now() * 0.001;
     this.swing = null;
     this.recoverT = 0;
@@ -1436,10 +1439,10 @@ export class Player {
       this.rollDir.set(wx, 0, wz);
       this.yaw = Math.atan2(wx, wz);
     }
-    this.rollT = 0.44;
-    this.rollCD = 0.72;
+    this.rollT = 0.56;
+    this.rollCD = 0.84;
     this.swing = null;
-    this.avatar.oneShot('Roll', { timeScale: 2.25 });
+    this.avatar.oneShot('Roll', { timeScale: 1.45 });
     this.game.input.rumble(60, 0.25, 0.2);
   }
 
@@ -1496,9 +1499,9 @@ export class Player {
       const dist = target.pos.distanceTo(this.pos);
       const toE = _d.copy(target.pos).sub(this.pos);
       if (toE.lengthSq() > 0.09) this.faceTangentDir(toE);
-      if (dist > 1.75 && dist <= 9.8) {
+      if (dist > 1.75 && dist <= 6.4) {
         this.arkhamTarget = target;
-        this.arkhamDashT = clamp((dist - 1.45) / 24, 0.08, 0.24);
+        this.arkhamDashT = clamp((dist - 1.45) / 14, 0.08, 0.26);
         this.game.fx.burst(this.pos.clone().addScaledVector(up, 0.9), st.hex, 12, 5.5, { life: 0.22, gravity: 0 });
       } else {
         this.arkhamTarget = null;
@@ -1516,11 +1519,11 @@ export class Player {
 
     if (kind === 'riposte' || kind === 'dodge_counter') {
       const isRiposte = kind === 'riposte';
-      this.setTangentVel(this.forward, 16.5);
+      this.setTangentVel(this.forward, 12.5);
       this.swing = {
         u: new THREE.Vector3(isRiposte ? 0.84 : -0.88, isRiposte ? -0.54 : 0.42, 0).normalize(),
         t: 0,
-        dur: 0.36,
+        dur: 0.46,
         dmg: Math.round((isRiposte ? 96 : 82) * dmgMul),
         staggerDmg: 85,
         stanceId: this.stance,
@@ -1546,7 +1549,7 @@ export class Player {
       this.swing = {
         u: new THREE.Vector3(),
         t: 0,
-        dur: 0.54 * speedMul,
+        dur: 0.66 * speedMul,
         dmg: Math.round((electricCombo ? 62 : 46) * dmgMul),
         staggerDmg: 38,
         stanceId: this.stance,
@@ -1587,11 +1590,11 @@ export class Player {
       this.game.fx.burst(this.pos.clone().addScaledVector(up, 1.0), st.hex, 16, 6, { life: 0.26, gravity: 0 });
       this.game.hud.toast('COMBO: AIR PLUNGE ATTACK', st.color);
     } else if (kind === 'dash_strike') {
-      this.setTangentVel(this.forward, 18.5);
+      this.setTangentVel(this.forward, 13.5);
       this.swing = {
         u: new THREE.Vector3(0.76, -0.65, 0).normalize(),
         t: 0,
-        dur: 0.44 * speedMul,
+        dur: 0.54 * speedMul,
         dmg: Math.round(st.dmg * 1.48 * dmgMul),
         staggerDmg: 52,
         stanceId: this.stance,
@@ -1697,7 +1700,7 @@ export class Player {
       this.vel.z = f.z * 26;
       this.vel.y = Math.max(this.vel.y, 4.0);
     }
-    this.avatar.oneShot('Spell_Simple_Shoot', { timeScale: 2.2 });
+    this.avatar.oneShot('Spell_Simple_Shoot', { timeScale: 1.35 });
 
     // Chain lightning into nearby enemies (115 dmg = instant 1-hit KO + immediate ragdoll launch on standard Stormtroopers!)
     let hits = 0;
@@ -1717,9 +1720,10 @@ export class Player {
         hits++;
       }
     }
-    // Also damage capital ship hangar Blast Doors / Reactors if inside a hangar!
+    // Also damage capital ship hangar Blast Doors / Reactors / Lucrehulk interior droids if inside a hangar!
     const spaceAny = this.game.space as unknown as { hitHangarRadius?: (c: THREE.Vector3, r: number, d: number) => number };
     hits += spaceAny?.hitHangarRadius?.(strikeCenter, 12, 85) ?? 0;
+    hits += this.game.assault?.hitNabooInteriorRadius?.(strikeCenter, 12, 85) ?? 0;
 
     // Also blast nearby Force props outward!
     const props = (this.game.world as { forceProps?: ForceProp[] }).forceProps;
@@ -2313,7 +2317,7 @@ export class Player {
     if (isSaberCombo) this.swing = null;
     this.lastForceCastT = this.game.time;
     this.lastForceKind = 'push';
-    this.forcePushAnimDur = isSaberCombo ? 0.48 : 0.44;
+    this.forcePushAnimDur = isSaberCombo ? 0.58 : 0.52;
     this.forcePushAnimT = this.forcePushAnimDur;
     this.forcePushCombo = isSaberCombo;
     const f = this.forward;
@@ -2327,8 +2331,9 @@ export class Player {
     }
     this.game.audio.forcePush();
     this.game.cam.shake(isSaberCombo ? 0.42 : 0.28);
+    this.game.cam.punchFov(isSaberCombo ? 2.4 : 1.6);
     this.game.input.rumble(isSaberCombo ? 190 : 140, 0.58, 0.78);
-    this.avatar.oneShot('Spell_Simple_Shoot', { timeScale: 1.8 });
+    this.avatar.oneShot('Spell_Simple_Shoot', { timeScale: 1.28 });
     let n = 0;
     let blockedByCover = false;
     const maxDist = isSaberCombo ? 15.0 : 12.5;
@@ -2362,6 +2367,7 @@ export class Player {
     }
     const spaceAny = this.game.space as unknown as { hitHangarRadius?: (c: THREE.Vector3, r: number, d: number) => number };
     spaceAny?.hitHangarRadius?.(chest.clone().addScaledVector(f, 3.2), 6.5, 45);
+    this.game.assault?.hitNabooInteriorRadius?.(chest.clone().addScaledVector(f, 3.2), 6.5, 45);
     this.onForcePush?.(chest, f);
     this.game.research.log('force_push', { affected: n });
   }
@@ -2402,7 +2408,7 @@ export class Player {
       hitBack: new Set(),
       whooshCD: 0,
     };
-    this.avatar.oneShot('Spell_Simple_Shoot', { timeScale: 2.0 });
+    this.avatar.oneShot('Spell_Simple_Shoot', { timeScale: 1.32 });
     this.lastForceCastT = this.game.time;
     this.lastForceKind = 'throw';
     this.game.audio.swing(1.05);
@@ -2490,11 +2496,13 @@ export class Player {
         this.game.input.rumble(100, 0.45, 0.55);
       }
     }
-    // Slice capital ship hangar Blast Doors & Reactor Cores too!
+    // Slice capital ship hangar Blast Doors, Reactor Cores & Lucrehulk interior droids too!
     const spaceKey = this.game.space;
     if (!hitSet.has(spaceKey)) {
       const sp = this.game.space as unknown as { hitHangarRadius?: (c: THREE.Vector3, r: number, d: number) => number };
-      const nh = sp?.hitHangarRadius?.(st.pos, hitR, 52) ?? 0;
+      const nh =
+        (sp?.hitHangarRadius?.(st.pos, hitR, 52) ?? 0) +
+        (this.game.assault?.hitNabooInteriorRadius?.(st.pos, hitR + 1.5, 52) ?? 0);
       if (nh > 0) {
         hitSet.add(spaceKey);
         st.returning = true;
@@ -2611,6 +2619,7 @@ export class Player {
       }
       const spaceAny = this.game.space as unknown as { hitHangarRadius?: (c: THREE.Vector3, r: number, d: number) => number };
       spaceAny?.hitHangarRadius?.(origin.clone().addScaledVector(f, 5.5), 6.5, 18);
+      this.game.assault?.hitNabooInteriorRadius?.(origin.clone().addScaledVector(f, 5.5), 6.5, 18);
       if (hits > 0 || Math.random() < 0.35) this.game.audio.lightningZap();
       if (hits > 0) this.game.input.rumble(55, 0.25, 0.35);
     }
@@ -2683,12 +2692,12 @@ export class Player {
 
     if (this.evadeT > 0) {
       this.evadeT -= h;
-      const spd = 12.6 * (0.45 + 0.55 * (this.evadeT / 0.25));
+      const spd = 8.4 * (0.45 + 0.55 * (this.evadeT / 0.34));
       this.vel.x = this.evadeDir.x * spd;
       this.vel.z = this.evadeDir.z * spd;
     } else if (this.rollT > 0) {
       this.rollT -= h;
-      const spd = 9.2 * (0.55 + 0.45 * (this.rollT / 0.44));
+      const spd = 6.8 * (0.50 + 0.50 * (this.rollT / 0.56));
       this.vel.x = this.rollDir.x * spd;
       this.vel.z = this.rollDir.z * spd;
     } else if (this.arkhamDashT > 0 && this.arkhamTarget && this.arkhamTarget.alive) {
@@ -2704,7 +2713,7 @@ export class Player {
       } else {
         toE.divideScalar(dist);
         this.yaw = Math.atan2(toE.x, toE.z);
-        const glideSpd = clamp(dist * 11, 14, 24);
+        const glideSpd = clamp(dist * 7.5, 8.5, 13.5);
         this.vel.x = toE.x * glideSpd;
         this.vel.z = toE.z * glideSpd;
       }
@@ -2722,18 +2731,34 @@ export class Player {
       if (this.flashActive) this.flashCharge = Math.min(1, this.flashCharge + h * 3.1);
       else this.flashCharge = Math.max(0, this.flashCharge - h * 4.5);
 
-      let speed = sprint ? 8.6 : 5.3;
-      if (this.saberOn) speed = sprint ? 7.8 : 5.5;
+      let speed = sprint ? 6.6 : 3.9;
+      if (this.saberOn) speed = sprint ? 6.2 : 4.2;
       if (this.flashCharge > 0.01 && !this.swing && !this.blockHeld) {
         // The Flash super speed ramp up to 48 m/s (~173 km/h)
         const flashTop = 18 + 30 * (this.flashCharge * this.flashCharge * (3 - 2 * this.flashCharge));
         speed = Math.max(speed, flashTop);
       }
-      if (this.swing) speed *= this.swing.kind === 'spin' ? 0.60 : STANCES[this.stance].moveMul;
-      if (this.blockHeld || this.forceLightningActive) speed *= 0.58;
-      if (this.swimming && !this.flashWaterRun) speed = 2.8;
+      if (this.swing) speed *= this.swing.kind === 'spin' ? 0.56 : STANCES[this.stance].moveMul;
+      if (this.blockHeld || this.forceLightningActive) speed *= 0.52;
+      if (this.swimming && !this.flashWaterRun) speed = 2.6;
       const tx = wx * speed, tz = wz * speed;
-      const acc = this.flashCharge > 0.15 ? 115 : this.saberOn && this.grounded ? 68 : (this.grounded || this.swimming ? 46 : 9);
+      const curSpd = Math.hypot(this.vel.x, this.vel.z);
+      const stopping = ml <= 0.05 && curSpd > 1.0;
+      const dirDot = curSpd > 0.25 && ml > 0.05 ? (this.vel.x * wx + this.vel.z * wz) / curSpd : 1;
+      const reversing = curSpd > 1.5 && dirDot < -0.25;
+      const acc = this.flashCharge > 0.15
+        ? 115
+        : (!this.grounded && !this.swimming)
+          ? 9
+          : stopping
+            ? 26
+            : reversing
+              ? 18
+              : (this.saberOn ? 30 : 24);
+      if (stopping) this.stopPlantT = Math.min(1, this.stopPlantT + h * 6.5);
+      const fwdSpd = this.vel.x * Math.sin(this.yaw) + this.vel.z * Math.cos(this.yaw);
+      const wantFwdSpd = tx * Math.sin(this.yaw) + tz * Math.cos(this.yaw);
+      this.accelLeanFwd = damp(this.accelLeanFwd, clamp((wantFwdSpd - fwdSpd) * 0.016, -0.09, 0.08), 8, h);
       const dvx = tx - this.vel.x, dvz = tz - this.vel.z;
       const dl = Math.hypot(dvx, dvz), maxD = acc * h;
       if (dl > maxD) { this.vel.x += (dvx / dl) * maxD; this.vel.z += (dvz / dl) * maxD; }
@@ -2802,17 +2827,17 @@ export class Player {
           dz = fz * mv.y + rz * mv.x;
           const dl = Math.hypot(dx, dz) || 1;
           dx /= dl; dz /= dl;
-          this.vel.x = this.vel.x * 0.40 + dx * 7.8;
-          this.vel.z = this.vel.z * 0.40 + dz * 7.8;
+          this.vel.x = this.vel.x * 0.40 + dx * 5.6;
+          this.vel.z = this.vel.z * 0.40 + dz * 5.6;
         } else if (Math.hypot(this.vel.x, this.vel.z) > 0.8) {
           const vl = Math.hypot(this.vel.x, this.vel.z);
           dx = this.vel.x / vl; dz = this.vel.z / vl;
         }
         this.doubleJumpYaw = Math.atan2(dx, dz);
         this.yaw = this.doubleJumpYaw;
-        this.doubleJumpT = 0.44;
+        this.doubleJumpT = 0.56;
         const feet = this.pos.clone().setY(this.pos.y + 0.15);
-        this.avatar.oneShot('Roll', { timeScale: 2.35 });
+        this.avatar.oneShot('Roll', { timeScale: 1.48 });
         this.game.fx.burst(feet, 0x70e8ff, 22, 6.2, { life: 0.34, gravity: 0, drag: 3.2 });
         this.game.fx.flash(feet, 0x78e8ff, 0.9, 0.16);
         this.game.audio.swing(0.78);
@@ -2828,6 +2853,7 @@ export class Player {
     phys.pushOut(this.pos, 0.35, 1.7, 0.95);
     const spaceHangarPush = game.space as unknown as { hangarPushOut?: (p: THREE.Vector3, r: number, ht: number) => boolean };
     spaceHangarPush?.hangarPushOut?.(this.pos, 0.38, 1.7);
+    game.assault?.nabooPushOut?.(this.pos, 0.38);
 
     const g = phys.ground(this.pos.x, this.pos.z, oldY + 1.05, _g);
     const stepCap = this.flashCharge > 0.25 ? 1.25 : 0.95;
@@ -2856,12 +2882,12 @@ export class Player {
         this.vaultStart.set(oldX, oldY, oldZ);
         this.vaultEnd.set(oldX + fDirX * (probeDist + 0.22), gAhead.h, oldZ + fDirZ * (probeDist + 0.22));
         this.vaultUp.set(0, 1, 0);
-        this.vaultDur = clamp(0.20 + rise * 0.075, 0.22, 0.34);
+        this.vaultDur = clamp(0.28 + rise * 0.085, 0.28, 0.42);
         this.vaultT = this.vaultDur;
         this.vaultCD = 0.48;
         this.jumpQueued = false;
         this.grounded = false;
-        this.avatar.oneShot('Roll', { timeScale: 2.55 });
+        this.avatar.oneShot('Roll', { timeScale: 1.45 });
         this.game.fx.burst(this.vaultStart.clone().setY(oldY + 0.25), 0xd8d2c0, 8, 3.5, { life: 0.25 });
         this.game.audio.swing(0.92);
         this.game.input.rumble(45, 0.16, 0.14);
@@ -2919,7 +2945,7 @@ export class Player {
       const chainableKind = this.swing.kind === 'normal' || this.swing.kind === 'heavy';
       const holdNext = this.attackHeld || this.heavyHeld;
       const wantsChain = chainableKind && (this.queued || holdNext) && this.swing.chain < maxChain - 1;
-      const cancelFrac = isHeavy ? 0.78 : 0.72;
+      const cancelFrac = isHeavy ? 0.86 : 0.82;
       const chainReady = wantsChain && this.swing.t >= this.swing.dur * cancelFrac;
       const nextKind: 'normal' | 'heavy' = this.queued
         ? (this.queuedHeavy ? 'heavy' : 'normal')
@@ -3010,13 +3036,13 @@ export class Player {
 
     if (this.evadeT > 0) {
       this.evadeT -= h;
-      const spd = 12.6 * (0.45 + 0.55 * (this.evadeT / 0.25));
+      const spd = 8.4 * (0.45 + 0.55 * (this.evadeT / 0.34));
       this.evadeDir.addScaledVector(this.surfUp, -this.evadeDir.dot(this.surfUp));
       if (this.evadeDir.lengthSq() > 1e-6) this.evadeDir.normalize();
       _pTang.copy(this.evadeDir).multiplyScalar(spd);
     } else if (this.rollT > 0) {
       this.rollT -= h;
-      const spd = 9.2 * (0.55 + 0.45 * (this.rollT / 0.44));
+      const spd = 6.8 * (0.50 + 0.50 * (this.rollT / 0.56));
       this.rollDir.addScaledVector(this.surfUp, -this.rollDir.dot(this.surfUp));
       if (this.rollDir.lengthSq() > 1e-6) this.rollDir.normalize();
       _pTang.copy(this.rollDir).multiplyScalar(spd);
@@ -3032,7 +3058,7 @@ export class Player {
         _d.divideScalar(dist);
         this.surfFwd.copy(_d);
         this.surfRight.crossVectors(this.surfFwd, this.surfUp).normalize();
-        const glideSpd = clamp(dist * 11, 14, 24);
+        const glideSpd = clamp(dist * 7.5, 8.5, 13.5);
         _pTang.copy(_d).multiplyScalar(glideSpd);
       }
     } else {
@@ -3048,20 +3074,36 @@ export class Player {
       if (this.flashActive) this.flashCharge = Math.min(1, this.flashCharge + h * 3.1);
       else this.flashCharge = Math.max(0, this.flashCharge - h * 4.5);
 
-      let speed = sprint ? 8.6 : 5.3;
-      if (this.saberOn) speed = sprint ? 7.8 : 5.5;
+      let speed = sprint ? 6.6 : 3.9;
+      if (this.saberOn) speed = sprint ? 6.2 : 4.2;
       if (this.flashCharge > 0.01 && !this.swing && !this.blockHeld) {
         const flashTop = 18 + 30 * (this.flashCharge * this.flashCharge * (3 - 2 * this.flashCharge));
         speed = Math.max(speed, flashTop);
       }
-      if (this.swing) speed *= this.swing.kind === 'spin' ? 0.60 : STANCES[this.stance].moveMul;
-      if (this.blockHeld || this.forceLightningActive) speed *= 0.58;
-      if (this.swimming && !this.flashWaterRun) speed = 2.8;
+      if (this.swing) speed *= this.swing.kind === 'spin' ? 0.56 : STANCES[this.stance].moveMul;
+      if (this.blockHeld || this.forceLightningActive) speed *= 0.52;
+      if (this.swimming && !this.flashWaterRun) speed = 2.6;
 
       const targetVx = _pWish.x * speed;
       const targetVy = _pWish.y * speed;
       const targetVz = _pWish.z * speed;
-      const acc = this.flashCharge > 0.15 ? 115 : this.saberOn && this.grounded ? 68 : (this.grounded || this.swimming ? 46 : 9);
+      const curSpd = _pTang.length();
+      const stopping = ml <= 0.05 && curSpd > 1.0;
+      const dirDot = curSpd > 0.25 && ml > 0.05 ? _pTang.dot(_pWish) / (curSpd * Math.max(1e-4, ml)) : 1;
+      const reversing = curSpd > 1.5 && dirDot < -0.25;
+      const acc = this.flashCharge > 0.15
+        ? 115
+        : (!this.grounded && !this.swimming)
+          ? 9
+          : stopping
+            ? 26
+            : reversing
+              ? 18
+              : (this.saberOn ? 30 : 24);
+      if (stopping) this.stopPlantT = Math.min(1, this.stopPlantT + h * 6.5);
+      const fwdSpd = _pTang.dot(this.surfFwd);
+      const wantFwdSpd = _pWish.dot(this.surfFwd) * speed;
+      this.accelLeanFwd = damp(this.accelLeanFwd, clamp((wantFwdSpd - fwdSpd) * 0.016, -0.09, 0.08), 8, h);
       const dvx = targetVx - _pTang.x;
       const dvy = targetVy - _pTang.y;
       const dvz = targetVz - _pTang.z;
@@ -3138,13 +3180,13 @@ export class Player {
         if (Math.hypot(mv.x, mv.y) > 0.15) {
           game.cam.getSphericalBasis(_pCamF, _pCamR);
           _pWish.set(0, 0, 0).addScaledVector(_pCamF, mv.y).addScaledVector(_pCamR, mv.x).normalize();
-          _pTang.multiplyScalar(0.4).addScaledVector(_pWish, 7.8);
+          _pTang.multiplyScalar(0.4).addScaledVector(_pWish, 5.6);
           this.surfFwd.copy(_pWish);
           this.surfRight.crossVectors(this.surfFwd, this.surfUp).normalize();
         }
-        this.doubleJumpT = 0.44;
+        this.doubleJumpT = 0.56;
         const feet = this.pos.clone().addScaledVector(this.surfUp, 0.15);
-        this.avatar.oneShot('Roll', { timeScale: 2.35 });
+        this.avatar.oneShot('Roll', { timeScale: 1.48 });
         this.game.fx.burst(feet, 0x70e8ff, 22, 6.2, { life: 0.34, gravity: 0, drag: 3.2 });
         this.game.fx.flash(feet, 0x78e8ff, 0.9, 0.16);
         this.game.audio.swing(0.78);
@@ -3179,12 +3221,12 @@ export class Player {
         this.vaultStart.copy(this.pos);
         walkablePos(dom.body, _pProbeUp, 0, this.vaultEnd);
         this.vaultUp.copy(this.surfUp);
-        this.vaultDur = clamp(0.20 + rise * 0.075, 0.22, 0.34);
+        this.vaultDur = clamp(0.28 + rise * 0.085, 0.28, 0.42);
         this.vaultT = this.vaultDur;
         this.vaultCD = 0.48;
         this.jumpQueued = false;
         this.grounded = false;
-        this.avatar.oneShot('Roll', { timeScale: 2.55 });
+        this.avatar.oneShot('Roll', { timeScale: 1.45 });
         this.game.fx.burst(this.pos.clone().addScaledVector(this.surfUp, 0.25), 0xd8d2c0, 8, 3.5, { life: 0.25 });
         this.game.audio.swing(0.92);
         this.game.input.rumble(45, 0.16, 0.14);
@@ -3219,12 +3261,12 @@ export class Player {
             this.vaultStart.copy(this.pos);
             this.vaultEnd.copy(ob.dir).multiplyScalar(obSurfR + ob.height + 0.02).add(bodyCenter);
             this.vaultUp.copy(ob.dir);
-            this.vaultDur = clamp(0.22 + topRise * 0.07, 0.24, 0.34);
+            this.vaultDur = clamp(0.28 + topRise * 0.08, 0.28, 0.42);
             this.vaultT = this.vaultDur;
             this.vaultCD = 0.48;
             this.jumpQueued = false;
             this.grounded = false;
-            this.avatar.oneShot('Roll', { timeScale: 2.55 });
+            this.avatar.oneShot('Roll', { timeScale: 1.45 });
             this.game.audio.swing(0.92);
             this.updateBladeHits();
             return;
@@ -3326,7 +3368,7 @@ export class Player {
 
   private updateBladeHits() {
     const sab = this.avatar.saber;
-    const pose = bladePose(this.swing, this.stance, Math.max(this.blockHeld ? 1 : 0, this.autoBlock), _h, _d, this.game.time, 0, sab.staffMode, this.zanshinT > 0 ? this.zanshinT / 0.88 : 0);
+    const pose = bladePose(this.swing, this.stance, Math.max(this.blockHeld ? 1 : 0, this.autoBlock), _h, _d, this.game.time, 0, sab.staffMode, this.zanshinT > 0 ? this.zanshinT / 1.25 : 0);
     this.bladeActive = pose.active;
     this.lastTwistYaw = pose.twistYaw;
     this.lastTwistPitch = pose.twistPitch;
@@ -3393,17 +3435,17 @@ export class Player {
 
       if (dom && dom.dist <= dom.walkableR + 0.24) {
         const hitP = _b.copy(dom.body.center).addScaledVector(dom.up, dom.walkableR + 0.01);
-        emitScorch(hitP, dom.up, 0.24, 0.68, hitP.clone().addScaledVector(dom.up, 0.05), 0xffa848, 4, 4.2, 0.26);
+        emitScorch(hitP, dom.up, 0.13, 0.44, hitP.clone().addScaledVector(dom.up, 0.05), 0xffa848, 3, 4.2, 0.22);
       } else if (g && tip.y <= g.h + 0.24) {
         const hitP = _b.set(tip.x, g.h + 0.01, tip.z);
-        emitScorch(hitP, g.normal, 0.24, 0.68, hitP.clone().setY(g.h + 0.06), 0xffa848, 4, 4.2, 0.26);
+        emitScorch(hitP, g.normal, 0.13, 0.44, hitP.clone().setY(g.h + 0.06), 0xffa848, 3, 4.2, 0.22);
       } else if (this.game.phys.insideOBB(tip, 0.14)) {
         const upV = this.upVec(_pUp);
         const wallNorm = _b.copy(this.bladeA).sub(tip);
         wallNorm.addScaledVector(upV, -wallNorm.dot(upV));
         if (wallNorm.lengthSq() > 1e-4) wallNorm.normalize(); else wallNorm.copy(upV);
         const surfP = tip.clone().addScaledVector(wallNorm, 0.16);
-        emitScorch(surfP, wallNorm, 0.22, 0.64, surfP, 0xffb452, 5, 4.5, 0.28);
+        emitScorch(surfP, wallNorm, 0.12, 0.42, surfP, 0xffb452, 4, 4.5, 0.24);
       } else {
         const props = (this.game.world as { forceProps?: ForceProp[] }).forceProps;
         if (props) {
@@ -3416,7 +3458,7 @@ export class Player {
               const n = _b.copy(tip).sub(pr.pos);
               if (n.lengthSq() > 1e-4) n.normalize(); else n.copy(upV);
               const surfP = pr.pos.clone().addScaledVector(n, pr.radius + 0.02);
-              emitScorch(surfP, n, 0.20, 0.52, surfP, 0xffb452, 5, 4.5, 0.26);
+              emitScorch(surfP, n, 0.11, 0.36, surfP, 0xffb452, 4, 4.5, 0.22);
               break;
             }
           }
@@ -3558,13 +3600,14 @@ export class Player {
         });
         this.game.fx.flash(mid, isSpecial ? 0xffffff : STANCES[this.stance].hex, isSpecial || isHeavy ? 1.05 : 0.65, 0.14);
         this.game.audio.hit(mid);
-        this.game.hitStop(isSpecial ? 0.064 : isHeavy ? 0.052 : 0.032);
+        this.game.hitStop(isSpecial ? 0.082 : isHeavy ? 0.068 : 0.042);
         this.game.cam.shake(isSpecial ? 0.52 : isHeavy ? 0.40 : 0.20);
+        this.game.cam.punchFov(isSpecial ? -2.8 : isHeavy ? -1.8 : -0.9);
         this.game.input.rumble(isSpecial || isHeavy ? 155 : 85, 0.52, isSpecial || isHeavy ? 0.88 : 0.45);
       }
     }
 
-    // Also check lightsaber hits against capital ship hangar Blast Doors & Reactor Cores!
+    // Also check lightsaber hits against capital ship hangar Blast Doors, Reactor Cores & Lucrehulk interior droids!
     const spaceHangar = this.game.space as unknown as {
       hitHangarSegment?: (a: THREE.Vector3, b: THREE.Vector3, dmg: number) => { hit: boolean; point: THREE.Vector3; label: string; destroyed: boolean } | null;
     };
@@ -3578,6 +3621,19 @@ export class Player {
         this.game.fx.flash(hh.point, 0xffffff, 1.0, 0.14);
         this.game.audio.clash();
         this.game.cam.shake(hh.destroyed ? 0.55 : 0.22);
+        this.game.input.rumble(120, 0.55, 0.65);
+      }
+    }
+    const nabooHitKey = this.game.assault;
+    if (this.game.assault?.active && nabooHitKey && !this.swing.hit.has(nabooHitKey)) {
+      const nh = this.game.assault.hitNabooInteriorSegment(this.bladeA, this.bladeB, this.swing.dmg)
+        ?? (rearTip ? this.game.assault.hitNabooInteriorSegment(this.bladeA, rearTip, this.swing.dmg) : null);
+      if (nh?.hit) {
+        this.swing.hit.add(nabooHitKey);
+        this.game.fx.burst(nh.point, nh.destroyed ? 0xffa030 : 0xffe490, nh.destroyed ? 50 : 24, 8, { life: 0.45 });
+        this.game.fx.flash(nh.point, 0xffffff, 1.0, 0.14);
+        this.game.audio.clash();
+        this.game.cam.shake(nh.destroyed ? 0.55 : 0.22);
         this.game.input.rumble(120, 0.55, 0.65);
       }
     }
@@ -3669,7 +3725,16 @@ export class Player {
     } else if (!this.wasGroundedAnim && this.grounded && !this.swimming) {
       const impactSpd = clamp(-this.prevAirVertVel, 0, 18);
       if (impactSpd > 2.2) {
-        this.landCompress = Math.max(this.landCompress, clamp((impactSpd - 1.8) / 11.2, 0.14, 1.0));
+        this.landCompress = Math.max(this.landCompress, clamp((impactSpd - 1.8) / 10.5, 0.16, 1.0));
+        if (!this.swing && !this.isRolling && impactSpd > 4.2 && av.has('Jump_Land')) {
+          av.oneShot('Jump_Land', { fade: 0.12, timeScale: impactSpd > 9 ? 0.92 : 1.08 });
+        }
+        if (impactSpd > 5.0) {
+          this.game.fx.burst(this.pos.clone().addScaledVector(this.upVec(_pUp), 0.10), 0xcac0ae, 7, 3.2, { life: 0.28, gravity: 9 });
+        }
+        if (impactSpd > 6.5) {
+          this.game.cam.shake(clamp((impactSpd - 6.0) / 14, 0.08, 0.26));
+        }
       }
       this.prevAirVertVel = 0;
     } else if (this.swimming) {
@@ -3678,8 +3743,11 @@ export class Player {
     }
     this.wasGroundedAnim = this.grounded;
     if (dt > 0) {
-      this.landCompress = damp(this.landCompress, 0, 9.5, dt);
+      this.landCompress = damp(this.landCompress, 0, 8.2, dt);
       if (this.landCompress < 0.005) this.landCompress = 0;
+      this.stopPlantT = damp(this.stopPlantT, 0, 7.5, dt);
+      if (this.stopPlantT < 0.005) this.stopPlantT = 0;
+      this.accelLeanFwd = damp(this.accelLeanFwd, 0, 7.5, dt);
       if (this.forcePushAnimT > 0) this.forcePushAnimT = Math.max(0, this.forcePushAnimT - dt);
     }
 
@@ -3710,7 +3778,7 @@ export class Player {
 
     // Layer athletic Flash forward lean / cornering bank OR Ghost of Tsushima full-body choreography
     const swingPose = (armed && !this.isRolling && !this.saberThrow && this.doubleJumpT <= 0)
-      ? bladePose(this.swing, this.stance, this.blockBlend, _h, _d, this.game.time, this.sprintPoseBlend, sab.staffMode, this.zanshinT > 0 ? this.zanshinT / 0.88 : 0)
+      ? bladePose(this.swing, this.stance, this.blockBlend, _h, _d, this.game.time, this.sprintPoseBlend, sab.staffMode, this.zanshinT > 0 ? this.zanshinT / 1.25 : 0)
       : null;
 
     // Force Push anticipation/thrust hip-drive accent
@@ -3751,8 +3819,8 @@ export class Player {
       }
     }
 
-    const landY = -0.16 * this.landCompress;
-    const landRx = 0.15 * this.landCompress;
+    const landY = -0.18 * this.landCompress - 0.055 * this.stopPlantT;
+    const landRx = 0.16 * this.landCompress + this.accelLeanFwd - 0.045 * this.stopPlantT;
     let wantBodyY = landY + pushBodyY;
     let wantBodyRx = landRx + pushBodyRx;
     let wantBodyRy = 0;
@@ -3767,12 +3835,12 @@ export class Player {
       wantBodyRx += swingPose.bodyLeanZ;
       wantBodyRy = swingPose.bodySpinYaw;
       wantBodyRz = leanXSigned + this.turnBank * (this.swing ? 0.22 : 0.85);
-    } else if (this.grounded && !this.isRolling && horiz > 5.8) {
-      wantBodyRx += 0.075 * clamp((horiz - 5.2) / 3.5, 0, 1);
+    } else if (this.grounded && !this.isRolling && horiz > 4.8) {
+      wantBodyRx += 0.075 * clamp((horiz - 4.5) / 3.0, 0, 1);
     }
 
     if (dt > 0) {
-      const bodyRate = this.swing || this.forcePushAnimT > 0 ? 22 : 13;
+      const bodyRate = this.swing || this.forcePushAnimT > 0 ? 15 : 9.5;
       this.smoothBodyY = damp(this.smoothBodyY, wantBodyY, bodyRate, dt);
       this.smoothBodyRx = damp(this.smoothBodyRx, wantBodyRx, bodyRate, dt);
       this.smoothBodyRz = damp(this.smoothBodyRz, wantBodyRz, bodyRate, dt);
@@ -4060,7 +4128,8 @@ export class Player {
       }
       this.lookYaw = dt > 0 ? damp(this.lookYaw, wantLookYaw, 10, dt) : wantLookYaw;
       this.lookPitch = dt > 0 ? damp(this.lookPitch, wantLookPitch, 10, dt) : wantLookPitch;
-      av.look(this.lookYaw, this.lookPitch);
+      const headLockYaw = clamp(this.lookYaw + (swingPose?.headCounterYaw ?? 0), -0.68, 0.68);
+      av.look(headLockYaw, this.lookPitch);
     }
 
     // Two-Foot Slope & Stair Grounding IK: pin BOTH grounded feet cleanly onto exact hL / hR surface planes!
@@ -4221,8 +4290,8 @@ export class Player {
     const inten = this.flashIntensity;
     const active = inten > 0.06;
 
-    // Dynamic FOV: widens to 94 deg during Flash Super-Speed, or zooms smoothly to 58 deg while blocking with RMB/L2
-    const wantFov = 70 + inten * (10 + speedRatio * 15) - this.blockZoom * 12;
+    // Dynamic FOV: widens to 94 deg during Flash Super-Speed, zooms smoothly to 58 deg on Block, plus hit/dash punch
+    const wantFov = 70 + inten * (10 + speedRatio * 15) - this.blockZoom * 12 + this.game.cam.getFovPunch();
     const nextFov = dt > 0 ? damp(this.game.camera.fov, wantFov, 9, dt) : wantFov;
     if (Math.abs(this.game.camera.fov - nextFov) > 0.05) {
       this.game.camera.fov = nextFov;

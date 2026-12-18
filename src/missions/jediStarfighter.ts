@@ -8,6 +8,7 @@ import type { SpaceRadarContact, SpaceTarget } from '../world/space';
 import { clamp, damp, distPointSeg3, fbm, lerp, mulberry32, smoothstep } from '../core/math';
 import { PAD } from '../core/input';
 import {
+  animateHangarAstromechs,
   buildFotgFighterMesh,
   cloneFotgModel,
   computeParkedShipBounds,
@@ -15,6 +16,7 @@ import {
   populateOpenGalaxyHangarScene,
 } from '../entities/fotgModels';
 import { getTerrainPhotoUniform } from '../world/terrainTextures';
+import { applyPbrSurface } from '../world/pbrMaterials';
 import type { HangarBayShipSpec } from './sullust';
 
 export interface JediStarfighterObjective {
@@ -49,12 +51,27 @@ export const JEDI_HANGAR_SHIPS: HangarBayShipSpec[] = [
     padY: 1.48,
     camDist: 10.4,
     camHeight: 2.4,
-    bayOffX: -70,
-    padRadius: 5.6,
+    bayOffX: -76,
+    padRadius: 5.2,
+  },
+  {
+    variant: 'delta7b',
+    code: 'BAY 02',
+    name: 'Anakin Delta-7B Aethersprite',
+    role: 'Clone Wars Jedi Interceptor',
+    weapons: 'Force Reflexes / Force Lightning / R2-D2',
+    summary: 'Anakin Skywalker customized yellow-and-slate Clone Wars Delta-7B with centerline R2-D2 socket and twin heavy cannon pods.',
+    stats: { speed: 94, agility: 98, armor: 72, firepower: 93 },
+    padScale: 1.0,
+    padY: 0.85,
+    camDist: 10.0,
+    camHeight: 2.3,
+    bayOffX: -62,
+    padRadius: 5.2,
   },
   {
     variant: 'eta2_obiwan',
-    code: 'BAY 02',
+    code: 'BAY 03',
     name: 'Obi-Wan Eta-2 Actis',
     role: 'Jedi Master Interceptor',
     weapons: 'Radiator-Foil Boost / R4-P17 Astromech Repair',
@@ -64,12 +81,12 @@ export const JEDI_HANGAR_SHIPS: HangarBayShipSpec[] = [
     padY: 1.25,
     camDist: 8.4,
     camHeight: 2.0,
-    bayOffX: -54,
-    padRadius: 4.8,
+    bayOffX: -48,
+    padRadius: 4.6,
   },
   {
     variant: 'eta2_anakin',
-    code: 'BAY 03',
+    code: 'BAY 04',
     name: 'Anakin Eta-2 Actis',
     role: 'Jedi Knight Interceptor',
     weapons: 'Radiator-Foil Boost / Force Lightning Storm',
@@ -79,12 +96,27 @@ export const JEDI_HANGAR_SHIPS: HangarBayShipSpec[] = [
     padY: 1.25,
     camDist: 8.4,
     camHeight: 2.0,
-    bayOffX: -39,
-    padRadius: 4.8,
+    bayOffX: -35,
+    padRadius: 4.6,
+  },
+  {
+    variant: 'eta2_yoda',
+    code: 'BAY 05',
+    name: 'Yoda Custom Eta-2',
+    role: 'Jedi Grand Master Interceptor',
+    weapons: 'Grand Master Reflex / R2-D2 Repair',
+    summary: 'Compact green-and-ivory Eta-2 custom-built for Grand Master Yoda with unmatched agility, stronger shielding, and onboard R2-D2 repair.',
+    stats: { speed: 96, agility: 100, armor: 80, firepower: 92 },
+    padScale: 1.0,
+    padY: 1.42,
+    camDist: 8.0,
+    camHeight: 1.9,
+    bayOffX: -22,
+    padRadius: 4.4,
   },
   {
     variant: 'n1',
-    code: 'BAY 04',
+    code: 'BAY 06',
     name: 'Naboo N-1 Starfighter',
     role: 'Royal Security Escort',
     weapons: 'R2 Astromech Repair / Dual Proton Torpedoes',
@@ -94,12 +126,12 @@ export const JEDI_HANGAR_SHIPS: HangarBayShipSpec[] = [
     padY: 1.55,
     camDist: 12.2,
     camHeight: 2.8,
-    bayOffX: -22,
-    padRadius: 6.8,
+    bayOffX: -7,
+    padRadius: 6.4,
   },
   {
     variant: 'arc170',
-    code: 'BAY 05',
+    code: 'BAY 07',
     name: 'ARC-170 Heavy Fighter',
     role: 'Heavy Recon Starfighter',
     weapons: 'S-Foil Boost / Aft Turret / Proton Torpedoes',
@@ -109,12 +141,12 @@ export const JEDI_HANGAR_SHIPS: HangarBayShipSpec[] = [
     padY: 1.95,
     camDist: 19.5,
     camHeight: 4.3,
-    bayOffX: 3,
-    padRadius: 12.4,
+    bayOffX: 16,
+    padRadius: 11.8,
   },
   {
     variant: 'vwing',
-    code: 'BAY 06',
+    code: 'BAY 08',
     name: 'Alpha-3 Nimbus V-Wing',
     role: 'Republic Fleet Interceptor',
     weapons: 'Afterburner / Cryogenic Heat Sink',
@@ -124,12 +156,12 @@ export const JEDI_HANGAR_SHIPS: HangarBayShipSpec[] = [
     padY: 1.46,
     camDist: 10.2,
     camHeight: 2.4,
-    bayOffX: 26,
-    padRadius: 5.6,
+    bayOffX: 36,
+    padRadius: 5.2,
   },
   {
     variant: 'v19',
-    code: 'BAY 07',
+    code: 'BAY 09',
     name: 'V-19 Torrent',
     role: 'Clone Tri-Wing Assault Fighter',
     weapons: 'Afterburner / Concussion Missile Salvo',
@@ -139,12 +171,12 @@ export const JEDI_HANGAR_SHIPS: HangarBayShipSpec[] = [
     padY: 0.78,
     camDist: 13.8,
     camHeight: 3.4,
-    bayOffX: 44,
-    padRadius: 6.6,
+    bayOffX: 52,
+    padRadius: 6.2,
   },
   {
     variant: 'laat',
-    code: 'BAY 08',
+    code: 'BAY 10',
     name: 'LAAT/i Coruscant Gunship',
     role: 'Republic Assault Gunship',
     weapons: 'Turbine Boost / Composite Ball-Turret Beam',
@@ -154,8 +186,8 @@ export const JEDI_HANGAR_SHIPS: HangarBayShipSpec[] = [
     padY: 3.25,
     camDist: 21.5,
     camHeight: 5.2,
-    bayOffX: 68,
-    padRadius: 10.6,
+    bayOffX: 73,
+    padRadius: 10.2,
   },
 ];
 
@@ -865,7 +897,7 @@ export class JediStarfighterMission {
     if (playHyperspace) {
       this.game.hyperspace?.trigger(1.05, 0.75);
     }
-    const isJediCraft = variant === 'delta7' || variant === 'eta2_anakin' || variant === 'eta2_obiwan' || variant === 'eta2_ahsoka' || variant === 'eta2_mace' || variant === 'eta2_mustafar' || variant === 'eta2_utapau';
+    const isJediCraft = variant === 'delta7' || variant === 'delta7b' || variant === 'eta2_anakin' || variant === 'eta2_obiwan' || variant === 'eta2_ahsoka' || variant === 'eta2_mace' || variant === 'eta2_mustafar' || variant === 'eta2_utapau' || variant === 'eta2_yoda';
     this.game.hud.toast(
       isJediCraft
         ? 'Battle of Geonosis - Press E or RB for Force Lightning Storm!'
@@ -1013,7 +1045,11 @@ export class JediStarfighterMission {
     const oz = HANGAR_ORIGIN.z;
 
     const staticArch = new THREE.Group();
-    const republicRedMat = new THREE.MeshStandardMaterial({ color: 0x8e221e, roughness: 0.46, metalness: 0.34 });
+    const republicRedMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0x8e221e, roughness: 0.46, metalness: 0.34 }),
+      'republicArmor',
+      { repeatX: 14, repeatY: 1 },
+    );
     const stripWarmMat = new THREE.MeshBasicMaterial({ color: 0xffd298 });
     const stripCyanMat = new THREE.MeshBasicMaterial({ color: 0x66e8ff });
 
@@ -1439,9 +1475,21 @@ export class JediStarfighterMission {
 
     // 3. Merged Static Geonosian Hive Cathedral Spires, Red Rock Hoodoo Arches & Foundry Platforms
     const staticProps = new THREE.Group();
-    const hiveMat = new THREE.MeshStandardMaterial({ color: 0x7c3419, roughness: 0.86, metalness: 0.08 });
-    const foundrySteelMat = new THREE.MeshStandardMaterial({ color: 0x3b383c, roughness: 0.48, metalness: 0.64 });
-    const foundryDarkMat = new THREE.MeshStandardMaterial({ color: 0x222026, roughness: 0.56, metalness: 0.58 });
+    const hiveMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0x7c3419, roughness: 0.86, metalness: 0.08 }),
+      'sandstoneAshlar',
+      { repeatX: 3, repeatY: 5 },
+    );
+    const foundrySteelMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0x3b383c, roughness: 0.48, metalness: 0.64 }),
+      'cisMetal',
+      { repeatX: 2, repeatY: 2 },
+    );
+    const foundryDarkMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0x222026, roughness: 0.56, metalness: 0.58 }),
+      'imperialDarkSteel',
+      { repeatX: 2, repeatY: 2 },
+    );
     const trihexGreenMat = new THREE.MeshBasicMaterial({ color: 0x56ff82 });
     const sabaothAmberMat = new THREE.MeshBasicMaterial({ color: 0xff8238 });
 
@@ -1952,7 +2000,10 @@ export class JediStarfighterMission {
       g.add(mdl);
       return { group: g, head: mdl.getObjectByName('Head') ?? null };
     }
-    const mat = new THREE.MeshStandardMaterial({ color: 0x625a55, roughness: 0.52, metalness: 0.48 });
+    const mat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0x625a55, roughness: 0.52, metalness: 0.48 }),
+      'cisMetal',
+    );
     const cab = new THREE.Mesh(new THREE.BoxGeometry(3.8, 3.8, 4.4), mat);
     cab.position.y = 7.4;
     g.add(cab);
@@ -2316,6 +2367,7 @@ export class JediStarfighterMission {
       this.hangarShieldMat.uniforms.uTime.value = this.elapsed;
       this.hangarShieldMat.uniforms.uPulse.value = damp(this.hangarShieldMat.uniforms.uPulse.value, 0, 4, dt);
     }
+    animateHangarAstromechs(this.hangarGroup, dt);
 
     this.computeDesiredHangarCamera(_v1, _v2);
     this.hangarCamPos.lerp(_v1, 1 - Math.exp(-6.5 * dt));
@@ -2374,6 +2426,7 @@ export class JediStarfighterMission {
       const shieldCross = 1 - Math.min(1, Math.abs(ship.pos.z - HANGAR_SHIELD_Z) / 8);
       this.hangarShieldMat.uniforms.uPulse.value = shieldCross;
     }
+    animateHangarAstromechs(this.hangarGroup, dt);
 
     const cam = this.game.camera;
     cam.fov = lerp(52, 72, smoothstep(0.0, 1.75, t));

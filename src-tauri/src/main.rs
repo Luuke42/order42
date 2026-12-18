@@ -95,8 +95,20 @@ fn parse_version_parts(v: &str) -> Vec<u32> {
     let trimmed = v.trim().trim_start_matches(['v', 'V']);
     let core = trimmed.split('-').next().unwrap_or(trimmed);
     core.split('.')
-        .map(|seg| seg.parse::<u32>().unwrap_or(0))
+        .map(|seg| {
+            seg.trim_end_matches(|c: char| c.is_ascii_alphabetic())
+                .parse::<u32>()
+                .unwrap_or(0)
+        })
         .collect()
+}
+
+fn format_pc_version(v: &str) -> String {
+    let clean = v
+        .trim()
+        .trim_start_matches(['v', 'V'])
+        .trim_end_matches(|c: char| c.is_ascii_alphabetic());
+    format!("v{}p", clean)
 }
 
 fn compare_versions(a: &str, b: &str) -> std::cmp::Ordering {
@@ -167,7 +179,7 @@ fn download_verified_pe(url: &str, dest: &Path, version: &str) -> Result<(), Str
             set_progress(
                 "downloading",
                 3,
-                format!("Retrying download v{} (attempt 2)...", version),
+                format!("Retrying download {} (attempt 2)...", format_pc_version(version)),
                 "",
             );
         }
@@ -231,12 +243,13 @@ fn download_verified_pe(url: &str, dest: &Path, version: &str) -> Result<(), Str
                         } else {
                             45
                         };
+                        let disp_ver = format_pc_version(version);
                         let msg = if total_bytes > 0 {
-                            format!("Downloading v{}... {}%", version, pct)
+                            format!("Downloading {}... {}%", disp_ver, pct)
                         } else {
                             format!(
-                                "Downloading v{}... {:.1} MB",
-                                version,
+                                "Downloading {}... {:.1} MB",
+                                disp_ver,
                                 (downloaded as f64) / (1024.0 * 1024.0)
                             )
                         };
@@ -537,7 +550,7 @@ fn perform_windows_self_update(
             set_progress(
                 "installing",
                 96,
-                format!("Applying update v{}...", version),
+                format!("Applying update {}...", format_pc_version(version)),
                 "",
             );
             let _ = fs::remove_file(&old_path);
@@ -550,7 +563,7 @@ fn perform_windows_self_update(
                 set_progress(
                     "restarting",
                     100,
-                    format!("Restarting Escape Order 42 v{}...", version),
+                    format!("Restarting Escape Order 42 {}...", format_pc_version(version)),
                     "",
                 );
                 let _ = Command::new(&current_exe).spawn();
@@ -571,7 +584,7 @@ fn perform_windows_self_update(
         set_progress(
             "restarting",
             100,
-            format!("Installing Escape Order 42 v{}...", version),
+            format!("Installing Escape Order 42 {}...", format_pc_version(version)),
             "",
         );
         #[cfg(target_os = "windows")]

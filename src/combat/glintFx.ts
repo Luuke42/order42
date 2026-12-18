@@ -117,8 +117,8 @@ export function syncEnemyGlintSprites(
   // Sharp flash pop at telegraph onset, then tight rhythmic pulse into impact
   const onset = progress < 0.28 ? Math.sin((progress / 0.28) * Math.PI * 0.5) : 1.0;
   const tail = progress > 0.78 ? Math.max(0.2, 1 - (progress - 0.78) / 0.24) : 1.0;
-  const shimmer = 0.88 + 0.22 * Math.sin(pulseT * 38);
-  const scale = (glint === 'red' ? 1.58 : 1.38) * (0.45 + 0.72 * onset) * shimmer;
+  const shimmer = 0.90 + 0.14 * Math.sin(pulseT * 26);
+  const scale = (glint === 'red' ? 1.05 : 0.92) * (0.42 + 0.60 * onset) * shimmer;
   activeSpr.scale.set(scale, scale, 1);
   const mat = activeSpr.material as THREE.SpriteMaterial;
   mat.opacity = Math.min(1, (0.35 + 0.65 * onset) * tail);

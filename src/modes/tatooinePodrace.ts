@@ -4,8 +4,15 @@ import type { Game } from '../game';
 import type { InputLike } from '../core/input';
 import { clamp, damp, lerp, mulberry32, smoothstep } from '../core/math';
 import { getPodracerSpec, HoverCraft, PODRACER_ROSTER, Podracer, PodracerId } from '../vehicles/hover';
-import { getTerrainPhotoUniform } from '../world/terrainTextures';
+import {
+  getTerrainNormalUniform,
+  getTerrainPhotoUniform,
+  getTerrainRoughnessUniform,
+} from '../world/terrainTextures';
 import { cloneFotgModel, loadFotgModel, preloadFotgForMap } from '../entities/fotgModels';
+import { clonePodracerParts, cloneTrackProp, preloadPodracerAssets, preloadTrackAssets } from '../entities/podracerModels';
+import { cloneEnvKit, getEnvKitBounds, preloadEnvKitsForMap } from '../world/envPhotogrammetry';
+import { applyPbrSurface } from '../world/pbrMaterials';
 
 export type PodraceCircuitId = 'boonta_eve' | 'malastare_100';
 
@@ -288,16 +295,20 @@ function injectWorldPosVaryings(shader: THREE.WebGLProgramParametersWithUniforms
  * normal perturbation, and quartz micro-grain roughness modulation while preserving full PBR shadows.
  */
 function enhanceTatooineSandMaterial(mat: THREE.MeshStandardMaterial, isTrack: boolean): THREE.MeshStandardMaterial {
-  const key = isTrack ? 'tatooine-sand-track-v3' : 'tatooine-sand-dune-v3';
+  const key = isTrack ? 'tatooine-sand-track-v4-pbr' : 'tatooine-sand-dune-v4-pbr';
   mat.customProgramCacheKey = () => key;
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uPhotoSand = getTerrainPhotoUniform('tatooine_sand');
+    shader.uniforms.uPhotoSandN = getTerrainNormalUniform('tatooine_sand');
+    shader.uniforms.uPhotoSandR = getTerrainRoughnessUniform('tatooine_sand');
     injectWorldPosVaryings(shader);
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
         `#include <common>
         uniform sampler2D uPhotoSand;
+        uniform sampler2D uPhotoSandN;
+        uniform sampler2D uPhotoSandR;
         varying vec3 vTatWorldPos;
         varying vec3 vTatWorldNorm;
         ${TATOOINE_GLSL_NOISE}`,
@@ -339,7 +350,8 @@ function enhanceTatooineSandMaterial(mat: THREE.MeshStandardMaterial, isTrack: b
         `#include <roughnessmap_fragment>
         float tatSpark = tatNoise2(vTatWorldPos.xz * 7.5);
         float clayLum = dot(texture2D(uPhotoSand, vTatWorldPos.xz * 0.058).rgb, vec3(0.3333));
-        roughnessFactor = clamp(0.86 - clayLum * 0.14 - smoothstep(0.84, 0.99, tatSpark) * 0.22, 0.46, 0.98);`,
+        float sandRMap = texture2D(uPhotoSandR, vTatWorldPos.xz * 0.058).g;
+        roughnessFactor = clamp(mix(0.86 - clayLum * 0.14, sandRMap, 0.50) - smoothstep(0.84, 0.99, tatSpark) * 0.22, 0.42, 0.98);`,
       )
       .replace(
         '#include <normal_fragment_maps>',
@@ -361,6 +373,8 @@ function enhanceTatooineSandMaterial(mat: THREE.MeshStandardMaterial, isTrack: b
           float dHy = clamp(dFdy(rH), -0.22, 0.22);
           vec3 vGrad = sign(fDet) * (dHx * R1 + dHy * R2);
           normal = normalize(abs(fDet) * normal - vGrad);
+          vec2 snXY = texture2D(uPhotoSandN, rUv * 0.058).xy * 2.0 - 1.0;
+          normal = normalize(normal + (viewMatrix * vec4(vec3(snXY.x, 0.0, snXY.y), 0.0)).xyz * 0.28);
         }`,
       );
   };
@@ -368,16 +382,20 @@ function enhanceTatooineSandMaterial(mat: THREE.MeshStandardMaterial, isTrack: b
 }
 
 function enhanceMalastareGroundMaterial(mat: THREE.MeshStandardMaterial, isTrack: boolean): THREE.MeshStandardMaterial {
-  const key = isTrack ? 'malastare-slate-track-v2' : 'malastare-moss-ground-v2';
+  const key = isTrack ? 'malastare-slate-track-v3-pbr' : 'malastare-moss-ground-v3-pbr';
   mat.customProgramCacheKey = () => key;
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uPhotoBasalt = getTerrainPhotoUniform('sullust_basalt');
+    shader.uniforms.uPhotoBasaltN = getTerrainNormalUniform('sullust_basalt');
+    shader.uniforms.uPhotoBasaltR = getTerrainRoughnessUniform('sullust_basalt');
     injectWorldPosVaryings(shader);
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
         `#include <common>
         uniform sampler2D uPhotoBasalt;
+        uniform sampler2D uPhotoBasaltN;
+        uniform sampler2D uPhotoBasaltR;
         varying vec3 vTatWorldPos;
         varying vec3 vTatWorldNorm;
         ${TATOOINE_GLSL_NOISE}`,
@@ -413,6 +431,19 @@ function enhanceMalastareGroundMaterial(mat: THREE.MeshStandardMaterial, isTrack
           diffuseColor.rgb = gCol * basDetail;
           `
           }
+        }`,
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+        roughnessFactor = clamp(mix(roughnessFactor, texture2D(uPhotoBasaltR, vTatWorldPos.xz * 0.055).g, 0.55), 0.36, 0.94);`,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+        {
+          vec2 mnXY = texture2D(uPhotoBasaltN, vTatWorldPos.xz * 0.055).xy * 2.0 - 1.0;
+          normal = normalize(normal + (viewMatrix * vec4(vec3(mnXY.x, 0.0, mnXY.y), 0.0)).xyz * 0.30);
         }`,
       )
       .replace(
@@ -1085,6 +1116,14 @@ export class TatooinePodraceMode {
     if (circuitId === 'boonta_eve') {
       void preloadFotgForMap('tatooine_podrace', this.game.isMobileGraphics);
     }
+    const mobInit = this.game.isMobileGraphics;
+    void Promise.all([
+      preloadPodracerAssets(mobInit),
+      preloadTrackAssets(mobInit),
+      preloadEnvKitsForMap('podrace', mobInit),
+    ]).then(() => {
+      if (this.active) this.ensurePendingAssetsAttached();
+    });
 
     // Activate or lazily construct the requested Podrace circuit
     for (const k of Object.keys(this.circuitCache) as PodraceCircuitId[]) {
@@ -1338,7 +1377,7 @@ export class TatooinePodraceMode {
     }
 
     // Pick distinct rival Podracers from the roster (2 AI rivals in 2P Splitscreen, 3 AI rivals in 1P Solo -> always 4 total racers!)
-    const rivalOrder: PodracerId[] = ['sebulba', 'anakin', 'gasgano', 'mars_guo', 'mawhonic', 'quadinaros'];
+    const rivalOrder: PodracerId[] = ['sebulba', 'anakin', 'gasgano', 'bumpy', 'teemto', 'quadinaros'];
     const aiCount = this.splitscreen ? 2 : 3;
     const activeIds = rivalOrder
       .filter((id) => id !== this.playerPodId && (!this.splitscreen || id !== this.p2PodId))
@@ -1419,7 +1458,227 @@ export class TatooinePodraceMode {
       this.p2LastSampleIdx = this.closestSampleIndex(p2x, p2z);
     }
 
+    this.playerPod?.applyGlbSkinIfReady(this.game.isMobileGraphics);
+    this.p2Pod?.applyGlbSkinIfReady(this.game.isMobileGraphics);
+    this.ensurePendingAssetsAttached();
     for (const m of this.startLampMats) m.color.setHex(0x2a1414);
+  }
+
+  /**
+   * Attach Blender AAA podracer skins, racetrack architecture GLBs, and biome-skinned
+   * photogrammetry kits onto the active circuit once preloaded (idempotent per circuit).
+   */
+  ensurePendingAssetsAttached(): void {
+    const isMob = this.game.isMobileGraphics;
+    this.playerPod?.applyGlbSkinIfReady(isMob);
+    this.p2Pod?.applyGlbSkinIfReady(isMob);
+
+    for (const r of this.allAiRacers) {
+      if (r.chassis.userData.glbApplied) continue;
+      const parts = clonePodracerParts(r.id, isMob);
+      if (!parts) continue;
+      r.chassis.userData.glbApplied = true;
+      for (const ch of r.chassis.children) {
+        if (!ch.userData?.keepForGlb) ch.visible = false;
+      }
+      parts.cockpit.position.set(0, -0.1, -2.2);
+      r.chassis.add(parts.cockpit);
+
+      const engScale =
+        r.id === 'sebulba' ? 1.08 : r.id === 'gasgano' ? 0.94 : 1.0;
+
+      // In buildAIRacers: nacelleL sits at +X (side=1 -> Right), nacelleR sits at -X (side=-1 -> Left)
+      const pairs: [THREE.Object3D, THREE.Object3D, THREE.Object3D, THREE.Object3D | null][] = [
+        [r.nacelleL, r.fanL, parts.engineR, parts.fanR],
+        [r.nacelleR, r.fanR, parts.engineL, parts.fanL],
+      ];
+      for (const [nac, fanGrp, engObj, fanObj] of pairs) {
+        for (const ch of nac.children) {
+          if (!ch.userData?.keepForGlb) ch.visible = false;
+        }
+        nac.add(engObj);
+        fanGrp.position.z = 1.38 * engScale;
+        for (const fc of fanGrp.children) fc.visible = false;
+        if (fanObj) {
+          fanGrp.add(fanObj);
+        }
+      }
+      for (const flap of r.airFlaps) {
+        flap.visible = false;
+      }
+    }
+
+    if (this.circuitRoot.userData.aaaTrackPropsAttached || this.samples.length === 0) return;
+    const gantry = cloneTrackProp('start_gantry', isMob);
+    if (!gantry) return;
+    this.circuitRoot.userData.aaaTrackPropsAttached = true;
+
+    const isMalastare = this.circuitId === 'malastare_100';
+    const aaaGroup = new THREE.Group();
+    aaaGroup.name = 'podrace-aaa-track-props';
+
+    const startSmp = this.samples[0];
+    const arenaYaw = Math.atan2(startSmp.tx, startSmp.tz);
+
+    // 1. Start/Finish Gate Gantry (replaces procedural twin cylinder gate fallback cleanly)
+    const startGateProcGrp = this.circuitRoot.userData.startGateProcGrp as THREE.Object3D | undefined;
+    if (startGateProcGrp) startGateProcGrp.visible = false;
+    gantry.position.set(startSmp.x, startSmp.y, startSmp.z);
+    gantry.rotation.y = arenaYaw;
+    aaaGroup.add(gantry);
+
+    // 2. Mos Espa Stadium Grandstands (3 wings flanking the Grand Arena straightaway)
+    const standCheck = cloneTrackProp('mos_espa_grandstand', isMob);
+    if (standCheck) {
+      const grandstandsProcGrp = this.circuitRoot.userData.grandstandsProcGrp as THREE.Object3D | undefined;
+      if (grandstandsProcGrp) grandstandsProcGrp.visible = false;
+      const cosA = Math.cos(arenaYaw);
+      const sinA = Math.sin(arenaYaw);
+      const placeInArena = (obj: THREE.Object3D, ax: number, ay: number, az: number, localYaw: number) => {
+        obj.position.set(
+          startSmp.x + ax * cosA + az * sinA,
+          startSmp.y + ay,
+          startSmp.z - ax * sinA + az * cosA,
+        );
+        obj.rotation.y = arenaYaw + localYaw;
+      };
+      placeInArena(standCheck, 74, 0, 18, -Math.PI * 0.5);
+      standCheck.scale.set(2.2, 1.45, 1.45);
+      aaaGroup.add(standCheck);
+
+      for (const zOff of [-142, 168]) {
+        const wingS = cloneTrackProp('mos_espa_grandstand', isMob);
+        if (!wingS) continue;
+        placeInArena(wingS, -72, 0, zOff, Math.PI * 0.5);
+        wingS.scale.set(1.85, 1.35, 1.35);
+        aaaGroup.add(wingS);
+      }
+
+      // Flanking domed Pit Hangar bays alongside the Mos Espa Arena exit & Homestead bends
+      for (const [ax, az, ly] of [
+        [-44, -220, Math.PI * 0.5],
+        [-44, 240, Math.PI * 0.5],
+        [44, -200, -Math.PI * 0.5],
+      ] as const) {
+        const pit = cloneTrackProp('pit_hangar', isMob);
+        if (!pit) continue;
+        placeInArena(pit, ax, 0, az, ly);
+        aaaGroup.add(pit);
+      }
+    }
+
+    // 3. Sector 4 Beggar's Canyon Natural Sandstone Arches
+    const procArchesGrp = this.circuitRoot.userData.procArchesGrp as THREE.Object3D | undefined;
+    const archFracs = isMalastare ? [0.715, 0.765] : [0.708, 0.728, 0.746, 0.762];
+    let archMounted = false;
+    for (const af of archFracs) {
+      const arch = cloneTrackProp('canyon_arch', isMob);
+      if (!arch) continue;
+      archMounted = true;
+      const idx = Math.floor(af * SAMPLE_COUNT) % SAMPLE_COUNT;
+      const smp = this.samples[idx];
+      const sc = Math.max(0.85, (smp.halfWidth + 5) / 22.5);
+      arch.position.set(smp.x, smp.y - 2.0, smp.z);
+      arch.rotation.y = Math.atan2(smp.tx, smp.tz);
+      arch.scale.setScalar(sc);
+      aaaGroup.add(arch);
+    }
+    if (archMounted && procArchesGrp) procArchesGrp.visible = false;
+
+    // 4. Viaduct Support Pillars (Malastare Refinery Viaduct & Tatooine Cliffs)
+    const viaductFracs = isMalastare ? [0.145, 0.195, 0.255, 0.315] : [0.35, 0.41, 0.47];
+    for (let vi = 0; vi < viaductFracs.length; vi++) {
+      const idx = Math.floor(viaductFracs[vi] * SAMPLE_COUNT) % SAMPLE_COUNT;
+      const smp = this.samples[idx];
+      const side = vi % 2 === 0 ? 1 : -1;
+      const pil = cloneTrackProp('viaduct_pillar', isMob);
+      if (!pil) break;
+      const px = smp.x + smp.nx * side * (smp.halfWidth + 14);
+      const pz = smp.z + smp.nz * side * (smp.halfWidth + 14);
+      pil.position.set(px, this.desertHeightAt(px, pz) - 1.5, pz);
+      pil.rotation.y = Math.atan2(smp.tx, smp.tz);
+      aaaGroup.add(pil);
+    }
+
+    // 5. Sector Telemetry Checkpoint Pylons flanking the track
+    for (const cf of [0.12, 0.28, 0.45, 0.62, 0.78, 0.92]) {
+      const idx = Math.floor(cf * SAMPLE_COUNT) % SAMPLE_COUNT;
+      const smp = this.samples[idx];
+      const yaw = Math.atan2(smp.tx, smp.tz);
+      for (const s of [-1, 1]) {
+        const py = cloneTrackProp('checkpoint_pylon', isMob);
+        if (!py) break;
+        const px = smp.x + smp.nx * s * (smp.halfWidth + 3.5);
+        const pz = smp.z + smp.nz * s * (smp.halfWidth + 3.5);
+        py.position.set(px, smp.y - 0.5, pz);
+        py.rotation.y = yaw + (s > 0 ? Math.PI * 0.5 : -Math.PI * 0.5);
+        aaaGroup.add(py);
+      }
+    }
+
+    // 6. Biome-Skinned Photogrammetry Env Kits (desert_rocks, tatooine_kitbash, vaporator, geonosis_temple)
+    const rockSkin = isMalastare ? 'sullust_basalt' : 'tatooine_sand';
+    const rockBounds = getEnvKitBounds('desert_rocks');
+    const rockMinY = rockBounds ? rockBounds.minY : 0;
+    const propRnd = mulberry32(isMalastare ? 88421 : 55119);
+    const openFracs = [
+      0.06, 0.09, 0.13, 0.17, 0.21, 0.26, 0.30, 0.69, 0.73, 0.77, 0.81, 0.84, 0.87, 0.90, 0.93, 0.96,
+    ];
+    for (let i = 0; i < openFracs.length; i++) {
+      const idx = Math.floor(openFracs[i] * SAMPLE_COUNT) % SAMPLE_COUNT;
+      const smp = this.samples[idx];
+      const side = i % 2 === 0 ? 1 : -1;
+      const lat = side * (smp.halfWidth + 24 + propRnd() * 34);
+      const rx = smp.x + smp.nx * lat;
+      const rz = smp.z + smp.nz * lat;
+      const groundY = this.desertHeightAt(rx, rz);
+
+      const rk = cloneEnvKit('desert_rocks', rockSkin, isMob);
+      if (rk) {
+        const sc = 0.65 + propRnd() * 0.75;
+        rk.scale.setScalar(sc);
+        rk.position.set(rx, groundY - rockMinY * sc - 0.6, rz);
+        rk.rotation.y = propRnd() * Math.PI * 2;
+        aaaGroup.add(rk);
+      }
+
+      if (!isMalastare && i % 3 === 0) {
+        const kb = cloneEnvKit('tatooine_kitbash', 'tatooine_sand', isMob);
+        if (kb) {
+          const bOff = side * (smp.halfWidth + 46 + propRnd() * 24);
+          const kx = smp.x + smp.nx * bOff;
+          const kz = smp.z + smp.nz * bOff;
+          kb.scale.setScalar(0.55 + propRnd() * 0.25);
+          kb.position.set(kx, this.desertHeightAt(kx, kz) - 0.8, kz);
+          kb.rotation.y = propRnd() * Math.PI * 2;
+          aaaGroup.add(kb);
+        }
+      } else if (isMalastare && i % 4 === 1) {
+        const gt = cloneEnvKit('geonosis_temple', 'sullust_basalt', isMob);
+        if (gt) {
+          const gx = smp.x + smp.nx * side * (smp.halfWidth + 64);
+          const gz = smp.z + smp.nz * side * (smp.halfWidth + 64);
+          gt.scale.setScalar(0.72 + propRnd() * 0.35);
+          gt.position.set(gx, this.desertHeightAt(gx, gz) - 1.2, gz);
+          gt.rotation.y = propRnd() * Math.PI * 2;
+          aaaGroup.add(gt);
+        }
+      }
+
+      if (!isMalastare && i % 2 === 1) {
+        const vap = cloneEnvKit('vaporator', 'tatooine_sand', isMob);
+        if (vap) {
+          const vx = rx + smp.tx * 8;
+          const vz = rz + smp.tz * 8;
+          vap.scale.setScalar(1.45);
+          vap.position.set(vx, this.desertHeightAt(vx, vz) - 0.15, vz);
+          vap.rotation.y = propRnd() * Math.PI * 2;
+          aaaGroup.add(vap);
+        }
+      }
+    }
+
+    this.circuitRoot.add(aaaGroup);
   }
 
   respawnPlayerOnTrack(craft: HoverCraft): void {
@@ -2547,11 +2806,15 @@ export class TatooinePodraceMode {
 
     const chevronCyan = new THREE.MeshBasicMaterial({ color: 0x56f4ff, side: THREE.DoubleSide });
     const chevronAmber = new THREE.MeshBasicMaterial({ color: 0xffb844, side: THREE.DoubleSide });
-    const rampSteelMat = new THREE.MeshStandardMaterial({
-      color: isMalastare ? 0x3b4e4c : 0x8e6b48,
-      roughness: 0.56,
-      metalness: 0.45,
-    });
+    const rampSteelMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({
+        color: isMalastare ? 0x3b4e4c : 0x8e6b48,
+        roughness: 0.56,
+        metalness: 0.45,
+      }),
+      'bridgeTruss',
+      { repeatX: 3, repeatY: 3 },
+    );
     const pillarRockGeo = createSculptedSandstoneGeo(new THREE.CylinderGeometry(1.0, 1.35, 1.0, 10, 4), 419, 0.22, 6);
 
     // 1. Build Sculpted Narrow Technical Shortcut Roadbeds, Flanking Canyon Walls, Entry Beacons & Risk Pillars
@@ -2870,12 +3133,16 @@ export class TatooinePodraceMode {
       roughness: 0.86,
       metalness: isMalastare ? 0.42 : 0.06,
     });
-    const awningGold = new THREE.MeshStandardMaterial({
-      color: isMalastare ? 0x1fb882 : 0xd8a248,
-      roughness: 0.72,
-      metalness: 0.08,
-      side: THREE.DoubleSide,
-    });
+    const awningGold = applyPbrSurface(
+      new THREE.MeshStandardMaterial({
+        color: isMalastare ? 0x1fb882 : 0xd8a248,
+        roughness: 0.72,
+        metalness: 0.08,
+        side: THREE.DoubleSide,
+      }),
+      'canvasWeave',
+      { repeatX: 3, repeatY: 3 },
+    );
     const cliffMat = isMalastare
       ? enhanceMalastareBasaltMaterial(
           new THREE.MeshStandardMaterial({
@@ -2906,6 +3173,7 @@ export class TatooinePodraceMode {
     });
 
     // 1. Twin Cylindrical Cream-Sandstone Start/Finish Gate Towers + Skybridge + Central Domed Pod (Reference Image 2!)
+    const startGateProcGrp = new THREE.Group();
     const cosA = Math.cos(arenaYaw);
     const sinA = Math.sin(arenaYaw);
     for (const s of [-1, 1]) {
@@ -2925,9 +3193,9 @@ export class TatooinePodraceMode {
         const buttress = new THREE.Mesh(new THREE.BoxGeometry(2.6, 16, 4.2), stuccoWarm);
         buttress.position.set(tx + Math.cos(ba) * 8.6, 8, Math.sin(ba) * 8.6);
         buttress.rotation.y = -ba;
-        arena.add(buttress);
+        startGateProcGrp.add(buttress);
       }
-      arena.add(tower, towerDome, collar);
+      startGateProcGrp.add(tower, towerDome, collar);
 
       // Register Start/Finish Gate Tower solid cylindrical base in hazardPillars
       this.hazardPillars.push({
@@ -2947,7 +3215,9 @@ export class TatooinePodraceMode {
     centerPod.position.set(0, 20.2, 0);
     const centerCanopy = new THREE.Mesh(new THREE.ConeGeometry(6.2, 2.8, 16), awningGold);
     centerCanopy.position.set(0, 23.8, 0);
-    arena.add(skyBridge, centerPod, centerCanopy);
+    startGateProcGrp.add(skyBridge, centerPod, centerCanopy);
+    arena.add(startGateProcGrp);
+    this.circuitRoot.userData.startGateProcGrp = startGateProcGrp;
 
     // Checkered Start/Finish sand strip + 5 3D Start Signal Lamps
     const lineStrip = new THREE.Mesh(
@@ -2958,7 +3228,7 @@ export class TatooinePodraceMode {
     arena.add(lineStrip);
 
     this.startLampMats = [];
-    const excludedArenaObjs = new Set<THREE.Object3D>();
+    const excludedArenaObjs = new Set<THREE.Object3D>([startGateProcGrp]);
     for (let i = 0; i < 5; i++) {
       const lm = new THREE.MeshBasicMaterial({ color: 0x2a1414 });
       this.startLampMats.push(lm);
@@ -3014,6 +3284,7 @@ export class TatooinePodraceMode {
     arena.add(palace);
 
     // 3. Massive 42-Degree Raked Coffered Stadium Grandstands + Floating Golden Sun Awnings (Reference Image 2!)
+    const grandstandsProcGrp = new THREE.Group();
     const buildGrandstandWing = (cx: number, cz: number, lengthZ: number, faceSign: 1 | -1) => {
       const wing = new THREE.Group();
       wing.position.set(cx, 0, cz);
@@ -3046,7 +3317,7 @@ export class TatooinePodraceMode {
       }
 
       wing.add(backBlock, deck);
-      arena.add(wing);
+      grandstandsProcGrp.add(wing);
     };
 
     // Left side: North & South grandstand wings flanking the Hutt Palace Rotunda
@@ -3054,6 +3325,9 @@ export class TatooinePodraceMode {
     buildGrandstandWing(-78, 172, 175, 1);
     // Right side: Colossal continuous East Grandstand across the sandy arena plaza
     buildGrandstandWing(82, 16, 360, -1);
+    excludedArenaObjs.add(grandstandsProcGrp);
+    arena.add(grandstandsProcGrp);
+    this.circuitRoot.userData.grandstandsProcGrp = grandstandsProcGrp;
 
     // 4. Slender Mushroom Observation / Race Control Towers & Framing Red-Sandstone Cliff Buttresses
     for (const [tx, tz, th] of [
@@ -3233,21 +3507,33 @@ export class TatooinePodraceMode {
       roughness: isMalastare ? 0.58 : 0.82,
       metalness: isMalastare ? 0.45 : 0.03,
     });
-    const metalDarkMat = new THREE.MeshStandardMaterial({
-      color: 0x3b4048,
-      roughness: 0.48,
-      metalness: 0.72,
-    });
-    const boneMat = new THREE.MeshStandardMaterial({
-      color: 0xece3cf,
-      roughness: 0.74,
-      metalness: 0.04,
-    });
-    const rustMat = new THREE.MeshStandardMaterial({
-      color: 0x6c3e24,
-      roughness: 0.8,
-      metalness: 0.34,
-    });
+    const metalDarkMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({
+        color: 0x3b4048,
+        roughness: 0.48,
+        metalness: 0.72,
+      }),
+      'imperialDarkSteel',
+      { repeatX: 2, repeatY: 2 },
+    );
+    const boneMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({
+        color: 0xece3cf,
+        roughness: 0.74,
+        metalness: 0.04,
+      }),
+      'sandstoneAshlar',
+      { repeatX: 2, repeatY: 2 },
+    );
+    const rustMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({
+        color: 0x6c3e24,
+        roughness: 0.8,
+        metalness: 0.34,
+      }),
+      'agedBronze',
+      { repeatX: 2, repeatY: 2 },
+    );
 
     // 1. Tall Eroded Vertical Sandstone Monolith Columns (sculpted multi-tier sedimentary hoodoos!)
     const hoodooCount = 74;
@@ -3464,20 +3750,28 @@ export class TatooinePodraceMode {
     this.circuitRoot.add(stalactiteInst);
 
     // Bioluminescent Cave Crystal Clusters (alternating glowing cyan & amber mineral formations)
-    const crystalCyanMat = new THREE.MeshStandardMaterial({
-      color: 0x4ef4ff,
-      emissive: 0x1ac8ff,
-      emissiveIntensity: 2.1,
-      roughness: 0.18,
-      metalness: 0.1,
-    });
-    const crystalAmberMat = new THREE.MeshStandardMaterial({
-      color: 0xffa83c,
-      emissive: 0xff6e14,
-      emissiveIntensity: 2.0,
-      roughness: 0.2,
-      metalness: 0.1,
-    });
+    const crystalCyanMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({
+        color: 0x4ef4ff,
+        emissive: 0x1ac8ff,
+        emissiveIntensity: 2.1,
+        roughness: 0.18,
+        metalness: 0.1,
+      }),
+      'kyberCrystal',
+      { repeatX: 2, repeatY: 2 },
+    );
+    const crystalAmberMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({
+        color: 0xffa83c,
+        emissive: 0xff6e14,
+        emissiveIntensity: 2.0,
+        roughness: 0.2,
+        metalness: 0.1,
+      }),
+      'kyberCrystal',
+      { repeatX: 2, repeatY: 2 },
+    );
     const crystalGeo = new THREE.ConeGeometry(0.9, 4.2, 6);
     for (let i = 0; i < 36; i++) {
       const frac = CAVE_START_FRAC + 0.012 + (i / 36) * (CAVE_END_FRAC - CAVE_START_FRAC - 0.024);
@@ -3584,6 +3878,7 @@ export class TatooinePodraceMode {
     }
 
     // 7. Arch Canyon Natural Sandstone Sky-Arches, Cliff-Jump Holographic Chevrons & Braking-Zone Turn Markers!
+    const procArchesGrp = new THREE.Group();
     const archFracs = [0.708, 0.728, 0.746, 0.762];
     const cyanJumpMat = new THREE.MeshBasicMaterial({ color: 0x4ef2ff });
     for (let i = 0; i < archFracs.length; i++) {
@@ -3596,7 +3891,7 @@ export class TatooinePodraceMode {
       );
       arch.position.set(smp.x, smp.y - 2, smp.z);
       arch.rotation.y = yaw;
-      staticLandmarks.add(arch);
+      procArchesGrp.add(arch);
 
       if (i >= 2) {
         for (const s of [-1, 1]) {
@@ -3611,6 +3906,8 @@ export class TatooinePodraceMode {
         }
       }
     }
+    this.circuitRoot.userData.procArchesGrp = procArchesGrp;
+    this.circuitRoot.add(procArchesGrp);
 
     // Automatic Glowing Amber Turn-Brake Chevron Pylons on the outside of tight braking corners (|curvature| > 0.0115)!
     const brakeBoardMat = new THREE.MeshBasicMaterial({ color: 0xff9a24 });
@@ -3705,7 +4002,7 @@ export class TatooinePodraceMode {
   }
 
   // ==========================================================================
-  // 3 Realistic PBR Mechanical Rival AI Podracers (Sebulba, Gasgano, Mars Guo)
+  // 3 Realistic PBR Mechanical Rival AI Podracers (Sebulba, Gasgano, Bumpy Roose)
   // ==========================================================================
 
   private buildAIRacers(): void {
@@ -3747,18 +4044,26 @@ export class TatooinePodraceMode {
       roughness: 0.34,
       metalness: 0.85,
     });
-    const copperM = new THREE.MeshStandardMaterial({
-      color: 0x9c6a42,
-      roughness: 0.4,
-      metalness: 0.82,
-    });
-    const binderHousingM = new THREE.MeshStandardMaterial({
-      color: 0xa270dc,
-      roughness: 0.34,
-      metalness: 0.72,
-      emissive: 0x6c28bc,
-      emissiveIntensity: 0.55,
-    });
+    const copperM = applyPbrSurface(
+      new THREE.MeshStandardMaterial({
+        color: 0x9c6a42,
+        roughness: 0.4,
+        metalness: 0.82,
+      }),
+      'agedBronze',
+      { repeatX: 2, repeatY: 2 },
+    );
+    const binderHousingM = applyPbrSurface(
+      new THREE.MeshStandardMaterial({
+        color: 0xa270dc,
+        roughness: 0.34,
+        metalness: 0.72,
+        emissive: 0x6c28bc,
+        emissiveIntensity: 0.55,
+      }),
+      'imperialDarkSteel',
+      { repeatX: 2, repeatY: 2 },
+    );
 
     for (const sp of specs) {
       const group = new THREE.Group();
@@ -3990,6 +4295,7 @@ export class TatooinePodraceMode {
           plumeCoreM,
         );
         pCore.position.z = -1.1;
+        plume.userData.keepForGlb = true;
         plume.add(pOuter, pCore);
         nac.add(plume);
 
@@ -3998,10 +4304,13 @@ export class TatooinePodraceMode {
           new THREE.CylinderGeometry(0.028, 0.028, 4.5, 8).rotateX(Math.PI / 2),
           steelM,
         );
+        cable.userData.keepForGlb = true;
         cable.position.set(side * sp.nacelleSpan * 0.54, -0.02, 0.42);
         cable.rotation.y = side * -0.22;
         chassis.add(cable);
 
+        nac.userData.keepForGlb = true;
+        fan.userData.keepForGlb = true;
         chassis.add(nac);
         return { nac, fan, plume };
       };
@@ -4042,6 +4351,9 @@ export class TatooinePodraceMode {
       };
       const arcA = makeBinderArc(0xe858ff, 0.96);
       const arcB = makeBinderArc(0x4ef6ff, 0.92);
+      binderBeam.userData.keepForGlb = true;
+      arcA.line.userData.keepForGlb = true;
+      arcB.line.userData.keepForGlb = true;
       chassis.add(binderBeam, arcA.line, arcB.line);
 
       this.racerGroup.add(group);

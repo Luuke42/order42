@@ -1,3 +1,5 @@
+declare const __ASSET_BUILD_STAMP__: string | undefined;
+
 /**
  * Universal runtime asset URL resolver.
  * - In Vite dev (`localhost:5173`), Vite preview (`localhost:4173`), and inside the Android APK (`dist/`),
@@ -14,7 +16,21 @@ export function getAssetBase(): string {
   return './';
 }
 
+export function withGlbCacheBust(url: string): string {
+  if (
+    typeof window !== 'undefined' &&
+    window.location.protocol.startsWith('http') &&
+    url.toLowerCase().endsWith('.glb') &&
+    typeof __ASSET_BUILD_STAMP__ === 'string' &&
+    __ASSET_BUILD_STAMP__.length > 0 &&
+    !url.includes('?')
+  ) {
+    return `${url}?b=${__ASSET_BUILD_STAMP__}`;
+  }
+  return url;
+}
+
 export function assetUrl(relPath: string): string {
   const clean = relPath.replace(/^\.?\//, '').replace(/^public\//, '');
-  return `${getAssetBase()}${clean}`;
+  return withGlbCacheBust(`${getAssetBase()}${clean}`);
 }

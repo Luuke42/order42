@@ -4,18 +4,68 @@ import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { Avatar } from './avatar';
 import { assetUrl } from '../core/assetUrl';
 import { clamp, smoothstep } from '../core/math';
-import { protectCustomShaderObject } from './fotgModels';
+import {
+  isFotgUltraLowMode,
+  protectCustomShaderObject,
+  runSerializedMobile,
+  stripSecondaryPbrMapsOnMobile,
+} from './fotgModels';
 import { aimBoneBodyDir, applyBoneBodyEuler } from './autoRig';
+import { applyPbrSurface } from '../world/pbrMaterials';
 
 interface MaceWinduSource {
   scene: THREE.Object3D;
   scale: number;
   yawFix: number;
   offset: THREE.Vector3;
+  cyberArmScene?: THREE.Object3D | null;
 }
 
 let sourceCache: MaceWinduSource | null = null;
 let sourcePending: Promise<MaceWinduSource | null> | null = null;
+let cyberArmPending: Promise<THREE.Object3D | null> | null = null;
+
+function loadMaceCyberArmScene(loader: GLTFLoader, isMobile: boolean): Promise<THREE.Object3D | null> {
+  const ultraLow = isFotgUltraLowMode();
+  const lowMem = isMobile || ultraLow;
+  if (!cyberArmPending) {
+    cyberArmPending = runSerializedMobile(lowMem, () =>
+      loader
+        .loadAsync(assetUrl('assets/fotg/mace_cyber_arm.glb'))
+        .then((gltf) => {
+          const armScene = gltf.scene;
+          armScene.traverse((obj) => {
+            const m = obj as THREE.Mesh;
+            if (!m.isMesh) return;
+            m.castShadow = !lowMem;
+            m.receiveShadow = true;
+            const mats = Array.isArray(m.material) ? m.material : [m.material];
+            for (const mat of mats) {
+              const std = mat as THREE.MeshStandardMaterial;
+              if (!std || !std.isMeshStandardMaterial) continue;
+              if (lowMem) {
+                downscaleTexIfMobile(std.map, 256);
+                downscaleTexIfMobile(std.emissiveMap, 128);
+                stripSecondaryPbrMapsOnMobile(std, ultraLow);
+              } else {
+                for (const t of [std.map, std.normalMap, std.roughnessMap, std.metalnessMap]) {
+                  if (t) {
+                    t.anisotropy = 8;
+                    t.needsUpdate = true;
+                  }
+                }
+              }
+              std.envMapIntensity = 1.55;
+              std.needsUpdate = true;
+            }
+          });
+          return armScene;
+        })
+        .catch(() => null),
+    );
+  }
+  return cyberArmPending;
+}
 
 function cleanBoneName(name: string): string {
   return name.replace(/^mixamorig[:_]?/i, '').replace(/_\d+$/, '').split('_')[0];
@@ -23,7 +73,7 @@ function cleanBoneName(name: string): string {
 
 function downscaleTexIfMobile(tex: THREE.Texture | null | undefined, maxDim: number): void {
   if (!tex || !tex.image) return;
-  const img = tex.image as { width?: number; height?: number };
+  const img = tex.image as { width?: number; height?: number; close?: () => void };
   const w = img.width ?? 0;
   const h = img.height ?? 0;
   if (w <= maxDim && h <= maxDim) return;
@@ -38,6 +88,9 @@ function downscaleTexIfMobile(tex: THREE.Texture | null | undefined, maxDim: num
   if (!ctx) return;
   try {
     ctx.drawImage(tex.image as CanvasImageSource, 0, 0, nw, nh);
+    if (typeof img.close === 'function') {
+      try { img.close(); } catch {}
+    }
     tex.image = c;
     tex.needsUpdate = true;
   } catch {
@@ -47,16 +100,21 @@ function downscaleTexIfMobile(tex: THREE.Texture | null | undefined, maxDim: num
 
 export async function loadMaceWinduSource(isMobile = false): Promise<MaceWinduSource | null> {
   if (sourceCache) return sourceCache;
+  const ultraLow = isFotgUltraLowMode();
+  const lowMem = isMobile || ultraLow;
   if (!sourcePending) {
     const loader = new GLTFLoader();
-    sourcePending = loader
-      .loadAsync(assetUrl('assets/fotg/mace_windu.glb'))
-      .then((gltf) => {
+    sourcePending = (async () => {
+      const gltf = await runSerializedMobile(lowMem, () => loader.loadAsync(assetUrl('assets/fotg/mace_windu.glb')));
+      const cyberArmScene = await loadMaceCyberArmScene(loader, lowMem);
+      return [gltf, cyberArmScene] as const;
+    })()
+      .then(([gltf, cyberArmScene]) => {
         const scene = gltf.scene;
         scene.traverse((obj) => {
           const sm = obj as THREE.SkinnedMesh;
           if ((obj as THREE.Mesh).isMesh) {
-            obj.castShadow = !isMobile;
+            obj.castShadow = !lowMem;
             obj.receiveShadow = true;
             if (sm.isSkinnedMesh) {
               sm.frustumCulled = false;
@@ -65,11 +123,15 @@ export async function loadMaceWinduSource(isMobile = false): Promise<MaceWinduSo
             for (const mat of mats) {
               if (mat && (mat as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
                 const std = mat as THREE.MeshStandardMaterial;
-                if (isMobile) {
+                if (ultraLow) {
+                  downscaleTexIfMobile(std.map, 256);
+                  downscaleTexIfMobile(std.emissiveMap, 128);
+                  stripSecondaryPbrMapsOnMobile(std, true);
+                } else if (lowMem) {
                   downscaleTexIfMobile(std.map, 512);
                   downscaleTexIfMobile(std.normalMap, 256);
-                  downscaleTexIfMobile(std.roughnessMap, 256);
-                  downscaleTexIfMobile(std.metalnessMap, 256);
+                  downscaleTexIfMobile(std.emissiveMap, 256);
+                  stripSecondaryPbrMapsOnMobile(std, false);
                 } else {
                   for (const t of [std.map, std.normalMap, std.roughnessMap, std.metalnessMap]) {
                     if (t) {
@@ -114,7 +176,13 @@ export async function loadMaceWinduSource(isMobile = false): Promise<MaceWinduSo
             Math.abs(tmpV.x) < 0.06 && Math.abs(tmpV.z) < 0.06 && tmpV.y > 0.85 && tmpV.y < 1.15 &&
             maxBoneY < 1.9 && toeY > -0.03 && toeY < 0.12;
           if (isNormalized) {
-            const srcN: MaceWinduSource = { scene, scale: 1, yawFix: 0, offset: new THREE.Vector3() };
+            const srcN: MaceWinduSource = {
+              scene,
+              scale: 1,
+              yawFix: 0,
+              offset: new THREE.Vector3(),
+              cyberArmScene,
+            };
             sourceCache = srcN;
             return srcN;
           }
@@ -166,7 +234,7 @@ export async function loadMaceWinduSource(isMobile = false): Promise<MaceWinduSo
         const rz = (-cx * sinY + cz * cosY) * scale;
         const offset = new THREE.Vector3(-rx, -groundY * scale, -rz);
 
-        const src: MaceWinduSource = { scene, scale, yawFix, offset };
+        const src: MaceWinduSource = { scene, scale, yawFix, offset, cyberArmScene };
         sourceCache = src;
         return src;
       })
@@ -616,7 +684,82 @@ export class MaceWinduSkin {
     this.env = this.measureRestEnvelope();
 
     this.buildLeftStumpWrap();
-    this.buildProstheticDroidArm();
+    if (!this.tryAttachCyberArmGlb(src.cyberArmScene ?? null)) {
+      this.buildProstheticDroidArm();
+    }
+  }
+
+  private tryAttachCyberArmGlb(cyberScene: THREE.Object3D | null): boolean {
+    if (!cyberScene || !this.armL || !this.foreArmL || !this.handL) return false;
+    let srcUpper: THREE.Object3D | null = null;
+    let srcFore: THREE.Object3D | null = null;
+    cyberScene.traverse((o) => {
+      if (!srcUpper && o.name && o.name.startsWith('MaceCyberUpper')) srcUpper = o;
+      if (!srcFore && o.name && o.name.startsWith('MaceCyberForearm')) srcFore = o;
+    });
+    if (!srcUpper || !srcFore) return false;
+
+    this.group.updateMatrixWorld(true);
+    const armWs = new THREE.Vector3();
+    this.armL.getWorldScale(armWs);
+    const invScale = 1 / Math.max(0.01, armWs.y);
+
+    const pElbow = new THREE.Vector3();
+    const pWrist = new THREE.Vector3();
+    this.foreArmL.getWorldPosition(pElbow);
+    this.handL.getWorldPosition(pWrist);
+    const foreLen = Math.max(0.22, pElbow.distanceTo(pWrist));
+    const meshScale = foreLen / 0.275;
+
+    const upperMount = new THREE.Group();
+    upperMount.name = 'MaceDroidArmUpper';
+    const upperClone = (srcUpper as THREE.Object3D).clone(true);
+    upperClone.position.set(0, 0, 0);
+    upperClone.rotation.set(0, 0, 0);
+    upperClone.scale.setScalar(meshScale);
+    upperMount.add(upperClone);
+    upperMount.scale.setScalar(invScale);
+    upperMount.position.copy(this.foreArmL.position);
+    if (this.foreArmL.position.lengthSq() > 1e-6) {
+      upperMount.quaternion.setFromUnitVectors(
+        new THREE.Vector3(0, 1, 0),
+        this.foreArmL.position.clone().normalize(),
+      );
+    }
+    upperMount.visible = false;
+    protectCustomShaderObject(upperMount);
+    this.armL.add(upperMount);
+    this.droidArmUpperMount = upperMount;
+
+    const foreProxy = new THREE.Group();
+    foreProxy.name = 'MaceDroidForeArmProxy';
+    foreProxy.position.copy(this.foreArmL.position);
+    foreProxy.quaternion.copy(this.foreArmL.quaternion);
+
+    const foreVisual = new THREE.Group();
+    foreVisual.scale.setScalar(invScale);
+    const foreClone = (srcFore as THREE.Object3D).clone(true);
+    foreClone.position.set(0, 0, 0);
+    foreClone.rotation.set(0, 0, 0);
+    foreClone.scale.setScalar(meshScale);
+    foreVisual.add(foreClone);
+
+    const handProxy = new THREE.Group();
+    handProxy.name = 'MaceDroidHandProxy';
+    handProxy.position.y = foreLen;
+    const tip = new THREE.Object3D();
+    tip.position.set(0, 0.08, 0.01);
+    handProxy.add(tip);
+    this.droidHandTip = tip;
+
+    foreVisual.add(handProxy);
+    foreProxy.add(foreVisual);
+    foreProxy.visible = false;
+    protectCustomShaderObject(foreProxy);
+    this.armL.add(foreProxy);
+    this.droidForeArmProxy = foreProxy;
+    this.droidHandProxy = handProxy;
+    return true;
   }
 
   /** Measure exact outer radii & Z-bounds of Mace Windu's GLB rest-pose skinned geometry ONCE at load. */
@@ -798,21 +941,32 @@ export class MaceWinduSkin {
     this.armL.getWorldScale(armWorldScale);
     const invScale = 1 / Math.max(1e-4, Math.abs(armWorldScale.y));
 
-    const clothMat = new THREE.MeshStandardMaterial({
-      color: 0x2a1f18,
-      roughness: 0.92,
-      metalness: 0.04,
-    });
-    const bandMat = new THREE.MeshStandardMaterial({
-      color: 0x171210,
-      roughness: 0.85,
-      metalness: 0.1,
-    });
-    const searMat = new THREE.MeshStandardMaterial({
-      color: 0x3b241c,
-      roughness: 0.88,
-      metalness: 0.06,
-    });
+    const clothMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({
+        color: 0x2a1f18,
+        roughness: 0.92,
+        metalness: 0.04,
+      }),
+      'jediCloth',
+      { repeatX: 2, repeatY: 2 },
+    );
+    const bandMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({
+        color: 0x171210,
+        roughness: 0.85,
+        metalness: 0.1,
+      }),
+      'leatherWrap',
+      { repeatX: 2, repeatY: 1 },
+    );
+    const searMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({
+        color: 0x3b241c,
+        roughness: 0.88,
+        metalness: 0.06,
+      }),
+      'jediCloth',
+    );
 
     const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.064, 0.105, 12), clothMat);
     sleeve.position.y = -0.028;
@@ -847,26 +1001,42 @@ export class MaceWinduSkin {
     this.armL.getWorldScale(armWorldScale);
     const invScale = 1 / Math.max(1e-4, Math.abs(armWorldScale.y));
 
-    const steelMat = new THREE.MeshStandardMaterial({
-      color: 0x8b929a,
-      roughness: 0.36,
-      metalness: 0.84,
-    });
-    const bronzeMat = new THREE.MeshStandardMaterial({
-      color: 0xb08a52,
-      roughness: 0.34,
-      metalness: 0.82,
-    });
-    const darkServoMat = new THREE.MeshStandardMaterial({
-      color: 0x262a32,
-      roughness: 0.52,
-      metalness: 0.72,
-    });
-    const cableMat = new THREE.MeshStandardMaterial({
-      color: 0x161920,
-      roughness: 0.72,
-      metalness: 0.25,
-    });
+    const steelMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({
+        color: 0x8b929a,
+        roughness: 0.36,
+        metalness: 0.84,
+      }),
+      'imperialSteel',
+      { repeatX: 2, repeatY: 2, normalScale: 0.65 },
+    );
+    const bronzeMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({
+        color: 0xb08a52,
+        roughness: 0.34,
+        metalness: 0.82,
+      }),
+      'agedBronze',
+      { repeatX: 2, repeatY: 2, normalScale: 0.65 },
+    );
+    const darkServoMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({
+        color: 0x262a32,
+        roughness: 0.52,
+        metalness: 0.72,
+      }),
+      'imperialDarkSteel',
+      { repeatX: 2, repeatY: 2, normalScale: 0.65 },
+    );
+    const cableMat = applyPbrSurface(
+      new THREE.MeshStandardMaterial({
+        color: 0x161920,
+        roughness: 0.72,
+        metalness: 0.25,
+      }),
+      'leatherWrap',
+      { repeatX: 1, repeatY: 4 },
+    );
     const ledMat = new THREE.MeshBasicMaterial({ color: 0x62e8ff });
 
     // Measure world rest length of left forearm (foreArmL -> handL)
@@ -1089,13 +1259,18 @@ export class MaceWinduSkin {
     this.group.updateMatrixWorld(true);
     this.group.getWorldQuaternion(_qBody);
 
-    // 1. Hips orientation + vertical stride bounce (calibrated against 0.94m Avatar standing hip height)
+    // 1. Hips orientation + full 3D center-of-mass transfer (calibrated against 0.94m Avatar standing hip height)
     if (this.hips) {
       av.hips.getWorldPosition(_vA);
-      const localHipsY = _vB.copy(_vA).applyMatrix4(_mBasis.copy(av.body.matrixWorld).invert()).y;
+      const localHips = _vB.copy(_vA).applyMatrix4(_mBasis.copy(av.body.matrixWorld).invert());
       const avStandingHipY = 0.94;
-      const dyBody = Math.max(-0.55, Math.min(0.28, (localHipsY - avStandingHipY) * (this.hipsRestBodyY / avStandingHipY)));
+      const scaleH = this.hipsRestBodyY / avStandingHipY;
+      const dxBody = Math.max(-0.22, Math.min(0.22, localHips.x * scaleH));
+      const dyBody = Math.max(-0.55, Math.min(0.28, (localHips.y - avStandingHipY) * scaleH));
+      const dzBody = Math.max(-0.26, Math.min(0.26, localHips.z * scaleH));
+      this.hips.position.x = this.hipsRestLocalPos.x + dxBody / this.hipsParentWorldScale;
       this.hips.position.y = this.hipsRestLocalPos.y + dyBody / this.hipsParentWorldScale;
+      this.hips.position.z = this.hipsRestLocalPos.z + dzBody / this.hipsParentWorldScale;
 
       av.spine[0].getWorldPosition(_vB);
       _vUp.subVectors(_vB, _vA);
@@ -1331,29 +1506,29 @@ export class MaceWinduSkin {
     this.group.updateMatrixWorld(true);
     this.group.getWorldQuaternion(_qBody);
 
-    const breathPhase = Math.sin(time * 2.05);
-    const breath2 = Math.sin(time * 2.05 - 0.55);
-    const breathe = breathPhase * 0.026;
-    const weightShift = Math.sin(time * 0.92);
-    const sway = weightShift * 0.045;
+    const breathPhase = Math.sin(time * 1.15);
+    const breath2 = Math.sin(time * 1.15 - 0.55);
+    const breathe = breathPhase * 0.022;
+    const weightShift = Math.sin(time * 0.48);
+    const sway = weightShift * 0.038;
 
     if (actionActive) {
-      // Dynamic Vaapad Form VII combat poise: athletic weight shift, ribcage breath & figure-8 blade-flourish wrist arc
-      const fl = Math.sin(time * 2.4);
-      const fl2 = Math.cos(time * 1.85);
-      const flourish = Math.sin(time * 1.2) * 0.5 + 0.5;
-      const fig8X = Math.sin(time * 2.4) * 0.14;
-      const fig8Y = Math.sin(time * 4.8) * 0.09;
+      // Poised Vaapad Form VII combat guard: grounded weight shift, ribcage breath & measured figure-8 blade poise
+      const fl = Math.sin(time * 1.25);
+      const fl2 = Math.cos(time * 0.95);
+      const flourish = Math.sin(time * 0.62) * 0.5 + 0.5;
+      const fig8X = Math.sin(time * 1.25) * 0.11;
+      const fig8Y = Math.sin(time * 2.50) * 0.07;
       if (this.hips) {
-        this.hips.position.x = this.hipsRestLocalPos.x + (weightShift * 0.026) / this.hipsParentWorldScale;
+        this.hips.position.x = this.hipsRestLocalPos.x + (weightShift * 0.024) / this.hipsParentWorldScale;
         this.hips.position.y = this.hipsRestLocalPos.y - (0.056 + Math.abs(weightShift) * 0.012 - breathPhase * 0.008) / this.hipsParentWorldScale;
       }
-      applyBoneBodyEuler(this.hips, this.restLocalQuats.get(this.hips!), this.group, 0.06, -0.24 + fl2 * 0.09, weightShift * 0.045);
-      applyBoneBodyEuler(this.spine, this.restLocalQuats.get(this.spine!), this.group, 0.04 + breathe * 0.65, 0.09 + fl * 0.04, -weightShift * 0.03);
-      applyBoneBodyEuler(this.spine1, this.restLocalQuats.get(this.spine1!), this.group, 0.045 + breath2 * 0.028, 0.12 + fl * 0.06, -weightShift * 0.02);
-      applyBoneBodyEuler(this.spine2, this.restLocalQuats.get(this.spine2!), this.group, 0.02 + breathe * 1.15, 0.16 + fl * 0.10, 0);
-      applyBoneBodyEuler(this.neck, this.restLocalQuats.get(this.neck!), this.group, -0.025, -0.07 - fl * 0.03, 0);
-      applyBoneBodyEuler(this.head, this.restLocalQuats.get(this.head!), this.group, -0.03 + breathe * 0.7, -0.11 + Math.sin(time * 1.25) * 0.07, -weightShift * 0.025);
+      applyBoneBodyEuler(this.hips, this.restLocalQuats.get(this.hips!), this.group, 0.06, -0.24 + fl2 * 0.08, weightShift * 0.042);
+      applyBoneBodyEuler(this.spine, this.restLocalQuats.get(this.spine!), this.group, 0.04 + breathe * 0.65, 0.09 + fl * 0.035, -weightShift * 0.028);
+      applyBoneBodyEuler(this.spine1, this.restLocalQuats.get(this.spine1!), this.group, 0.045 + breath2 * 0.024, 0.12 + fl * 0.05, -weightShift * 0.018);
+      applyBoneBodyEuler(this.spine2, this.restLocalQuats.get(this.spine2!), this.group, 0.02 + breathe * 1.1, 0.16 + fl * 0.085, 0);
+      applyBoneBodyEuler(this.neck, this.restLocalQuats.get(this.neck!), this.group, -0.025, -0.07 - fl * 0.025, 0);
+      applyBoneBodyEuler(this.head, this.restLocalQuats.get(this.head!), this.group, -0.03 + breathe * 0.65, -0.11 + Math.sin(time * 0.68) * 0.06, -weightShift * 0.022);
 
       // Clavicle lift & protraction matching Vaapad blade guard & ribcage breathing
       applyBoneBodyEuler(this.shoulderR, this.restLocalQuats.get(this.shoulderR!), this.group, 0, 0.14 + flourish * 0.06, -0.10 - breathPhase * 0.035);
@@ -1396,8 +1571,8 @@ export class MaceWinduSkin {
       applyBoneBodyEuler(this.spine, this.restLocalQuats.get(this.spine!), this.group, breathe * 0.6, -sway * 0.15, -weightShift * 0.018);
       applyBoneBodyEuler(this.spine1, this.restLocalQuats.get(this.spine1!), this.group, breath2 * 0.022, -sway * 0.28, -weightShift * 0.014);
       applyBoneBodyEuler(this.spine2, this.restLocalQuats.get(this.spine2!), this.group, breathe * 1.15, -sway * 0.25, 0);
-      applyBoneBodyEuler(this.neck, this.restLocalQuats.get(this.neck!), this.group, Math.sin(time * 1.3) * 0.015, Math.sin(time * 0.72) * 0.055, 0);
-      applyBoneBodyEuler(this.head, this.restLocalQuats.get(this.head!), this.group, Math.sin(time * 1.3) * 0.028, Math.sin(time * 0.72) * 0.13, -weightShift * 0.02);
+      applyBoneBodyEuler(this.neck, this.restLocalQuats.get(this.neck!), this.group, Math.sin(time * 0.68) * 0.012, Math.sin(time * 0.38) * 0.048, 0);
+      applyBoneBodyEuler(this.head, this.restLocalQuats.get(this.head!), this.group, Math.sin(time * 0.68) * 0.024, Math.sin(time * 0.38) * 0.11, -weightShift * 0.018);
 
       // Subtle breathing clavicle rise
       applyBoneBodyEuler(this.shoulderL, this.restLocalQuats.get(this.shoulderL!), this.group, 0, 0, breathPhase * 0.032);

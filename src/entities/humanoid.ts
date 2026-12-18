@@ -11,6 +11,9 @@ import {
 
 const UPV = new THREE.Vector3(0, 1, 0);
 const _prevTip = new THREE.Vector3();
+const _trailBase = new THREE.Vector3();
+const _trailH = new THREE.Vector3();
+const _trailT = new THREE.Vector3();
 const _tmpCol = new THREE.Color();
 const _unblockCol = new THREE.Color(0xff6b1a);
 const _vaapadCol = new THREE.Color(0xd846ff);
@@ -166,8 +169,8 @@ function getBladeGeoSet(): BladeGeoSet {
   throat.computeVertexNormals();
   _bladeGeoSet = {
     core: buildTaperedOvoidBladeGeo(0.0155, 0.0115, 16),
-    inner: buildTaperedOvoidBladeGeo(0.038, 0.029, 18),
-    outer: buildTaperedOvoidBladeGeo(0.092, 0.070, 18),
+    inner: buildTaperedOvoidBladeGeo(0.026, 0.019, 18),
+    outer: buildTaperedOvoidBladeGeo(0.056, 0.042, 18),
     throat,
   };
   return _bladeGeoSet;
@@ -303,7 +306,7 @@ function createVolumetricBladeMaterials(colorHex: number): {
         float gauss = pow(ndotv, 2.2) * exp(-1.65 * (1.0 - ndotv));
         float axial = smoothstep(0.0, 0.07, vObjPos.y) * smoothstep(1.0, 0.86, vObjPos.y);
         float pulse = 0.94 + 0.06 * sin(uTime * 150.796) + 0.08 * uUnstable * sin(uTime * 68.0 + vObjPos.y * 22.0);
-        float alpha = clamp(gauss * axial * pulse * (0.44 + 0.14 * uUnstable), 0.0, 0.85);
+        float alpha = clamp(gauss * axial * pulse * (0.26 + 0.10 * uUnstable), 0.0, 0.60);
         gl_FragColor = vec4(uColor * 1.1, alpha);
       }
     `,
@@ -462,8 +465,11 @@ export class Saber {
   hiltLocal = new THREE.Vector3();
   dirLocal = new THREE.Vector3(0, 1, 0);
   tipSpeed = 0;
+  tipSpeed2 = 0;
   private lastTipWorld = new THREE.Vector3();
   private hasLastTip = false;
+  private lastTip2World = new THREE.Vector3();
+  private hasLastTip2 = false;
   public lightColor = new THREE.Color(0xa84cff);
   public lightIntensity = 0;
   private bladeUniforms: VolumetricBladeUniforms;
@@ -486,11 +492,16 @@ export class Saber {
   // ribbon trails in world space (trail2 parented under trailMesh so scene.add(saber.trail) renders both!)
   private trailMesh: THREE.Mesh;
   private trailPos: Float32Array;
-  private history: { h: THREE.Vector3; t: THREE.Vector3 }[] = [];
+  private trailAlpha: Float32Array;
+  private history: { h: THREE.Vector3; t: THREE.Vector3; age: number }[] = [];
+  private historyCount = 0;
   private trailMesh2: THREE.Mesh;
   private trailPos2: Float32Array;
-  private history2: { h: THREE.Vector3; t: THREE.Vector3 }[] = [];
-  private static TRAIL = 26;
+  private trailAlpha2: Float32Array;
+  private history2: { h: THREE.Vector3; t: THREE.Vector3; age: number }[] = [];
+  private history2Count = 0;
+  private static TRAIL = 12;
+  private static TRAIL_MAX_AGE = 0.095;
 
   constructor(color: number, _withLight = false) {
     this.baseColorHex = color;
@@ -662,29 +673,28 @@ export class Saber {
     this.blade2.visible = false;
     this.group.add(this.blade2);
 
-    // World-space trail
+    // World-space trail (fixed preallocated sample pool, zero per-frame allocations)
     const n = Saber.TRAIL;
     this.trailPos = new Float32Array(n * 2 * 3);
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(this.trailPos, 3));
-    const alpha = new Float32Array(n * 2);
+    this.trailAlpha = new Float32Array(n * 2);
     const edge = new Float32Array(n * 2);
     for (let i = 0; i < n; i++) {
-      const a = Math.pow(1 - i / (n - 1), 1.5);
-      alpha[i * 2] = a;
-      alpha[i * 2 + 1] = a;
+      this.history.push({ h: new THREE.Vector3(), t: new THREE.Vector3(), age: 1 });
+      this.history2.push({ h: new THREE.Vector3(), t: new THREE.Vector3(), age: 1 });
       edge[i * 2] = 0;
       edge[i * 2 + 1] = 1;
     }
-    g.setAttribute('alpha', new THREE.BufferAttribute(alpha, 1));
-    g.setAttribute('edge', new THREE.BufferAttribute(edge, 1));
     const idx: number[] = [];
     for (let i = 0; i < n - 1; i++) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(this.trailPos, 3));
+    g.setAttribute('alpha', new THREE.BufferAttribute(this.trailAlpha, 1));
+    g.setAttribute('edge', new THREE.BufferAttribute(edge, 1));
     g.setIndex(idx);
     const mat = new THREE.ShaderMaterial({
       uniforms: { color: { value: new THREE.Color(color) } },
       vertexShader: 'attribute float alpha; attribute float edge; varying float vA; varying float vE; void main(){ vA = alpha; vE = edge; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
-      fragmentShader: 'uniform vec3 color; varying float vA; varying float vE; void main(){ vec3 c = mix(color, vec3(1.0), smoothstep(0.55, 1.0, vE) * 0.45 * vA); gl_FragColor = vec4(c, vA * (0.28 + 0.42 * vE)); }',
+      fragmentShader: 'uniform vec3 color; varying float vA; varying float vE; void main(){ float edgeFade = smoothstep(0.0, 0.35, vE) * (1.0 - smoothstep(0.86, 1.0, vE)); float tipCore = smoothstep(0.55, 0.92, vE); vec3 c = mix(color, vec3(1.0), tipCore * 0.28 * vA); gl_FragColor = vec4(c, vA * edgeFade * (0.14 + 0.26 * tipCore)); }',
       transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
     });
     this.trailMesh = new THREE.Mesh(g, mat);
@@ -692,9 +702,10 @@ export class Saber {
 
     // Second trail ribbon for dual-blade Staff rear blade
     this.trailPos2 = new Float32Array(n * 2 * 3);
+    this.trailAlpha2 = new Float32Array(n * 2);
     const g2 = new THREE.BufferGeometry();
     g2.setAttribute('position', new THREE.BufferAttribute(this.trailPos2, 3));
-    g2.setAttribute('alpha', new THREE.BufferAttribute(alpha.slice(), 1));
+    g2.setAttribute('alpha', new THREE.BufferAttribute(this.trailAlpha2, 1));
     g2.setAttribute('edge', new THREE.BufferAttribute(edge.slice(), 1));
     g2.setIndex(idx.slice());
     this.trailMesh2 = new THREE.Mesh(g2, mat);
@@ -1138,8 +1149,8 @@ export class Saber {
         const u = i / segs;
         const env = Math.sin(u * Math.PI);
         const ang = u * 11.0 + this.flickerT * 0.24 + arc.phase;
-        const rad = (0.024 + this.vaapadIntensity * 0.042) * env;
-        const jit = (Math.random() - 0.5) * 0.024 * this.vaapadIntensity * env;
+        const rad = (0.016 + this.vaapadIntensity * 0.024) * env;
+        const jit = (Math.random() - 0.5) * 0.014 * this.vaapadIntensity * env;
         arc.pos[i * 3] = Math.cos(ang) * rad + jit;
         arc.pos[i * 3 + 1] = 0.04 + u * 0.92;
         arc.pos[i * 3 + 2] = Math.sin(ang) * rad - jit;
@@ -1147,54 +1158,112 @@ export class Saber {
       (arc.line.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
     }
 
-    const hw = new THREE.Vector3(), tw = new THREE.Vector3();
-    this.worldSegment(hw, tw);
-    if (this.hasLastTip && dt > 0) {
-      this.tipSpeed = _prevTip.copy(tw).distanceTo(this.lastTipWorld) / dt;
-    } else {
-      this.tipSpeed = 0;
+    if (dt <= 0) {
+      // Preserve trails during hitstop freeze-frame unless blade itself is hidden
+      if (!visible) {
+        this.trailMesh.visible = false;
+        this.trailMesh2.visible = false;
+      }
+      return;
     }
-    this.lastTipWorld.copy(tw);
+
+    this.worldSegment(_trailH, _trailT);
+    this.tipSpeed = this.hasLastTip
+      ? _prevTip.copy(_trailT).distanceTo(this.lastTipWorld) / dt
+      : 0;
+    this.lastTipWorld.copy(_trailT);
     this.hasLastTip = visible && this.ext > 0.5;
 
-    if ((emitTrail || this.tipSpeed > 5.5) && this.ext > 0.85 && visible) {
-      this.history.unshift({ h: hw, t: tw });
-    } else if (this.history.length) {
-      this.history.pop();
-      if (this.history.length) this.history.pop();
-    }
-    if (this.history.length > Saber.TRAIL) this.history.length = Saber.TRAIL;
-
-    const n = Saber.TRAIL;
-    for (let i = 0; i < n; i++) {
-      const e = this.history[Math.min(i, this.history.length - 1)];
-      const o = i * 6;
-      if (!e) { this.trailPos.fill(0); break; }
-      this.trailPos[o] = e.h.x; this.trailPos[o + 1] = e.h.y; this.trailPos[o + 2] = e.h.z;
-      this.trailPos[o + 3] = e.t.x; this.trailPos[o + 4] = e.t.y; this.trailPos[o + 5] = e.t.z;
-    }
-    this.trailMesh.visible = this.history.length > 1 || this.history2.length > 1;
-    (this.trailMesh.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+    const pushPrimary = visible && this.ext > 0.85 && (
+      (emitTrail && this.tipSpeed > 3.6) || this.tipSpeed > 21.0
+    );
+    _trailBase.lerpVectors(_trailH, _trailT, 0.48);
+    this.historyCount = this.stepTrailBuffer(
+      this.history, this.historyCount, this.trailPos, this.trailAlpha,
+      this.trailMesh, _trailBase, _trailT, pushPrimary, dt,
+    );
 
     // Rear staff blade ribbon trail
-    if ((emitTrail || this.tipSpeed > 5.0) && this.ext2 > 0.85 && visible) {
-      const hw2 = new THREE.Vector3(), tw2 = new THREE.Vector3();
-      this.worldSegment2(hw2, tw2);
-      this.history2.unshift({ h: hw2, t: tw2 });
-    } else if (this.history2.length) {
-      this.history2.pop();
-      if (this.history2.length) this.history2.pop();
+    if (this.ext2 > 0.5 && visible) {
+      this.worldSegment2(_trailH, _trailT);
+      this.tipSpeed2 = this.hasLastTip2
+        ? _prevTip.copy(_trailT).distanceTo(this.lastTip2World) / dt
+        : 0;
+      this.lastTip2World.copy(_trailT);
+      this.hasLastTip2 = true;
+    } else {
+      this.tipSpeed2 = 0;
+      this.hasLastTip2 = false;
     }
-    if (this.history2.length > Saber.TRAIL) this.history2.length = Saber.TRAIL;
-    for (let i = 0; i < n; i++) {
-      const e = this.history2[Math.min(i, this.history2.length - 1)];
-      const o = i * 6;
-      if (!e) { this.trailPos2.fill(0); break; }
-      this.trailPos2[o] = e.h.x; this.trailPos2[o + 1] = e.h.y; this.trailPos2[o + 2] = e.h.z;
-      this.trailPos2[o + 3] = e.t.x; this.trailPos2[o + 4] = e.t.y; this.trailPos2[o + 5] = e.t.z;
+    const pushSecondary = visible && this.ext2 > 0.85 && (
+      (emitTrail && this.tipSpeed2 > 3.6) || this.tipSpeed2 > 21.0
+    );
+    _trailBase.lerpVectors(_trailH, _trailT, 0.48);
+    this.history2Count = this.stepTrailBuffer(
+      this.history2, this.history2Count, this.trailPos2, this.trailAlpha2,
+      this.trailMesh2, _trailBase, _trailT, pushSecondary, dt,
+    );
+    this.trailMesh.visible = this.historyCount > 1 || this.history2Count > 1;
+    this.trailMesh2.visible = this.history2Count > 1;
+  }
+
+  private stepTrailBuffer(
+    samples: { h: THREE.Vector3; t: THREE.Vector3; age: number }[],
+    count: number,
+    posArr: Float32Array,
+    alphaArr: Float32Array,
+    mesh: THREE.Mesh,
+    hWorld: THREE.Vector3,
+    tWorld: THREE.Vector3,
+    pushNew: boolean,
+    dt: number,
+  ): number {
+    const n = Saber.TRAIL;
+    const maxAge = Saber.TRAIL_MAX_AGE;
+
+    // Age existing samples and drop expired entries from the tail
+    let alive = 0;
+    for (let i = 0; i < count; i++) {
+      samples[i].age += dt;
+      if (samples[i].age <= maxAge) alive = i + 1;
     }
-    this.trailMesh2.visible = this.history2.length > 1;
-    (this.trailMesh2.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+    count = alive;
+
+    if (pushNew) {
+      const cap = Math.min(count, n - 1);
+      for (let i = cap; i > 0; i--) {
+        const dst = samples[i];
+        const src = samples[i - 1];
+        dst.h.copy(src.h);
+        dst.t.copy(src.t);
+        dst.age = src.age;
+      }
+      samples[0].h.copy(hWorld);
+      samples[0].t.copy(tWorld);
+      samples[0].age = 0;
+      count = Math.min(n, cap + 1);
+    }
+
+    if (count < 2) {
+      posArr.fill(0);
+      alphaArr.fill(0);
+    } else {
+      for (let i = 0; i < n; i++) {
+        const e = samples[Math.min(i, count - 1)];
+        const o = i * 6;
+        posArr[o] = e.h.x; posArr[o + 1] = e.h.y; posArr[o + 2] = e.h.z;
+        posArr[o + 3] = e.t.x; posArr[o + 4] = e.t.y; posArr[o + 5] = e.t.z;
+        const life = i >= count ? 0 : Math.max(0, 1 - e.age / maxAge);
+        const tailAtten = 1 - i / (n - 1);
+        const a = life * life * tailAtten;
+        alphaArr[i * 2] = a;
+        alphaArr[i * 2 + 1] = a;
+      }
+    }
+
+    (mesh.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+    (mesh.geometry.getAttribute('alpha') as THREE.BufferAttribute).needsUpdate = true;
+    return count;
   }
 
   worldSegment(hiltOut: THREE.Vector3, tipOut: THREE.Vector3) {

@@ -11,7 +11,14 @@ import {
   buildXWingMesh,
 } from '../entities/shipMeshes';
 import { buildArc170Mesh } from '../entities/arc170Mesh';
-import { buildFotgFighterMesh, computeParkedShipBounds } from '../entities/fotgModels';
+import {
+  attachCapitalEngineGlows,
+  buildFotgFighterMesh,
+  cloneFotgModel,
+  computeParkedShipBounds,
+  loadFotgModel,
+  type FotgModelKey,
+} from '../entities/fotgModels';
 import { FighterStreak } from '../fx/fighterStreak';
 
 export const SPACE_START_ALT = 300;
@@ -1028,6 +1035,8 @@ class CapitalSubsystem implements SpaceTarget {
 // ============================================================================
 class CapitalShip {
   readonly rootGroup = new THREE.Group();
+  private readonly proceduralHullGroup = new THREE.Group();
+  private fotgHullGroup: THREE.Group | null = null;
   readonly quat = new THREE.Quaternion();
   readonly invQuat = new THREE.Quaternion();
   readonly cosYaw: number;
@@ -1170,6 +1179,7 @@ class CapitalShip {
 
     this.rootGroup.position.copy(homePos);
     this.rootGroup.rotation.set(0, yaw, 0, 'YXZ');
+    this.rootGroup.add(this.proceduralHullGroup);
     this.sector.group.add(this.rootGroup);
     this.syncTransforms();
 
@@ -1186,6 +1196,7 @@ class CapitalShip {
       this.buildAllianceCruiserDebris();
     }
 
+    this.attachFotgCapitalHull();
     this.buildOpenHangarAndReactor();
     this.buildParkedHangarShips();
     this.shockwave = new ShockwaveEffect(this.sector.group);
@@ -1235,6 +1246,99 @@ class CapitalShip {
     out.z = dx * this.sinYaw + dz * this.cosYaw;
   }
 
+  private carveHangarPocket(hullRoot: THREE.Object3D): void {
+    hullRoot.updateMatrixWorld(true);
+    const invRoot = new THREE.Matrix4().copy(this.rootGroup.matrixWorld).invert();
+    const toShipLocal = new THREE.Matrix4();
+    const pA = new THREE.Vector3();
+    const pB = new THREE.Vector3();
+    const pC = new THREE.Vector3();
+
+    const minY = this.hangarFloorLocalY - 3.5;
+    const maxY = this.hangarFloorLocalY + this.hangarHeight + 1.0;
+    const minZ = this.reactorRearZ - 2.0;
+    const maxZ = this.hangarMouthZ + 10.0;
+    const maxX = this.hangarHalfW + 1.6;
+
+    hullRoot.traverse((obj) => {
+      const m = obj as THREE.Mesh;
+      if (!m.isMesh || !m.geometry) return;
+      const srcGeo = m.geometry;
+      const pos = srcGeo.getAttribute('position');
+      if (!pos) return;
+      toShipLocal.multiplyMatrices(invRoot, m.matrixWorld);
+      const idx = srcGeo.getIndex();
+      const triCount = idx ? Math.floor(idx.count / 3) : Math.floor(pos.count / 3);
+      if (triCount <= 0) return;
+      const kept: number[] = [];
+      let cut = 0;
+      for (let t = 0; t < triCount; t++) {
+        const i0 = idx ? idx.getX(t * 3) : t * 3;
+        const i1 = idx ? idx.getX(t * 3 + 1) : t * 3 + 1;
+        const i2 = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
+        pA.fromBufferAttribute(pos, i0).applyMatrix4(toShipLocal);
+        pB.fromBufferAttribute(pos, i1).applyMatrix4(toShipLocal);
+        pC.fromBufferAttribute(pos, i2).applyMatrix4(toShipLocal);
+        const cx = (pA.x + pB.x + pC.x) / 3;
+        const cy = (pA.y + pB.y + pC.y) / 3;
+        const cz = (pA.z + pB.z + pC.z) / 3;
+        if (Math.abs(cx) < maxX && cy > minY && cy < maxY && cz > minZ && cz < maxZ) {
+          cut++;
+        } else {
+          kept.push(i0, i1, i2);
+        }
+      }
+      if (cut > 0) {
+        const geo = srcGeo.clone();
+        geo.setIndex(kept);
+        m.geometry = geo;
+      }
+    });
+  }
+
+  private attachFotgCapitalHull(): void {
+    const key: FotgModelKey =
+      this.kind === 'star_destroyer'
+        ? 'isd'
+        : this.variantIdx === 1
+          ? 'venator_republic'
+          : 'homeone';
+    const targetLen = this.kind === 'star_destroyer' ? 355 : 250;
+    const engineCol = this.faction === 'empire' ? 0x6ce8ff : 0x52dcff;
+    const isMob = this.game.input.isMobile;
+
+    const mountHull = (mdl: THREE.Object3D) => {
+      if (this.fotgHullGroup) return;
+      const box = new THREE.Box3().setFromObject(mdl);
+      const sz = new THREE.Vector3();
+      const ctr = new THREE.Vector3();
+      box.getSize(sz);
+      box.getCenter(ctr);
+      const sc = targetLen / Math.max(1, sz.z, sz.x);
+      mdl.scale.setScalar(sc);
+      const yAnchor = this.kind === 'star_destroyer' ? 12 : 4;
+      mdl.position.set(-ctr.x * sc, -ctr.y * sc + yAnchor, -ctr.z * sc);
+
+      const holder = new THREE.Group();
+      holder.name = `${this.id}-fotg-hull`;
+      holder.add(mdl);
+      this.fotgHullGroup = holder;
+      this.rootGroup.add(holder);
+      this.carveHangarPocket(holder);
+      attachCapitalEngineGlows(mdl, key, { color: engineCol, lite: isMob, flareScale: 2.8 });
+      this.proceduralHullGroup.visible = false;
+    };
+
+    const cached = cloneFotgModel(key);
+    if (cached) {
+      mountHull(cached);
+    } else {
+      void loadFotgModel(key, isMob).then((loaded) => {
+        if (loaded) mountHull(loaded.clone(true));
+      });
+    }
+  }
+
   // --------------------------------------------------------------------------
   // Exterior Hull Builders
   // --------------------------------------------------------------------------
@@ -1246,7 +1350,7 @@ class CapitalShip {
     // 1. Main 360m Triangular Wedge Hull
     const mainHull = new THREE.Mesh(a.sdHullGeo, primaryHullMat);
     addInkOutline(mainHull, 1.014);
-    this.rootGroup.add(mainHull);
+    this.proceduralHullGroup.add(mainHull);
 
     // Dreadnought wingmate (sd2) crimson Imperial guard command trim along the dorsal spine
     const spine = new THREE.Mesh(
@@ -1255,7 +1359,7 @@ class CapitalShip {
     );
     spine.position.set(0, 12.2, 12);
     spine.rotation.x = 0.042;
-    this.rootGroup.add(spine);
+    this.proceduralHullGroup.add(spine);
 
     for (const side of [-1, 1]) {
       const trenchLen = 336;
@@ -1263,7 +1367,7 @@ class CapitalShip {
       const trench = new THREE.Mesh(new THREE.BoxGeometry(5.5, 5.2, trenchLen), a.darkMetal);
       trench.position.set(side * 55, 0.2, 24);
       trench.rotation.y = side * -trenchAngle;
-      this.rootGroup.add(trench);
+      this.proceduralHullGroup.add(trench);
 
       for (let k = 0; k < 10; k++) {
         const f = (k + 0.5) / 10;
@@ -1275,7 +1379,7 @@ class CapitalShip {
         );
         lit.position.set(wx, 0.5, wz);
         lit.rotation.y = side * -trenchAngle;
-        this.rootGroup.add(lit);
+        this.proceduralHullGroup.add(lit);
       }
     }
 
@@ -1289,7 +1393,7 @@ class CapitalShip {
     const aftBellyKeel = new THREE.Mesh(new THREE.BoxGeometry(64, 15, 76), a.impSlate);
     aftBellyKeel.position.set(0, -12.5, -88);
     addInkOutline(aftBellyKeel, 1.02);
-    this.rootGroup.add(reactorDome, aftBellyKeel);
+    this.proceduralHullGroup.add(reactorDome, aftBellyKeel);
 
     // 2. Stepped Dorsal Command Superstructure Terraces
     const tiers: [number, number, number, number, number, number][] = [
@@ -1315,13 +1419,13 @@ class CapitalShip {
       tg.translate(0, yb + th, 0);
       const tm = new THREE.Mesh(tg, idx % 2 === 0 ? secondaryHullMat : primaryHullMat);
       addInkOutline(tm, 1.02);
-      this.rootGroup.add(tm);
+      this.proceduralHullGroup.add(tm);
 
       const fascia = new THREE.Mesh(new THREE.BoxGeometry(fw * 1.65, th * 0.55, 1.8), a.impSlate);
       fascia.position.set(0, yb + th * 0.48, zf + 0.3);
       const slit = new THREE.Mesh(new THREE.BoxGeometry(fw * 1.25, 0.85, 2.0), a.cyanWindow);
       slit.position.set(0, yb + th * 0.52, zf + 0.35);
-      this.rootGroup.add(fascia, slit);
+      this.proceduralHullGroup.add(fascia, slit);
     });
 
     // 3. Tall Bridge Neck + Hammerhead Bridge Tower
@@ -1344,7 +1448,7 @@ class CapitalShip {
     mainBridgeSlit.position.set(0, 59.0, -101.0);
     const lowerBridgeSlit = new THREE.Mesh(new THREE.BoxGeometry(20, 0.75, 2.5), a.cyanWindow);
     lowerBridgeSlit.position.set(0, 57.1, -101.0);
-    this.rootGroup.add(bridgeNeck, neckSpine, bridgeTower, bridgeVisorRecess, mainBridgeSlit, lowerBridgeSlit);
+    this.proceduralHullGroup.add(bridgeNeck, neckSpine, bridgeTower, bridgeVisorRecess, mainBridgeSlit, lowerBridgeSlit);
 
     // 4. Two Destructible Deflector Shield Generator Domes atop the Bridge (hp = 160 each)
     const domeGeo = new THREE.IcosahedronGeometry(6.8, 1);
@@ -1466,7 +1570,7 @@ class CapitalShip {
     // 6. Stern Bulkhead: 3 Massive Glowing Cyan Main Ion Engines + 4 Auxiliary Nozzles
     const sternPlate = new THREE.Mesh(new THREE.BoxGeometry(162, 22, 6), a.darkMetal);
     sternPlate.position.set(0, 0.5, -174);
-    this.rootGroup.add(sternPlate);
+    this.proceduralHullGroup.add(sternPlate);
 
     for (const mx of [-42, 0, 42]) {
       const bell = new THREE.Mesh(new THREE.CylinderGeometry(12.5, 14.8, 18, 16).rotateX(Math.PI / 2), a.impSlate);
@@ -1477,7 +1581,7 @@ class CapitalShip {
       inner.rotation.y = Math.PI;
       const plume = createIonPlume(12.2, 46);
       plume.position.set(mx, 1.0, -190);
-      this.rootGroup.add(bell, inner, plume);
+      this.proceduralHullGroup.add(bell, inner, plume);
       this.enginePlumes.push(plume);
     }
     for (const [ax, ay] of [
@@ -1494,7 +1598,7 @@ class CapitalShip {
       auxDisc.rotation.y = Math.PI;
       const auxPlume = createIonPlume(5.8, 24);
       auxPlume.position.set(ax, ay, -185);
-      this.rootGroup.add(auxBell, auxDisc, auxPlume);
+      this.proceduralHullGroup.add(auxBell, auxDisc, auxPlume);
       this.enginePlumes.push(auxPlume);
     }
   }
@@ -1506,7 +1610,7 @@ class CapitalShip {
     // 1. Sleek 250m Republic / Alliance Capital Cruiser Spearhead Upper Hull (-114..+128)
     const hull = new THREE.Mesh(a.cruiserHullGeo, a.allCream);
     addInkOutline(hull, 1.016);
-    this.rootGroup.add(hull);
+    this.proceduralHullGroup.add(hull);
 
     // Bold Republic/Alliance prow armor & dorsal flight-command stripe (strictly >= -3.6 above hangar ceiling!)
     const prowCap = new THREE.Mesh(new THREE.BoxGeometry(19.5, 9.5, 48), liveryAccent);
@@ -1523,7 +1627,7 @@ class CapitalShip {
     const keelFin = new THREE.Mesh(new THREE.BoxGeometry(7.5, 11.5, 52), liveryAccent);
     keelFin.position.set(0, -23.5, -78);
     addInkOutline(keelFin, 1.024);
-    this.rootGroup.add(prowCap, dorsalStripe, aftEngineering, keelFin);
+    this.proceduralHullGroup.add(prowCap, dorsalStripe, aftEngineering, keelFin);
 
     // 2. Broadside Gun Decks + Heavy Outrigger Sponsons (10 dual-turbolaser muzzles)
     const turGeo = new THREE.BoxGeometry(4.6, 3.0, 5.2);
@@ -1537,7 +1641,7 @@ class CapitalShip {
       accentBand.position.set(side * 36.6, 3.2, -4);
       const viewport = new THREE.Mesh(new THREE.BoxGeometry(11.1, 0.9, 64), a.cyanWindow);
       viewport.position.set(side * 36.6, 5.0, -4);
-      this.rootGroup.add(sponson, accentBand, viewport);
+      this.proceduralHullGroup.add(sponson, accentBand, viewport);
 
       for (const gz of [-46, -20, 6, 32, 58]) {
         const turret = new THREE.Mesh(turGeo, a.allCream);
@@ -1547,7 +1651,7 @@ class CapitalShip {
         barrelL.position.set(side * 34.2, 8.6, gz + 3.8);
         const barrelR = new THREE.Mesh(barGeo, a.darkMetal);
         barrelR.position.set(side * 35.4, 8.6, gz + 3.8);
-        this.rootGroup.add(turret, barrelL, barrelR);
+        this.proceduralHullGroup.add(turret, barrelL, barrelR);
         this.localTurretMuzzles.push(new THREE.Vector3(side * 34.8, 8.8, gz + 7.2));
       }
     }
@@ -1578,7 +1682,7 @@ class CapitalShip {
         a.cyanWindow,
       );
       bridgeSlit.position.set(bx, 29.6, -63.8);
-      this.rootGroup.add(spireNeck, spireBridge, spireCap, bridgeSlit);
+      this.proceduralHullGroup.add(spireNeck, spireBridge, spireCap, bridgeSlit);
     }
 
     // 4. Four Massive Glowing Cyan Rear Cruiser Engines
@@ -1600,7 +1704,7 @@ class CapitalShip {
       const trimPlume = createIonPlume(4.0, 19);
       trimPlume.position.set(side * 24.5, 0.2, -117);
 
-      this.rootGroup.add(mainPod, glow, plume, trimPod, trimGlow, trimPlume);
+      this.proceduralHullGroup.add(mainPod, glow, plume, trimPod, trimGlow, trimPlume);
       this.enginePlumes.push(plume, trimPlume);
     }
   }

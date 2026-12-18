@@ -678,10 +678,10 @@ class HdrSceneSsaoPass extends Pass {
 }
 
 export class CinematicFX {
-  private composer: EffectComposer;
-  private hdrScenePass: HdrSceneSsaoPass;
-  private bloomPass: UnrealBloomPass;
-  private photorealPass: ShaderPass;
+  private composer: EffectComposer | null = null;
+  private hdrScenePass: HdrSceneSsaoPass | null = null;
+  private bloomPass: UnrealBloomPass | null = null;
+  private photorealPass: ShaderPass | null = null;
   private sceneHdrTarget: THREE.WebGLRenderTarget | null = null;
   private aoHalfTarget: THREE.WebGLRenderTarget | null = null;
   private sceneDepthTexture: THREE.DepthTexture | null = null;
@@ -689,17 +689,20 @@ export class CinematicFX {
   private pcBloomTargetA: THREE.WebGLRenderTarget | null = null;
   private pcBloomTargetB: THREE.WebGLRenderTarget | null = null;
   private pcAnamorphicTarget: THREE.WebGLRenderTarget | null = null;
-  private pcBrightMat: THREE.ShaderMaterial;
-  private pcBlurMat: THREE.ShaderMaterial;
-  private pcOutputMat: THREE.ShaderMaterial;
-  private pcQuad: FullScreenQuad;
+  private pcBrightMat: THREE.ShaderMaterial | null = null;
+  private pcBlurMat: THREE.ShaderMaterial | null = null;
+  private pcOutputMat: THREE.ShaderMaterial | null = null;
+  private pcQuad: FullScreenQuad | null = null;
   private pcLastCalls = 0;
   private pcLastTriangles = 0;
-  private pmrem: THREE.PMREMGenerator;
+  private pmrem: THREE.PMREMGenerator | null = null;
   private envCacheStd: Partial<Record<EnvPreset, THREE.Texture>> = {};
   private envCacheHi: Partial<Record<EnvPreset, THREE.Texture>> = {};
   private currentPreset: EnvPreset = 'default';
   bloomEnabled = false;
+  private bloomStrength = 0.48;
+  private bloomRadius = 0.38;
+  private bloomThreshold = 0.85;
   allowBloom = true;
   photorealEnabled = false;
   pcMsaaEnabled = false;
@@ -713,61 +716,137 @@ export class CinematicFX {
     private camera: THREE.PerspectiveCamera,
     private isMobile: boolean,
   ) {
-    this.pmrem = new THREE.PMREMGenerator(renderer);
-    this.pmrem.compileEquirectangularShader();
-
-    this.pixelRatio = Math.min(window.devicePixelRatio || 1, isMobile ? 1.18 : 1.25);
+    // Allocate render targets, PMREM cubemaps, and post-processing passes lazily only when enabled by quality tier.
+    this.pixelRatio = Math.min(window.devicePixelRatio || 1, isMobile ? 0.85 : 1.25);
     this.allowBloom = !isMobile;
+    this.envEnabled = !isMobile;
+    this.currentPreset = 'default';
+  }
 
-    this.hdrScenePass = new HdrSceneSsaoPass(scene, camera);
+  private ensurePmrem(): THREE.PMREMGenerator {
+    if (!this.pmrem) {
+      this.pmrem = new THREE.PMREMGenerator(this.renderer);
+      this.pmrem.compileEquirectangularShader();
+    }
+    return this.pmrem;
+  }
 
-    this.bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(
-        Math.max(256, Math.round(innerWidth * 0.5)),
-        Math.max(160, Math.round(innerHeight * 0.5)),
-      ),
-      0.48,
-      0.38,
-      0.85,
-    );
-    this.photorealPass = new ShaderPass(PHOTOREAL_LENS_SHADER);
-    this.photorealPass.enabled = false;
+  private ensurePcPostMaterials(): void {
+    if (!this.pcBrightMat) {
+      this.pcBrightMat = new THREE.ShaderMaterial({
+        uniforms: THREE.UniformsUtils.clone(PC_BRIGHT_DOWNSAMPLE_SHADER.uniforms),
+        vertexShader: PC_BRIGHT_DOWNSAMPLE_SHADER.vertexShader,
+        fragmentShader: PC_BRIGHT_DOWNSAMPLE_SHADER.fragmentShader,
+        depthTest: false,
+        depthWrite: false,
+      });
+    }
+    if (!this.pcBlurMat) {
+      this.pcBlurMat = new THREE.ShaderMaterial({
+        uniforms: THREE.UniformsUtils.clone(PC_SEPARABLE_BLUR_SHADER.uniforms),
+        vertexShader: PC_SEPARABLE_BLUR_SHADER.vertexShader,
+        fragmentShader: PC_SEPARABLE_BLUR_SHADER.fragmentShader,
+        depthTest: false,
+        depthWrite: false,
+      });
+    }
+    if (!this.pcOutputMat) {
+      this.pcOutputMat = new THREE.ShaderMaterial({
+        uniforms: THREE.UniformsUtils.clone(PC_FILMIC_OUTPUT_SHADER.uniforms),
+        vertexShader: PC_FILMIC_OUTPUT_SHADER.vertexShader,
+        fragmentShader: PC_FILMIC_OUTPUT_SHADER.fragmentShader,
+        depthTest: false,
+        depthWrite: false,
+      });
+    }
+    if (!this.pcQuad) {
+      this.pcQuad = new FullScreenQuad(this.pcOutputMat);
+    }
+  }
 
-    this.pcBrightMat = new THREE.ShaderMaterial({
-      uniforms: THREE.UniformsUtils.clone(PC_BRIGHT_DOWNSAMPLE_SHADER.uniforms),
-      vertexShader: PC_BRIGHT_DOWNSAMPLE_SHADER.vertexShader,
-      fragmentShader: PC_BRIGHT_DOWNSAMPLE_SHADER.fragmentShader,
-      depthTest: false,
-      depthWrite: false,
-    });
-    this.pcBlurMat = new THREE.ShaderMaterial({
-      uniforms: THREE.UniformsUtils.clone(PC_SEPARABLE_BLUR_SHADER.uniforms),
-      vertexShader: PC_SEPARABLE_BLUR_SHADER.vertexShader,
-      fragmentShader: PC_SEPARABLE_BLUR_SHADER.fragmentShader,
-      depthTest: false,
-      depthWrite: false,
-    });
-    this.pcOutputMat = new THREE.ShaderMaterial({
-      uniforms: THREE.UniformsUtils.clone(PC_FILMIC_OUTPUT_SHADER.uniforms),
-      vertexShader: PC_FILMIC_OUTPUT_SHADER.vertexShader,
-      fragmentShader: PC_FILMIC_OUTPUT_SHADER.fragmentShader,
-      depthTest: false,
-      depthWrite: false,
-    });
-    this.pcQuad = new FullScreenQuad(this.pcOutputMat);
+  private ensureComposerPasses(): void {
+    if (!this.hdrScenePass) {
+      this.hdrScenePass = new HdrSceneSsaoPass(this.scene, this.camera);
+    }
+    if (!this.bloomPass) {
+      this.bloomPass = new UnrealBloomPass(
+        new THREE.Vector2(
+          Math.max(256, Math.round(innerWidth * 0.5)),
+          Math.max(160, Math.round(innerHeight * 0.5)),
+        ),
+        this.bloomStrength,
+        this.bloomRadius,
+        this.bloomThreshold,
+      );
+    }
+    if (!this.photorealPass) {
+      this.photorealPass = new ShaderPass(PHOTOREAL_LENS_SHADER);
+      this.photorealPass.enabled = this.photorealEnabled;
+    }
+  }
 
-    this.composer = this.createComposer(false);
-    this.setEnvPreset('default');
+  private disposeComposerAndBloom(): void {
+    if (this.sceneHdrTarget) {
+      this.sceneHdrTarget.dispose();
+      this.sceneHdrTarget = null;
+    }
+    if (this.aoHalfTarget) {
+      this.aoHalfTarget.dispose();
+      this.aoHalfTarget = null;
+    }
+    if (this.sceneDepthTexture) {
+      this.sceneDepthTexture.dispose();
+      this.sceneDepthTexture = null;
+    }
+    if (this.hdrScenePass) {
+      this.hdrScenePass.setTargets(null, null);
+      this.hdrScenePass.dispose();
+      this.hdrScenePass = null;
+    }
+    if (this.composer) {
+      this.composer.renderTarget1.dispose();
+      this.composer.renderTarget2.dispose();
+      this.composer = null;
+    }
+    if (this.bloomPass) {
+      this.bloomPass.dispose();
+      this.bloomPass = null;
+    }
+    if (this.photorealPass) {
+      this.photorealPass.dispose();
+      this.photorealPass = null;
+    }
+    this.usingHdrDepthTarget = false;
+  }
+
+  private disposeEnvMaps(): void {
+    for (const k of Object.keys(this.envCacheStd) as EnvPreset[]) {
+      this.envCacheStd[k]?.dispose();
+      delete this.envCacheStd[k];
+    }
+    for (const k of Object.keys(this.envCacheHi) as EnvPreset[]) {
+      this.envCacheHi[k]?.dispose();
+      delete this.envCacheHi[k];
+    }
+    if (this.pmrem) {
+      this.pmrem.dispose();
+      this.pmrem = null;
+    }
+    this.scene.environment = null;
   }
 
   get lastSceneCalls(): number {
     if (this.pcMsaaEnabled && this.pcMsaaTarget) return this.pcLastCalls;
-    return this.usingHdrDepthTarget ? this.hdrScenePass.lastSceneCalls : this.renderer.info.render.calls;
+    return this.usingHdrDepthTarget && this.hdrScenePass
+      ? this.hdrScenePass.lastSceneCalls
+      : this.renderer.info.render.calls;
   }
 
   get lastSceneTriangles(): number {
     if (this.pcMsaaEnabled && this.pcMsaaTarget) return this.pcLastTriangles;
-    return this.usingHdrDepthTarget ? this.hdrScenePass.lastSceneTriangles : this.renderer.info.render.triangles;
+    return this.usingHdrDepthTarget && this.hdrScenePass
+      ? this.hdrScenePass.lastSceneTriangles
+      : this.renderer.info.render.triangles;
   }
 
   private disposePcMsaaTargets() {
@@ -833,11 +912,12 @@ export class CinematicFX {
         this.pcAnamorphicTarget.setSize(qW, qH);
       }
     }
-    this.pcBrightMat.uniforms['uTexel'].value.set(1 / effW, 1 / effH);
-    this.pcOutputMat.uniforms['uTexel'].value.set(1 / effW, 1 / effH);
+    if (this.pcBrightMat) this.pcBrightMat.uniforms['uTexel'].value.set(1 / effW, 1 / effH);
+    if (this.pcOutputMat) this.pcOutputMat.uniforms['uTexel'].value.set(1 / effW, 1 / effH);
   }
 
   private createComposer(hdrWithDepth: boolean): EffectComposer {
+    this.ensureComposerPasses();
     if (this.sceneHdrTarget) {
       this.sceneHdrTarget.dispose();
       this.sceneHdrTarget = null;
@@ -856,7 +936,7 @@ export class CinematicFX {
     const halfW = Math.max(2, Math.round(effW * 0.4));
     const halfH = Math.max(2, Math.round(effH * 0.4));
     let comp: EffectComposer;
-    if (hdrWithDepth && this.renderer.capabilities.isWebGL2) {
+    if (hdrWithDepth && this.renderer.capabilities.isWebGL2 && this.hdrScenePass) {
       const depthTex = new THREE.DepthTexture(effW, effH);
       depthTex.format = THREE.DepthFormat;
       depthTex.type = THREE.FloatType;
@@ -888,20 +968,21 @@ export class CinematicFX {
       comp.setSize(innerWidth, innerHeight);
       comp.addPass(this.hdrScenePass);
     } else {
-      this.hdrScenePass.setTargets(null, null);
+      this.hdrScenePass?.setTargets(null, null);
       comp = new EffectComposer(this.renderer);
       comp.setPixelRatio(this.pixelRatio);
       comp.setSize(innerWidth, innerHeight);
       comp.addPass(new RenderPass(this.scene, this.camera));
     }
-    comp.addPass(this.bloomPass);
+    if (this.bloomPass) comp.addPass(this.bloomPass);
     comp.addPass(new OutputPass());
-    comp.addPass(this.photorealPass);
+    if (this.photorealPass) comp.addPass(this.photorealPass);
     this.syncTexelSize(innerWidth, innerHeight);
     return comp;
   }
 
   private syncTexelSize(w: number, h: number) {
+    if (!this.photorealPass || !this.hdrScenePass) return;
     const effW = Math.max(320, Math.round(w * this.pixelRatio));
     const effH = Math.max(200, Math.round(h * this.pixelRatio));
     const halfW = Math.max(160, Math.round(effW * 0.4));
@@ -913,7 +994,7 @@ export class CinematicFX {
 
   /** Sync real-time camera projection & view-space sun vector for Half-Res GTAO & Solar Contact Shadows. */
   updateCameraAndSun(sun?: THREE.DirectionalLight | null) {
-    if (!this.photorealEnabled || !this.sceneDepthTexture) return;
+    if (!this.photorealEnabled || !this.sceneDepthTexture || !this.hdrScenePass) return;
     const cam = this.camera;
     const uAo = this.hdrScenePass.aoMaterial.uniforms;
     const uComp = this.hdrScenePass.compositeMaterial.uniforms;
@@ -935,21 +1016,31 @@ export class CinematicFX {
 
   resize(w: number, h: number) {
     if (this.pcMsaaEnabled && this.renderer.capabilities.isWebGL2) {
+      this.ensurePcPostMaterials();
       this.ensurePcMsaaTargets(w, h);
     }
-    this.composer.setSize(w, h);
-    // Keep UnrealBloomPass at 0.35x effective dimensions for Ultra Quality (~2x faster Gaussian mips)
-    const effW = Math.max(256, Math.round(w * this.pixelRatio * 0.70));
-    const effH = Math.max(160, Math.round(h * this.pixelRatio * 0.70));
-    this.bloomPass.setSize(effW, effH);
+    if (this.composer) {
+      this.composer.setSize(w, h);
+    }
+    if (this.bloomPass) {
+      // Keep UnrealBloomPass at 0.35x effective dimensions for Ultra Quality (~2x faster Gaussian mips)
+      const effW = Math.max(256, Math.round(w * this.pixelRatio * 0.70));
+      const effH = Math.max(160, Math.round(h * this.pixelRatio * 0.70));
+      this.bloomPass.setSize(effW, effH);
+    }
     this.syncTexelSize(w, h);
   }
 
   setBloom(enabled: boolean, strength = 0.52, radius = 0.42, threshold = 0.78) {
     this.bloomEnabled = enabled;
-    this.bloomPass.strength = strength;
-    this.bloomPass.radius = radius;
-    this.bloomPass.threshold = threshold;
+    this.bloomStrength = strength;
+    this.bloomRadius = radius;
+    this.bloomThreshold = threshold;
+    if (this.bloomPass) {
+      this.bloomPass.strength = strength;
+      this.bloomPass.radius = radius;
+      this.bloomPass.threshold = threshold;
+    }
   }
 
   setEnvPreset(preset: EnvPreset) {
@@ -984,25 +1075,25 @@ export class CinematicFX {
     const grad = g.createLinearGradient(0, 0, 0, h);
 
     if (preset === 'hangar') {
-      // Smooth ILM Studio / Carrier Hangar Bay Softbox IBL:
-      // Broad cool-white overhead ceiling softboxes + crisp neutral steel horizon band + subtle cyan portal rim (zero harsh narrow stripes!)
-      grad.addColorStop(0.0, '#182436');
-      grad.addColorStop(0.28, '#283a54');
-      grad.addColorStop(0.46, '#627c9c');
-      grad.addColorStop(0.51, '#9ab4d2');
-      grad.addColorStop(0.56, '#364456');
-      grad.addColorStop(0.76, '#1c2430');
-      grad.addColorStop(1.0, '#0c1018');
+      // Smooth ILM Studio / Venator Hangar Bay Softbox IBL:
+      // Deeper hangar dome contrast + crisp warm-white overhead ceiling softboxes + bright steel/cyan portal horizon
+      grad.addColorStop(0.0, '#101928');
+      grad.addColorStop(0.28, '#203048');
+      grad.addColorStop(0.46, '#627d9e');
+      grad.addColorStop(0.51, '#a6c6e8');
+      grad.addColorStop(0.56, '#2c3a4c');
+      grad.addColorStop(0.76, '#161e28');
+      grad.addColorStop(1.0, '#080c14');
       g.fillStyle = grad;
       g.fillRect(0, 0, w, h);
       // 4 broad studio softbox light panels overhead (wide smooth radial gradients prevent any PMREM Monte-Carlo stippling!)
       for (const lxFrac of [0.16, 0.39, 0.62, 0.85]) {
-        this.drawHotSpot(g, lxFrac * w, 54 * sy, 76 * sx, 'rgba(248,252,255,0.98)', 'rgba(130,175,225,0)');
+        this.drawHotSpot(g, lxFrac * w, 54 * sy, 76 * sx, 'rgba(255,253,246,1.0)', 'rgba(130,175,225,0)');
       }
       // Forward cyan magnetic hangar portal glow + soft neutral steel deck reflection
-      this.drawHotSpot(g, 256 * sx, 126 * sy, 148 * sx, 'rgba(182,232,255,0.72)', 'rgba(56,112,168,0)');
-      this.drawHotSpot(g, 110 * sx, 134 * sy, 115 * sx, 'rgba(235,238,244,0.42)', 'rgba(72,82,96,0)');
-      this.drawHotSpot(g, 402 * sx, 134 * sy, 115 * sx, 'rgba(235,238,244,0.42)', 'rgba(72,82,96,0)');
+      this.drawHotSpot(g, 256 * sx, 126 * sy, 148 * sx, 'rgba(182,232,255,0.74)', 'rgba(56,112,168,0)');
+      this.drawHotSpot(g, 110 * sx, 134 * sy, 115 * sx, 'rgba(244,240,232,0.46)', 'rgba(72,82,96,0)');
+      this.drawHotSpot(g, 402 * sx, 134 * sy, 115 * sx, 'rgba(235,238,244,0.44)', 'rgba(72,82,96,0)');
     } else if (preset === 'death_star') {
       // High key-to-fill ILM studio miniature lighting: cold starlit steel zenith + crisp meridian trench & armor bounce
       grad.addColorStop(0.0, '#0c121c');
@@ -1263,7 +1354,7 @@ export class CinematicFX {
       hdrEq.magFilter = THREE.LinearFilter;
       hdrEq.flipY = false;
       hdrEq.needsUpdate = true;
-      const rt = this.pmrem.fromEquirectangular(hdrEq);
+      const rt = this.ensurePmrem().fromEquirectangular(hdrEq);
       hdrEq.dispose();
       return rt.texture;
     }
@@ -1271,7 +1362,7 @@ export class CinematicFX {
     const eq = new THREE.CanvasTexture(c);
     eq.mapping = THREE.EquirectangularReflectionMapping;
     eq.colorSpace = THREE.SRGBColorSpace;
-    const rt = this.pmrem.fromEquirectangular(eq);
+    const rt = this.ensurePmrem().fromEquirectangular(eq);
     eq.dispose();
     return rt.texture;
   }
@@ -1291,8 +1382,9 @@ export class CinematicFX {
     this.pixelRatio = clamped;
     this.renderer.setPixelRatio(clamped);
     if (this.pcMsaaEnabled && this.renderer.capabilities.isWebGL2) {
+      this.ensurePcPostMaterials();
       this.ensurePcMsaaTargets(innerWidth, innerHeight);
-    } else if (this.photorealEnabled || (this.bloomEnabled && this.allowBloom)) {
+    } else if (this.composer && (this.photorealEnabled || (this.bloomEnabled && this.allowBloom))) {
       this.composer.setPixelRatio(clamped);
       this.resize(innerWidth, innerHeight);
     }
@@ -1309,44 +1401,73 @@ export class CinematicFX {
     const modeChanged =
       photoreal !== this.photorealEnabled ||
       wantPcMsaa !== this.pcMsaaEnabled ||
-      envEnabled !== this.envEnabled;
+      envEnabled !== this.envEnabled ||
+      allowBloom !== this.allowBloom;
 
     this.allowBloom = allowBloom;
     this.photorealEnabled = photoreal;
     this.pcMsaaEnabled = wantPcMsaa;
     this.envEnabled = envEnabled;
-    this.photorealPass.enabled = photoreal;
 
     if (wantPcMsaa) {
+      this.disposeComposerAndBloom();
+      this.ensurePcPostMaterials();
       this.ensurePcMsaaTargets(innerWidth, innerHeight);
     } else {
       this.disposePcMsaaTargets();
     }
 
+    const wantComposer = photoreal || (allowBloom && !wantPcMsaa);
     const wantDepthHdr = photoreal && this.renderer.capabilities.isWebGL2;
-    if (wantDepthHdr !== this.usingHdrDepthTarget) {
-      this.pixelRatio = clamped;
-      this.renderer.setPixelRatio(clamped);
-      const oldComp = this.composer;
-      this.composer = this.createComposer(wantDepthHdr);
-      oldComp.renderTarget1.dispose();
-      oldComp.renderTarget2.dispose();
-    } else if (Math.abs(clamped - this.pixelRatio) > 0.02) {
-      this.pixelRatio = clamped;
-      this.renderer.setPixelRatio(clamped);
-      this.composer.setPixelRatio(clamped);
-      this.resize(innerWidth, innerHeight);
+    if (!wantComposer) {
+      this.disposeComposerAndBloom();
+      if (Math.abs(clamped - this.pixelRatio) > 0.02 || modeChanged) {
+        this.pixelRatio = clamped;
+        this.renderer.setPixelRatio(clamped);
+      }
+    } else {
+      this.ensureComposerPasses();
+      if (this.photorealPass) {
+        this.photorealPass.enabled = photoreal;
+      }
+      if (!this.composer || wantDepthHdr !== this.usingHdrDepthTarget) {
+        this.pixelRatio = clamped;
+        this.renderer.setPixelRatio(clamped);
+        const oldComp = this.composer;
+        this.composer = this.createComposer(wantDepthHdr);
+        if (oldComp) {
+          oldComp.renderTarget1.dispose();
+          oldComp.renderTarget2.dispose();
+        }
+      } else if (Math.abs(clamped - this.pixelRatio) > 0.02) {
+        this.pixelRatio = clamped;
+        this.renderer.setPixelRatio(clamped);
+        this.composer.setPixelRatio(clamped);
+        this.resize(innerWidth, innerHeight);
+      }
     }
 
-    if (modeChanged) {
-      this.resize(innerWidth, innerHeight);
+    if (!envEnabled) {
+      this.disposeEnvMaps();
+    } else if (modeChanged || !this.scene.environment) {
+      if (wantComposer) this.resize(innerWidth, innerHeight);
       this.syncActiveEnvironment();
     }
   }
 
   render() {
     const filmClock = (performance.now() * 0.001) % 1000;
-    if (this.pcMsaaEnabled && this.pcMsaaTarget && this.pcBloomTargetA && this.pcBloomTargetB && this.pcAnamorphicTarget) {
+    if (
+      this.pcMsaaEnabled &&
+      this.pcMsaaTarget &&
+      this.pcBloomTargetA &&
+      this.pcBloomTargetB &&
+      this.pcAnamorphicTarget &&
+      this.pcBrightMat &&
+      this.pcBlurMat &&
+      this.pcOutputMat &&
+      this.pcQuad
+    ) {
       const r = this.renderer;
       const oldAutoClear = r.autoClear;
       r.autoClear = false;
@@ -1358,11 +1479,11 @@ export class CinematicFX {
       this.pcLastCalls = r.info.render.calls;
       this.pcLastTriangles = r.info.render.triangles;
 
-      const doBloom = this.bloomEnabled && this.allowBloom && this.bloomPass.strength > 0.005;
+      const doBloom = this.bloomEnabled && this.allowBloom && this.bloomStrength > 0.005;
       if (doBloom) {
         // 2. Quarter-Res (0.25x = 1/16th pixels) Selective HDR Bright Downsample + Separable Blur + Anamorphic Streak
         this.pcBrightMat.uniforms['tDiffuse'].value = this.pcMsaaTarget.texture;
-        this.pcBrightMat.uniforms['uThreshold'].value = this.bloomPass.threshold;
+        this.pcBrightMat.uniforms['uThreshold'].value = this.bloomThreshold;
         this.pcQuad.material = this.pcBrightMat;
         r.setRenderTarget(this.pcBloomTargetA);
         r.clear(true, false, false);
@@ -1395,7 +1516,7 @@ export class CinematicFX {
       this.pcOutputMat.uniforms['tDiffuse'].value = this.pcMsaaTarget.texture;
       this.pcOutputMat.uniforms['tBloom'].value = this.pcBloomTargetA.texture;
       this.pcOutputMat.uniforms['tAnamorphic'].value = this.pcAnamorphicTarget.texture;
-      this.pcOutputMat.uniforms['uBloomStrength'].value = doBloom ? this.bloomPass.strength * 1.18 : 0.0;
+      this.pcOutputMat.uniforms['uBloomStrength'].value = doBloom ? this.bloomStrength * 1.18 : 0.0;
       this.pcOutputMat.uniforms['uExposure'].value = r.toneMappingExposure;
       this.pcOutputMat.uniforms['uTime'].value = filmClock;
       this.pcQuad.material = this.pcOutputMat;
@@ -1407,12 +1528,14 @@ export class CinematicFX {
       return;
     }
 
-    if (this.photorealEnabled) {
+    if (this.photorealEnabled && this.photorealPass) {
       this.photorealPass.uniforms['uTime'].value = filmClock;
     }
-    const useComposer = this.photorealEnabled || (this.bloomEnabled && this.allowBloom);
-    this.bloomPass.enabled = this.bloomEnabled && this.allowBloom;
-    if (useComposer) {
+    const useComposer = Boolean(this.composer && (this.photorealEnabled || (this.bloomEnabled && this.allowBloom)));
+    if (this.bloomPass) {
+      this.bloomPass.enabled = this.bloomEnabled && this.allowBloom;
+    }
+    if (useComposer && this.composer) {
       this.composer.render();
     } else {
       this.renderer.render(this.scene, this.camera);

@@ -5,6 +5,7 @@ import { clamp, damp } from '../core/math';
 import { Surface } from '../world/terrain';
 import { TRACK_WIDTH } from '../world/layout';
 import { createV5RCarMesh } from '../entities/v5rCarMesh';
+import { applyPbrSurface } from '../world/pbrMaterials';
 
 /**
  * GT3-style car: planar two-axle (bicycle) model with a Pacejka-like tyre curve,
@@ -101,11 +102,11 @@ export class Car {
       return;
     }
 
-    const paint = new THREE.MeshStandardMaterial({ color, roughness: 0.28, metalness: 0.46 });
-    const dark = new THREE.MeshStandardMaterial({ color: 0x15171c, roughness: 0.58, metalness: 0.22 });
+    const paint = applyPbrSurface(new THREE.MeshStandardMaterial({ color, roughness: 0.28, metalness: 0.46 }), 'republicArmor', { repeatX: 2, repeatY: 2 });
+    const dark = applyPbrSurface(new THREE.MeshStandardMaterial({ color: 0x15171c, roughness: 0.58, metalness: 0.22 }), 'imperialDarkSteel', { repeatX: 2, repeatY: 2 });
     const glass = new THREE.MeshStandardMaterial({ color: 0x15222e, roughness: 0.08, metalness: 0.85 });
-    const stripeM = new THREE.MeshStandardMaterial({ color: 0xf4f6f9, roughness: 0.35 });
-    const rimM = new THREE.MeshStandardMaterial({ color: 0xb8bfc7, metalness: 0.9, roughness: 0.26 });
+    const stripeM = applyPbrSurface(new THREE.MeshStandardMaterial({ color: 0xf4f6f9, roughness: 0.35 }), 'republicArmor', { repeatX: 2, repeatY: 2 });
+    const rimM = applyPbrSurface(new THREE.MeshStandardMaterial({ color: 0xb8bfc7, metalness: 0.9, roughness: 0.26 }), 'imperialSteel', { repeatX: 1, repeatY: 1 });
     const headlightM = new THREE.MeshStandardMaterial({
       color: 0xfff5dc,
       emissive: 0xffd98e,
@@ -268,8 +269,8 @@ export class Car {
 
     // Wheels, multi-spoke rims & brake discs
     const tyreG = new THREE.CylinderGeometry(R, R, 0.3, 18).rotateZ(Math.PI / 2);
-    const tyreM = new THREE.MeshStandardMaterial({ color: 0x111214, roughness: 0.88 });
-    const discM = new THREE.MeshStandardMaterial({ color: 0x6e747c, metalness: 0.75, roughness: 0.4 });
+    const tyreM = applyPbrSurface(new THREE.MeshStandardMaterial({ color: 0x111214, roughness: 0.88 }), 'darkBasalt', { repeatX: 2, repeatY: 2 });
+    const discM = applyPbrSurface(new THREE.MeshStandardMaterial({ color: 0x6e747c, metalness: 0.75, roughness: 0.4 }), 'imperialSteel', { repeatX: 1, repeatY: 1 });
     const rimG = new THREE.CylinderGeometry(R * 0.62, R * 0.62, 0.31, 8).rotateZ(Math.PI / 2);
     const discG = new THREE.CylinderGeometry(R * 0.46, R * 0.46, 0.18, 12).rotateZ(Math.PI / 2);
     for (const [wx, wz] of wheelCoords) {

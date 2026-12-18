@@ -5157,55 +5157,8 @@ export class Audio {
     lfo.stop(t + len + 0.04);
   }
 
-  /** Short cinematic Rogue Squadron-inspired brass fanfare for battle/race end transitions. */
-  battleEndFanfare(outcome: 'victory' | 'defeat' = 'victory') {
-    if (!this.ctx || !this.gate('battle_fanfare', 1.2)) return;
-    const t = this.ctx.currentTime;
-    // Heroic rising Bb-major brass fanfare (victory) vs somber descending D-minor horn cadence (defeat)
-    const chords: Array<[number, number, number[]]> =
-      outcome === 'victory'
-        ? [
-            [0.00, 0.24, [233.08, 349.23, 466.16]],
-            [0.24, 0.22, [293.66, 440.00, 587.33]],
-            [0.46, 0.26, [349.23, 523.25, 698.46]],
-            [0.72, 1.05, [466.16, 587.33, 698.46, 932.33]],
-          ]
-        : [
-            [0.00, 0.42, [146.83, 220.00, 293.66]],
-            [0.44, 0.44, [130.81, 196.00, 261.63]],
-            [0.90, 0.95, [116.54, 174.61, 220.00]],
-          ];
-
-    for (const [delay, dur, freqs] of chords) {
-      const lp = this.ctx.createBiquadFilter();
-      lp.type = 'lowpass';
-      lp.frequency.setValueAtTime(outcome === 'victory' ? 1650 : 760, t + delay);
-      lp.frequency.exponentialRampToValueAtTime(outcome === 'victory' ? 2450 : 520, t + delay + dur * 0.45);
-      lp.Q.setValueAtTime(1.2, t + delay);
-
-      const g = this.ctx.createGain();
-      g.gain.setValueAtTime(0.0008, t + delay);
-      g.gain.linearRampToValueAtTime(0.11 / Math.sqrt(freqs.length), t + delay + 0.045);
-      g.gain.setValueAtTime(0.095 / Math.sqrt(freqs.length), t + delay + dur * 0.72);
-      g.gain.exponentialRampToValueAtTime(0.0005, t + delay + dur);
-      lp.connect(g).connect(this.bus);
-
-      for (const f of freqs) {
-        const osc = this.ctx.createOscillator();
-        osc.type = 'sawtooth';
-        osc.frequency.setValueAtTime(f, t + delay);
-        const sub = this.ctx.createOscillator();
-        sub.type = 'triangle';
-        sub.frequency.setValueAtTime(f * 0.5, t + delay);
-        osc.connect(lp);
-        sub.connect(lp);
-        osc.start(t + delay);
-        sub.start(t + delay);
-        osc.stop(t + delay + dur + 0.03);
-        sub.stop(t + delay + dur + 0.03);
-      }
-    }
-  }
+  /** No-op legacy hook kept for API compatibility (end-of-game fanfare removed). */
+  battleEndFanfare(_outcome: 'victory' | 'defeat' = 'victory') {}
 
   // ---- Skateboard Soundscape ----
 

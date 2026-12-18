@@ -256,22 +256,31 @@ const tsFiles = walkFiles(path.join(ROOT, 'src'), '.ts');
 {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   const expected = pkg.version;
+  const expectedWebBadge = `${expected}w`;
   const indexHtml = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
   const updaterTs = fs.readFileSync(path.join(ROOT, 'src/core/updater.ts'), 'utf8');
   const viteCfg = fs.readFileSync(path.join(ROOT, 'vite.config.ts'), 'utf8');
+  const tauriConf = JSON.parse(fs.readFileSync(path.join(ROOT, 'src-tauri/tauri.conf.json'), 'utf8'));
+  const cargoToml = fs.readFileSync(path.join(ROOT, 'src-tauri/Cargo.toml'), 'utf8');
+  const buildGradle = fs.readFileSync(path.join(ROOT, 'android/app/build.gradle'), 'utf8');
 
   const badgeMatch = indexHtml.match(/id="versionBadge"[^>]*>v([^<]+)</);
   const clVerMatch = indexHtml.match(/id="changelogBuildVer"[^>]*>Build v([^<]+)</);
   const queryMatch = indexHtml.match(/\.\/dist\/assets\/game\.js\?v=([^'"]+)/);
   const updaterMatch = updaterTs.match(/APP_VERSION\s*=[\s\S]*?:\s*'([^']+)'/);
   const viteMatch = viteCfg.match(/npm_package_version\s*\|\|\s*'([^']+)'/);
+  const cargoMatch = cargoToml.match(/^version\s*=\s*"([^"]+)"/m);
+  const gradleMatch = buildGradle.match(/appVersionName\s*=\s*System\.getenv\("APP_VERSION"\)\s*\?:\s*"([^"]+)"/);
 
   const verErrors = [];
-  if (!badgeMatch || badgeMatch[1] !== expected) verErrors.push(`index.html #versionBadge = ${badgeMatch?.[1]} (expected ${expected})`);
-  if (!clVerMatch || clVerMatch[1] !== expected) verErrors.push(`index.html #changelogBuildVer = ${clVerMatch?.[1]} (expected ${expected})`);
+  if (!badgeMatch || badgeMatch[1] !== expectedWebBadge) verErrors.push(`index.html #versionBadge = ${badgeMatch?.[1]} (expected ${expectedWebBadge})`);
+  if (!clVerMatch || clVerMatch[1] !== expectedWebBadge) verErrors.push(`index.html #changelogBuildVer = ${clVerMatch?.[1]} (expected ${expectedWebBadge})`);
   if (!queryMatch || queryMatch[1] !== expected) verErrors.push(`index.html ?v= = ${queryMatch?.[1]} (expected ${expected})`);
   if (!updaterMatch || updaterMatch[1] !== expected) verErrors.push(`src/core/updater.ts fallback = ${updaterMatch?.[1]} (expected ${expected})`);
   if (!viteMatch || viteMatch[1] !== expected) verErrors.push(`vite.config.ts fallback = ${viteMatch?.[1]} (expected ${expected})`);
+  if (tauriConf.version !== expected) verErrors.push(`src-tauri/tauri.conf.json = ${tauriConf.version} (expected ${expected})`);
+  if (!cargoMatch || cargoMatch[1] !== expected) verErrors.push(`src-tauri/Cargo.toml = ${cargoMatch?.[1]} (expected ${expected})`);
+  if (!gradleMatch || gradleMatch[1] !== expected) verErrors.push(`android/app/build.gradle = ${gradleMatch?.[1]} (expected ${expected})`);
 
   const distVerPath = path.join(ROOT, 'dist/version.json');
   let checkedDistVer = false;
@@ -281,10 +290,15 @@ const tsFiles = walkFiles(path.join(ROOT, 'src'), '.ts');
     if (distVer.version !== expected) {
       verErrors.push(`dist/version.json = ${distVer.version} (expected ${expected})`);
     }
+    const platSuffix = distVer.platform === 'pc' ? 'p' : distVer.platform === 'android' ? 'a' : 'w';
+    const expectedDisp = `v${expected}${platSuffix}`;
+    if (distVer.displayVersion !== expectedDisp) {
+      verErrors.push(`dist/version.json displayVersion = ${distVer.displayVersion} (expected ${expectedDisp})`);
+    }
   }
 
   if (verErrors.length === 0) {
-    ok('Version Sync', `v${expected}${checkedDistVer ? ' (+ dist/version.json)' : ''}`);
+    ok('Version Sync', `v${expected} (p/a/w)${checkedDistVer ? ' (+ dist/version.json)' : ''}`);
   } else {
     fail('Version Sync', verErrors);
   }

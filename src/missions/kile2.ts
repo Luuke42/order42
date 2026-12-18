@@ -16,6 +16,8 @@ import {
 } from '../entities/fotgModels';
 import { createAtPtRig, type AtPtRigController } from '../entities/vehicleRig';
 import { getTerrainPhotoUniform } from '../world/terrainTextures';
+import { cloneEnvKit, preloadEnvKitsForMap } from '../world/envPhotogrammetry';
+import { applyPbrSurface } from '../world/pbrMaterials';
 
 export interface Kile2Objective {
   stage: number;
@@ -429,6 +431,58 @@ export class Kile2Mission {
     this.game.hyperspace?.trigger(1.0, 0.7);
   }
 
+  ensurePendingEnvAttached(): void {
+    if (!this.built || this.group.userData.envPhotoAttached) return;
+    const mob = this.game.input.isMobile || this.game.isMobileGraphics;
+    const check = cloneEnvKit('alpine_glarus', 'kile2_sandstone', mob);
+    if (!check) return;
+    this.group.userData.envPhotoAttached = true;
+
+    const grp = new THREE.Group();
+    grp.name = 'kile2-env-photogrammetry';
+    const rnd = mulberry32(99123);
+    let firstUsed = false;
+    for (let i = 0; i < 16; i++) {
+      const side = i % 2 === 0 ? 1 : -1;
+      const x = side * (220 + rnd() * 320);
+      const z = -1200 + (i / 15) * 2600 + (rnd() - 0.5) * 140;
+      const y = kile2HeightAt(x, z);
+      const crag = firstUsed ? cloneEnvKit('alpine_glarus', 'kile2_sandstone', mob) : check;
+      firstUsed = true;
+      if (crag) {
+        const sc = 0.75 + rnd() * 0.85;
+        crag.scale.setScalar(sc);
+        crag.position.set(x, y - 2.0 * sc, z);
+        crag.rotation.y = rnd() * Math.PI * 2;
+        grp.add(crag);
+      }
+
+      const rk = cloneEnvKit('desert_rocks', 'kile2_copper', mob);
+      if (rk) {
+        const rx = side * (140 + rnd() * 200);
+        const rz = z + 45;
+        const rsc = 0.7 + rnd() * 0.8;
+        rk.scale.setScalar(rsc);
+        rk.position.set(rx, kile2HeightAt(rx, rz) - 1.0 * rsc, rz);
+        rk.rotation.y = rnd() * Math.PI * 2;
+        grp.add(rk);
+      }
+
+      if (i % 3 === 0) {
+        const vap = cloneEnvKit('vaporator', 'kile2_copper', mob);
+        if (vap) {
+          const vx = side * (115 + rnd() * 45);
+          const vz = z - 25;
+          vap.scale.setScalar(1.5);
+          vap.position.set(vx, kile2HeightAt(vx, vz) - 0.2, vz);
+          vap.rotation.y = rnd() * Math.PI * 2;
+          grp.add(vap);
+        }
+      }
+    }
+    this.group.add(grp);
+  }
+
   enter(shipVariant: ShipVariant = 'starfighter'): void {
     if (this.game.order66?.active) this.game.order66.exit();
     if (this.game.assault?.active) this.game.assault.exit();
@@ -439,11 +493,15 @@ export class Kile2Mission {
     if (this.game.podrace?.active) this.game.podrace.exit();
 
     void preloadFotgForMap('kile2', this.game.isMobileGraphics);
+    void preloadEnvKitsForMap('kile2', this.game.isMobileGraphics).then(() => {
+      if (this.active) this.ensurePendingEnvAttached();
+    });
 
     if (!this.built) {
       this.buildWorld();
       this.built = true;
     }
+    this.ensurePendingEnvAttached();
 
     if (!this.savedSceneBeforeRender) {
       this.savedSceneBeforeRender = this.game.scene.onBeforeRender;
@@ -741,8 +799,16 @@ export class Kile2Mission {
     }
 
     // 4. Imperial Canyon Sensor Bridges, Spaceport Landing Pads & Fortress Perimeter Walls
-    const impSteel = new THREE.MeshStandardMaterial({ color: 0x4b525c, roughness: 0.38, metalness: 0.74 });
-    const impDark = new THREE.MeshStandardMaterial({ color: 0x1e232b, roughness: 0.44, metalness: 0.76 });
+    const impSteel = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0x4b525c, roughness: 0.38, metalness: 0.74 }),
+      'imperialSteel',
+      { repeatX: 3, repeatY: 2 },
+    );
+    const impDark = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0x1e232b, roughness: 0.44, metalness: 0.76 }),
+      'imperialDarkSteel',
+      { repeatX: 2, repeatY: 2 },
+    );
     const padGlow = new THREE.MeshBasicMaterial({ color: 0xffa638 });
     const cyanGlow = new THREE.MeshBasicMaterial({ color: 0x72e6ff });
     this.beaconGlowMat = new THREE.MeshBasicMaterial({ color: 0xff3b28 });
@@ -1068,8 +1134,14 @@ export class Kile2Mission {
     let spinPart: THREE.Object3D | null = null;
     let atptRig: AtPtRigController | null = null;
 
-    const steel = new THREE.MeshStandardMaterial({ color: 0x4e5662, roughness: 0.38, metalness: 0.72 });
-    const dark = new THREE.MeshStandardMaterial({ color: 0x20252d, roughness: 0.46, metalness: 0.74 });
+    const steel = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0x4e5662, roughness: 0.38, metalness: 0.72 }),
+      'imperialSteel',
+    );
+    const dark = applyPbrSurface(
+      new THREE.MeshStandardMaterial({ color: 0x20252d, roughness: 0.46, metalness: 0.74 }),
+      'imperialDarkSteel',
+    );
 
     if (kind === 'sensor_array') {
       const base = new THREE.Mesh(new THREE.BoxGeometry(18, 12, 18), dark);
