@@ -48,6 +48,15 @@ import { getPodracerSpec, type PodracerId } from '../vehicles/hover';
 import { clonePodracerParts, loadPodracerModel } from '../entities/podracerModels';
 import type { ShipVariant } from '../vehicles/ship';
 import type { AssaultEra, AssaultFaction, AssaultMapId } from '../modes/starshipAssault';
+import {
+  buildOgFighterMesh,
+  cloneOgModel,
+  isOgShipVariant,
+  loadOgModel,
+  OG_VARIANT_TO_KEY,
+  type OgModelKey,
+  preloadOgModels,
+} from '../entities/openGalaxyModels';
 
 // ============================================================================
 // Showcase Catalog (5 Categories, 83 Entries - STRICTLY ZERO SPOILERS)
@@ -89,10 +98,12 @@ export interface ShowcaseItem {
     | 'geonosian'
     | 'chiss_inquisitor'
     | 'astromech'
-    | 'dc17m';
+    | 'dc17m'
+    | 'og_model';
   shipVariant?: ShipVariant;
   livery?: FiresprayLivery;
   fotgKey?: FotgModelKey;
+  ogKey?: OgModelKey;
   astromechKey?: 'droid_r2' | 'droid_r5';
   speederId?: AirspeederId;
   podracerId?: PodracerId;
@@ -134,7 +145,7 @@ export const SHOWCASE_CATEGORIES: readonly ShowcaseCategoryMeta[] = [
   {
     id: 'starfighters',
     name: 'Starfighters',
-    subtitle: '41 Republic, CIS, Rebel & Imperial craft',
+    subtitle: '45 Old Republic, CW, GCW, Sequel & Vong craft',
     accent: '#68dcff',
     heroItemId: 'ship_starfighter',
   },
@@ -253,6 +264,17 @@ const STARFIGHTER_DEFS: readonly {
   { variant: 'hyena', name: 'Hyena-Class Droid Bomber', faction: 'Separatist Alliance', role: 'Heavy Separatist Bomber', credit: FOTG_CREDIT },
   { variant: 'nantex', name: 'Nantex-Class Territorial Fighter', faction: 'Geonosian / CIS', role: 'Pinpoint Gimbal Starfighter', credit: FOTG_CREDIT },
   { variant: 'cis_shuttle', name: 'Sheathipede / CIS Command Shuttle', faction: 'Separatist Alliance', role: 'Armed Command Transport', credit: FOTG_CREDIT },
+  { variant: 'btlb_ywing', name: 'BTL-B Republic Y-Wing', faction: 'Galactic Republic', role: 'Clone Wars Bomber & Ion Striker', credit: FOTG_CREDIT },
+  { variant: 'xj_wing', name: 'T-65XJ X-Wing', faction: 'New Republic / Resistance', role: 'Upgraded Space Superiority Fighter', credit: FOTG_CREDIT },
+  { variant: 'moldycrow', name: 'Moldy Crow (HWK-290)', faction: 'Rebel Alliance / Kyle Katarn', role: 'Fast Reconnaissance Freighter', credit: FOTG_CREDIT },
+  { variant: 'yt2400', name: 'Outrider (YT-2400)', faction: 'Rebel Alliance / Dash Rendar', role: 'Heavily Armed Light Freighter', credit: FOTG_CREDIT },
+  { variant: 'ebon_hawk', name: 'Ebon Hawk', faction: 'Old Republic', role: 'Dynamic-Class Republic Freighter', credit: FOTG_CREDIT },
+  { variant: 'sith_fury', name: 'Fury-Class Imperial Interceptor', faction: 'Sith Empire (Old Republic)', role: 'Heavy Sith Strike Cruiser', credit: FOTG_CREDIT },
+  { variant: 'clawcraft', name: 'Nssis-Class Clawcraft', faction: 'Galactic Empire / Chiss Ascendancy', role: 'Precision Imperial Chiss Fighter', credit: FOTG_CREDIT },
+  { variant: 'tie_hunter', name: 'TIE/hu Hunter', faction: 'Galactic Empire', role: 'S-Foil Special Ops Interceptor', credit: FOTG_CREDIT },
+  { variant: 'assault_gunboat', name: 'Alpha-Class Xg-1 Star Wing', faction: 'Galactic Empire', role: 'Heavy Shielded Assault Gunboat', credit: FOTG_CREDIT },
+  { variant: 'missile_boat', name: 'Cygnus Missile Boat', faction: 'Galactic Empire', role: 'SLAM Overdrive Ordnance Platform', credit: FOTG_CREDIT },
+  { variant: 'vong_coralskipper', name: 'Yorik-et Coralskipper', faction: 'Yuuzhan Vong Empire', role: 'Bio-Plating Dovin Basal Fighter', credit: FOTG_CREDIT },
 ];
 
 export const SHOWCASE_ITEMS: readonly ShowcaseItem[] = [
@@ -865,6 +887,162 @@ export const SHOWCASE_ITEMS: readonly ShowcaseItem[] = [
     credit: '3D Model: Custom AAA Death Star II Battle Station GLB',
     kind: 'fotg_model',
     fotgKey: 'death_star_ii',
+    features: [],
+  },
+  // Open-Galaxy Capitals & Space Stations
+  {
+    id: 'cap_providence',
+    category: 'capitals',
+    name: 'Providence-Class Dreadnought',
+    faction: 'Separatist Alliance',
+    role: 'CIS Flagship & Carrier',
+    credit: FOTG_CREDIT,
+    kind: 'og_model',
+    ogKey: 'providence',
+    features: [],
+  },
+  {
+    id: 'cap_recusant',
+    category: 'capitals',
+    name: 'Recusant-Class Light Destroyer',
+    faction: 'Separatist Alliance',
+    role: 'Automated Escort Destroyer',
+    credit: FOTG_CREDIT,
+    kind: 'og_model',
+    ogKey: 'recusant',
+    features: [],
+  },
+  {
+    id: 'cap_victory1',
+    category: 'capitals',
+    name: 'Victory I Star Destroyer',
+    faction: 'Galactic Empire',
+    role: 'Heavy Planetary Siege Destroyer',
+    credit: FOTG_CREDIT,
+    kind: 'og_model',
+    ogKey: 'victory1',
+    features: [],
+  },
+  {
+    id: 'cap_quasar_fire',
+    category: 'capitals',
+    name: 'Quasar Fire Bulk Carrier',
+    faction: 'Galactic Empire / Rebel Alliance',
+    role: 'Starfighter Carrier & Repair Bay',
+    credit: FOTG_CREDIT,
+    kind: 'og_model',
+    ogKey: 'quasar_fire',
+    features: [],
+  },
+  {
+    id: 'cap_finalizer',
+    category: 'capitals',
+    name: 'Resurgent-Class Star Destroyer',
+    faction: 'First Order',
+    role: 'Sequel Era Command Dreadnought',
+    credit: FOTG_CREDIT,
+    kind: 'og_model',
+    ogKey: 'finalizer',
+    features: [],
+  },
+  {
+    id: 'cap_supremacy',
+    category: 'capitals',
+    name: 'Mega-Class Star Dreadnought (Supremacy)',
+    faction: 'First Order',
+    role: 'Mobile Command Wing Flagship',
+    credit: FOTG_CREDIT,
+    kind: 'og_model',
+    ogKey: 'supremacy',
+    features: [],
+  },
+  {
+    id: 'cap_starforge',
+    category: 'capitals',
+    name: 'Rakatan Star Forge',
+    faction: 'Old Republic / Sith Empire',
+    role: 'Solar Orbital Automated Shipyard',
+    credit: FOTG_CREDIT,
+    kind: 'og_model',
+    ogKey: 'starforge',
+    features: [],
+  },
+  {
+    id: 'cap_vong_worldship',
+    category: 'capitals',
+    name: 'Koros-Strohna Worldship',
+    faction: 'Yuuzhan Vong Empire',
+    role: 'Living Yorik-Coral Capital Ark',
+    credit: FOTG_CREDIT,
+    kind: 'og_model',
+    ogKey: 'vong_worldship',
+    features: [],
+  },
+  // Open-Galaxy Droids
+  {
+    id: 'droid_fx7',
+    category: 'troopers',
+    name: 'FX-7 Medical Assistant Droid',
+    faction: 'Rebel Alliance / Echo Base',
+    role: 'Field Surgical Support Unit',
+    credit: FOTG_CREDIT,
+    kind: 'og_model',
+    ogKey: 'droid_fx7',
+    features: [],
+  },
+  {
+    id: 'droid_21b',
+    category: 'troopers',
+    name: '2-1B Surgical Medical Droid',
+    faction: 'Rebel Alliance / Medical Frigate',
+    role: 'Rebel Trauma Specialist',
+    credit: FOTG_CREDIT,
+    kind: 'og_model',
+    ogKey: 'droid_21b',
+    features: [],
+  },
+  {
+    id: 'droid_ito',
+    category: 'troopers',
+    name: 'IT-O Interrogation Probe Droid',
+    faction: 'Galactic Empire',
+    role: 'Repulsorlift Imperial Probe',
+    credit: FOTG_CREDIT,
+    kind: 'og_model',
+    ogKey: 'droid_ito',
+    features: [],
+  },
+  {
+    id: 'droid_mk4',
+    category: 'troopers',
+    name: 'MK-IV Automated Sentry Droid',
+    faction: 'Imperial Security / Republic',
+    role: 'Patrol Defense Automaton',
+    credit: FOTG_CREDIT,
+    kind: 'og_model',
+    ogKey: 'droid_mk4',
+    features: [],
+  },
+  {
+    id: 'droid_probe_og',
+    category: 'troopers',
+    name: 'Viper Arakyd Probe Droid',
+    faction: 'Galactic Empire',
+    role: 'Long-Range Deep Space Recon',
+    credit: FOTG_CREDIT,
+    kind: 'og_model',
+    ogKey: 'droid_probe_og',
+    features: [],
+  },
+  {
+    id: 'droid_r4',
+    category: 'troopers',
+    name: 'R4-P17 Jedi Astromech Droid',
+    faction: 'Galactic Republic / Jedi Order',
+    role: 'Starfighter Navigation Unit',
+    credit: FOTG_CREDIT,
+    kind: 'og_model',
+    ogKey: 'droid_r4',
     features: [],
   },
 ];
@@ -1675,23 +1853,27 @@ export async function buildPlanetDiorama(
   // Atmospheric Fresnel rim shell for planets (skip on armored Death Star)
   if (!isStation) {
     const atmoHex =
-      mapId === 'coruscant'
+      mapId === 'coruscant' || mapId === 'vong_coruscant'
         ? 0x76c8ff
-        : mapId === 'hoth'
+        : mapId === 'hoth' || mapId === 'starkiller_base'
           ? 0xbce8ff
           : mapId === 'scarif'
             ? 0x42f0d4
             : mapId === 'kamino'
               ? 0x4898ff
-              : mapId === 'cloud_city'
+              : mapId === 'cloud_city' || mapId === 'star_forge'
                 ? 0xffb866
-                : mapId === 'geonosis'
+                : mapId === 'geonosis' || mapId === 'korriban_orbit'
                   ? 0xe87c42
-                  : mapId === 'naboo'
-                    ? 0x4ae8c2
-                    : mapId === 'tatooine'
-                      ? 0xffcf78
-                      : 0x48e8a8;
+                  : mapId === 'vong_worldship'
+                    ? 0xd47aff
+                    : mapId === 'supremacy_battle' || mapId === 'asteroid_cove'
+                      ? 0x8cc4ff
+                      : mapId === 'naboo'
+                        ? 0x4ae8c2
+                        : mapId === 'tatooine'
+                          ? 0xffcf78
+                          : 0x48e8a8;
     const atmo = new THREE.Mesh(
       new THREE.SphereGeometry(radius * 1.07, 36, 24),
       new THREE.MeshBasicMaterial({
@@ -1840,16 +2022,20 @@ export async function buildShowcaseModel(
 
   if (item.kind === 'ship' && item.shipVariant) {
     const v = item.shipVariant;
-    const keyToLoad: FotgModelKey =
-      v === 'firespray' && item.livery === 'jango' ? 'firespray_jango' : (v as FotgModelKey);
-    await loadFotgModel(keyToLoad, isMobile, base);
-    if (v === 'firespray') {
-      await loadFotgModel('firespray', isMobile, base);
-    }
-    if (v === 'starfighter' || v === 'n1' || v === 'delta7b' || v === 'eta2_anakin' || v === 'eta2_mustafar' || v === 'eta2_yoda') {
-      await loadFotgHangarAsset('droid_r2', isMobile);
-    } else if (v === 'ywing') {
-      await loadFotgHangarAsset('droid_r5', isMobile);
+    if (isOgShipVariant(v)) {
+      await loadOgModel(OG_VARIANT_TO_KEY[v], isMobile);
+    } else {
+      const keyToLoad: FotgModelKey =
+        v === 'firespray' && item.livery === 'jango' ? 'firespray_jango' : (v as FotgModelKey);
+      await loadFotgModel(keyToLoad, isMobile, base);
+      if (v === 'firespray') {
+        await loadFotgModel('firespray', isMobile, base);
+      }
+      if (v === 'starfighter' || v === 'n1' || v === 'delta7b' || v === 'eta2_anakin' || v === 'eta2_mustafar' || v === 'eta2_yoda') {
+        await loadFotgHangarAsset('droid_r2', isMobile);
+      } else if (v === 'ywing') {
+        await loadFotgHangarAsset('droid_r5', isMobile);
+      }
     }
     const built = buildFotgFighterMesh(v, false, item.livery) ?? buildRogueLiteFighterMesh(v);
     for (const f of built.muzzleFlashes) f.visible = false;
@@ -2268,6 +2454,10 @@ export async function buildShowcaseModel(
         }
       }
     }
+  } else if (item.kind === 'og_model' && item.ogKey) {
+    await loadOgModel(item.ogKey, isMobile);
+    const obj = cloneOgModel(item.ogKey);
+    if (obj) root.add(obj);
   }
 
   return {
@@ -2465,6 +2655,13 @@ export function resolveStagePaintingPath(spec: MenuPreviewSpec): string | null {
       naboo: 'assets/maps/naboo.jpg',
       lucrehulk_dock: 'assets/cards/map_lucrehulk_dock.jpg',
       endor_executor: 'assets/cards/map_endor_executor.jpg',
+      star_forge: 'assets/og/planets/volcanic01_diff.jpg',
+      korriban_orbit: 'assets/og/planets/korriban_diff.jpg',
+      asteroid_cove: 'assets/og/planets/moon01_diff.jpg',
+      starkiller_base: 'assets/og/planets/snow01_diff.jpg',
+      supremacy_battle: 'assets/og/planets/gaseous02_diff.jpg',
+      vong_coruscant: 'assets/og/planets/coruscant_diff.jpg',
+      vong_worldship: 'assets/og/planets/felucia_diff.jpg',
       tatooine: 'assets/maps/tatooine.jpg',
       malastare: 'assets/maps/malastare.jpg',
       tython: 'assets/maps/tython.jpg',
@@ -2477,6 +2674,18 @@ export function resolveStagePaintingPath(spec: MenuPreviewSpec): string | null {
       sullust: 'assets/maps/sullust.jpg',
       corellia: 'assets/maps/corellia.jpg',
       kile2: 'assets/maps/kile2.jpg',
+      rs_mos_eisley: 'assets/maps/tatooine.jpg',
+      rs_barkhesh: 'assets/og/planets/terran01_diff.jpg',
+      rs_gerrard: 'assets/og/planets/oceanic01_diff.jpg',
+      rs_jade_moon: 'assets/og/planets/felucia_diff.jpg',
+      rs_imperial_construction: 'assets/og/planets/mandalore_diff.jpg',
+      rs_taloraan: 'assets/og/planets/gaseous01_diff.jpg',
+      rs_fest: 'assets/maps/hoth.jpg',
+      rs_chandril: 'assets/maps/naboo.jpg',
+      rs_mon_calamari: 'assets/maps/kamino.jpg',
+      rs_kessel: 'assets/og/planets/korriban_diff.jpg',
+      rs_thyferra: 'assets/og/planets/felucia_diff.jpg',
+      rs_beggars_canyon: 'assets/maps/tatooine.jpg',
       geonosis_jedi: 'assets/maps/geonosis.jpg',
       republic_commando: 'assets/maps/geonosis.jpg',
       escape_order_campaign: 'assets/maps/coruscant.jpg',
@@ -3117,7 +3326,75 @@ export class MenuPreview3D {
 
       if (spec.kind === 'era') {
         const grp = new THREE.Group();
-        if (spec.era === 'clone_wars') {
+        if (spec.era === 'old_republic') {
+          await preloadOgModels(['starforge', 'hammerhead', 'sith_destroyer'], mob);
+          if (tok !== this.loadToken) return;
+          const sf = cloneOgModel('starforge');
+          const hh = cloneOgModel('hammerhead');
+          const sd = cloneOgModel('sith_destroyer');
+          if (sf) {
+            const w = normalizeModelToSize(sf, 2.7);
+            w.position.set(0, 0.35, -0.8);
+            grp.add(w);
+          }
+          if (hh) {
+            const w = normalizeModelToSize(hh, 1.9);
+            w.position.set(-1.4, -0.1, 0.8);
+            w.rotation.y = 0.6;
+            grp.add(w);
+          }
+          if (sd) {
+            const w = normalizeModelToSize(sd, 2.1);
+            w.position.set(1.4, 0.1, 0.65);
+            w.rotation.y = -0.6;
+            grp.add(w);
+          }
+        } else if (spec.era === 'sequel') {
+          await preloadOgModels(['finalizer', 'xj_wing', 'fo_tie_sf'], mob);
+          if (tok !== this.loadToken) return;
+          const fn = cloneOgModel('finalizer');
+          const xw = cloneOgModel('xj_wing');
+          const tf = cloneOgModel('fo_tie_sf');
+          if (fn) {
+            const w = normalizeModelToSize(fn, 2.8);
+            w.position.set(1.1, 0.2, -0.3);
+            w.rotation.y = -0.65;
+            grp.add(w);
+          }
+          if (xw) {
+            const w = normalizeModelToSize(xw, 1.15);
+            w.position.set(-1.35, 0.35, 0.9);
+            w.rotation.y = 0.65;
+            grp.add(w);
+          }
+          if (tf) {
+            const w = normalizeModelToSize(tf, 0.95);
+            w.position.set(1.45, 0.72, 1.1);
+            w.rotation.y = -0.5;
+            grp.add(w);
+          }
+        } else if (spec.era === 'yuuzhan_vong') {
+          await preloadOgModels(['vong_worldship', 'vong_coralskipper', 'xj_wing'], mob);
+          if (tok !== this.loadToken) return;
+          const ws = cloneOgModel('vong_worldship');
+          const cs = cloneOgModel('vong_coralskipper');
+          const xw = cloneOgModel('xj_wing');
+          if (ws) {
+            const w = normalizeModelToSize(ws, 2.8);
+            w.position.set(1.0, 0.15, -0.4);
+            grp.add(w);
+          }
+          if (cs) {
+            const w = normalizeModelToSize(cs, 1.1);
+            w.position.set(-1.1, 0.55, 1.0);
+            grp.add(w);
+          }
+          if (xw) {
+            const w = normalizeModelToSize(xw, 1.15);
+            w.position.set(-1.5, -0.25, 0.85);
+            grp.add(w);
+          }
+        } else if (spec.era === 'clone_wars') {
           await preloadFotgModels(['venator', 'lucrehulk', 'munificent'], mob);
           if (tok !== this.loadToken) return;
           const ven = cloneFotgModel('venator');
@@ -3179,6 +3456,42 @@ export class MenuPreview3D {
 
       if (spec.kind === 'faction') {
         const grp = new THREE.Group();
+        if (spec.era === 'old_republic' || spec.era === 'sequel' || spec.era === 'yuuzhan_vong') {
+          const ogKeys: OgModelKey[] =
+            spec.era === 'old_republic'
+              ? spec.faction === 'alliance'
+                ? ['hammerhead', 'aurek', 'ebon_hawk']
+                : ['sith_destroyer', 'sith_fighter', 'sith_interceptor']
+              : spec.era === 'sequel'
+                ? spec.faction === 'alliance'
+                  ? ['xj_wing', 'yt2400', 'btlb_ywing']
+                  : ['finalizer', 'fo_tie', 'fo_tie_sf']
+                : spec.faction === 'alliance'
+                  ? ['xj_wing', 'moldycrow', 'yt2400']
+                  : ['vong_dreadnought', 'vong_coralskipper', 'vong_gunship'];
+          await preloadOgModels(ogKeys, mob);
+          if (tok !== this.loadToken) return;
+          const cap = cloneOgModel(ogKeys[0]);
+          const f1 = cloneOgModel(ogKeys[1]);
+          const f2 = cloneOgModel(ogKeys[2]);
+          if (cap) {
+            const w = normalizeModelToSize(cap, 3.0);
+            w.position.set(0, 0.1, -0.35);
+            grp.add(w);
+          }
+          if (f1) {
+            const w = normalizeModelToSize(f1, 1.15);
+            w.position.set(-1.25, 0.48, 1.15);
+            grp.add(w);
+          }
+          if (f2) {
+            const w = normalizeModelToSize(f2, 1.0);
+            w.position.set(1.22, -0.22, 1.2);
+            grp.add(w);
+          }
+          this.mountNormalized(grp, true, 2.35);
+          return;
+        }
         const keys: FotgModelKey[] =
           spec.era === 'clone_wars'
             ? spec.faction === 'alliance'
@@ -3212,6 +3525,15 @@ export class MenuPreview3D {
       }
 
       if (spec.kind === 'ship') {
+        if (isOgShipVariant(spec.variant)) {
+          await loadOgModel(OG_VARIANT_TO_KEY[spec.variant], mob);
+          if (tok !== this.loadToken) return;
+          const built = buildOgFighterMesh(spec.variant, false) ?? buildRogueLiteFighterMesh(spec.variant);
+          for (const f of built.muzzleFlashes) f.visible = false;
+          for (const p of built.plumes) p.visible = true;
+          this.mountNormalized(built.model, true, 2.25);
+          return;
+        }
         const keyToLoad: FotgModelKey =
           spec.variant === 'firespray' && spec.livery === 'jango'
             ? 'firespray_jango'
@@ -3263,10 +3585,11 @@ export class MenuPreview3D {
       }
 
       if (spec.kind === 'mission') {
-        if (spec.id === 'nonnah' || spec.id === 'sullust' || spec.id === 'corellia' || spec.id === 'kile2') {
-          await loadFotgModel('starfighter', mob, base);
+        if (spec.id === 'nonnah' || spec.id === 'sullust' || spec.id === 'corellia' || spec.id === 'kile2' || spec.id.startsWith('rs_')) {
+          const heroVar: ShipVariant = spec.id === 'rs_mos_eisley' || spec.id === 'rs_barkhesh' ? 'ywing' : spec.id === 'rs_beggars_canyon' || spec.id === 'rs_taloraan' || spec.id === 'rs_jade_moon' ? 'awing' : 'starfighter';
+          await loadFotgModel(heroVar, mob, base);
           if (tok !== this.loadToken) return;
-          const built = buildFotgFighterMesh('starfighter', false) ?? buildRogueLiteFighterMesh('starfighter');
+          const built = buildFotgFighterMesh(heroVar, false) ?? buildRogueLiteFighterMesh(heroVar);
           for (const f of built.muzzleFlashes) f.visible = false;
           this.mountNormalized(built.model, true, 2.25);
           return;

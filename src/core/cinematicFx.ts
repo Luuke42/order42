@@ -26,7 +26,14 @@ export type EnvPreset =
   | 'naboo'
   | 'lucrehulk_dock'
   | 'endor_executor'
-  | 'sullust';
+  | 'sullust'
+  | 'star_forge'
+  | 'korriban_orbit'
+  | 'asteroid_cove'
+  | 'starkiller_base'
+  | 'supremacy_battle'
+  | 'vong_coruscant'
+  | 'vong_worldship';
 
 /**
  * Pass 1B (Half-Resolution): Frostbite / Battlefront 2015 GTAO + Screen-Space Solar Contact Shadows:
@@ -1310,6 +1317,65 @@ export class CinematicFX {
       if (hiRes) {
         this.drawHotSpot(g, 256 * sx, 192 * sy, 52 * sx, 'rgba(255,232,140,0.92)', 'rgba(255,108,24,0)');
       }
+    } else if (preset === 'star_forge') {
+      grad.addColorStop(0.0, '#140804');
+      grad.addColorStop(0.45, '#521e08');
+      grad.addColorStop(0.55, '#d45a16');
+      grad.addColorStop(1.0, '#2a0d04');
+      g.fillStyle = grad;
+      g.fillRect(0, 0, w, h);
+      this.drawHotSpot(g, 260 * sx, 68 * sy, 92 * sx, 'rgba(255,228,160,1)', 'rgba(255,120,24,0)');
+      this.drawHotSpot(g, 260 * sx, 190 * sy, 120 * sx, 'rgba(255,148,48,0.68)', 'rgba(180,48,10,0)');
+    } else if (preset === 'korriban_orbit') {
+      grad.addColorStop(0.0, '#090408');
+      grad.addColorStop(0.48, '#2c1018');
+      grad.addColorStop(0.54, '#882820');
+      grad.addColorStop(1.0, '#1e0a0c');
+      g.fillStyle = grad;
+      g.fillRect(0, 0, w, h);
+      this.drawHotSpot(g, 330 * sx, 84 * sy, 76 * sx, 'rgba(255,180,120,0.95)', 'rgba(160,42,20,0)');
+    } else if (preset === 'asteroid_cove') {
+      grad.addColorStop(0.0, '#060810');
+      grad.addColorStop(0.46, '#142038');
+      grad.addColorStop(0.54, '#2a3c54');
+      grad.addColorStop(1.0, '#0a0e16');
+      g.fillStyle = grad;
+      g.fillRect(0, 0, w, h);
+      this.drawHotSpot(g, 300 * sx, 76 * sy, 72 * sx, 'rgba(220,236,255,0.95)', 'rgba(84,136,210,0)');
+    } else if (preset === 'starkiller_base') {
+      grad.addColorStop(0.0, '#08101c');
+      grad.addColorStop(0.46, '#264466');
+      grad.addColorStop(0.54, '#b8dcf8');
+      grad.addColorStop(1.0, '#2a3e54');
+      g.fillStyle = grad;
+      g.fillRect(0, 0, w, h);
+      this.drawHotSpot(g, 240 * sx, 160 * sy, 110 * sx, 'rgba(255,96,72,0.65)', 'rgba(180,28,24,0)');
+      this.drawHotSpot(g, 360 * sx, 68 * sy, 68 * sx, 'rgba(224,244,255,0.95)', 'rgba(120,180,240,0)');
+    } else if (preset === 'supremacy_battle') {
+      grad.addColorStop(0.0, '#050810');
+      grad.addColorStop(0.48, '#182436');
+      grad.addColorStop(0.54, '#3e4e62');
+      grad.addColorStop(1.0, '#0c1018');
+      g.fillStyle = grad;
+      g.fillRect(0, 0, w, h);
+      this.drawHotSpot(g, 320 * sx, 72 * sy, 70 * sx, 'rgba(244,248,255,0.96)', 'rgba(120,168,220,0)');
+      this.drawHotSpot(g, 200 * sx, 184 * sy, 96 * sx, 'rgba(255,108,82,0.45)', 'rgba(140,24,18,0)');
+    } else if (preset === 'vong_coruscant') {
+      grad.addColorStop(0.0, '#10080a');
+      grad.addColorStop(0.46, '#361614');
+      grad.addColorStop(0.55, '#96381c');
+      grad.addColorStop(1.0, '#1c0c0a');
+      g.fillStyle = grad;
+      g.fillRect(0, 0, w, h);
+      this.drawHotSpot(g, 280 * sx, 150 * sy, 116 * sx, 'rgba(255,156,74,0.82)', 'rgba(164,46,16,0)');
+    } else if (preset === 'vong_worldship') {
+      grad.addColorStop(0.0, '#0c0614');
+      grad.addColorStop(0.47, '#28123a');
+      grad.addColorStop(0.55, '#5a2250');
+      grad.addColorStop(1.0, '#160a22');
+      g.fillStyle = grad;
+      g.fillRect(0, 0, w, h);
+      this.drawHotSpot(g, 290 * sx, 80 * sy, 86 * sx, 'rgba(255,180,220,0.85)', 'rgba(130,48,140,0)');
     } else {
       grad.addColorStop(0.0, '#1c549e');
       grad.addColorStop(0.44, '#8cbde6');

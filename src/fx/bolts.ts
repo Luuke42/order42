@@ -1,4 +1,13 @@
 import * as THREE from 'three';
+import { cloneOgModel, hasOgModel, type OgModelKey } from '../entities/openGalaxyModels';
+
+export type OrdnanceKind = 'torpedo' | 'rocket' | 'heavy_torp' | 'laser_mine';
+const ORDNANCE_MODEL_MAP: Record<OrdnanceKind, OgModelKey> = {
+  torpedo: 'ord_torpedo',
+  rocket: 'ord_rocket',
+  heavy_torp: 'ord_heavy_torp',
+  laser_mine: 'ord_laser_mine',
+};
 
 export type Team = 'player' | 'p2' | 'enemy';
 export interface Bolt {
@@ -12,6 +21,10 @@ export interface Bolt {
   damage: number;
   active: boolean;
   deflected: boolean;
+  isIon?: boolean;
+  ionDisableSec?: number;
+  ordnanceKind?: OrdnanceKind;
+  ordnanceCache?: Partial<Record<OrdnanceKind, THREE.Object3D>>;
   homing?: {
     target: { pos: THREE.Vector3; alive: boolean } | null;
     turn: number;
@@ -125,6 +138,9 @@ export class Bolts {
       length?: number;
       width?: number;
       kind?: 'laser' | 'missile';
+      isIon?: boolean;
+      ionDisableSec?: number;
+      ordnanceKind?: OrdnanceKind;
       homing?: Bolt['homing'];
       onHit?: (pos: THREE.Vector3) => void;
     } = {},
@@ -141,6 +157,11 @@ export class Bolts {
       b = { mesh, core, tail, pos: new THREE.Vector3(), vel: new THREE.Vector3(), team, life: 0, damage: 0, active: false, deflected: false, kind, trailAcc: 0, trailColor: 0x70f0ff };
       this.list.push(b);
     }
+    if (b.ordnanceCache) {
+      for (const obj of Object.values(b.ordnanceCache)) {
+        if (obj) obj.visible = false;
+      }
+    }
     if (kind === 'missile') {
       // High-visibility Star Wars Torpedo / Concussion Missile / CIS Discord Pod
       b.mesh.geometry = this.torpedoOuterGeo;
@@ -150,11 +171,27 @@ export class Bolts {
       b.tail.visible = true;
       const sc = opts.scale ?? 1.0;
       b.mesh.scale.set(sc, sc, sc);
+      b.ordnanceKind = opts.ordnanceKind;
+      if (opts.ordnanceKind) {
+        const ogKey = ORDNANCE_MODEL_MAP[opts.ordnanceKind];
+        b.ordnanceCache ??= {};
+        let ordObj = b.ordnanceCache[opts.ordnanceKind];
+        if (!ordObj && hasOgModel(ogKey)) {
+          const cloned = cloneOgModel(ogKey, opts.ordnanceKind === 'heavy_torp' ? 2.4 : 1.85);
+          if (cloned) {
+            b.ordnanceCache[opts.ordnanceKind] = cloned;
+            b.mesh.add(cloned);
+            ordObj = cloned;
+          }
+        }
+        if (ordObj) ordObj.visible = true;
+      }
     } else {
       b.mesh.geometry = this.outerGeo;
       b.mesh.material = this.mat(opts.color ?? (team === 'enemy' ? 0xff2828 : 0x38ff5c), 0.88);
       b.core.geometry = this.coreGeo;
       b.tail.visible = false;
+      b.ordnanceKind = undefined;
       const len = opts.length ?? 1.45, w = opts.width ?? 1;
       b.mesh.scale.set(w, w, len);
     }
@@ -165,6 +202,8 @@ export class Bolts {
     b.damage = opts.damage ?? 10;
     b.active = true;
     b.deflected = false;
+    b.isIon = !!opts.isIon;
+    b.ionDisableSec = opts.ionDisableSec ?? (opts.isIon ? 4.5 : 0);
     b.kind = kind;
     b.homing = opts.homing;
     b.trailAcc = 0;

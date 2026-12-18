@@ -18,6 +18,7 @@ import { Order66Mission } from './missions/order66';
 import { EscapeOrderCampaign } from './missions/campaign';
 import { SULLUST_HANGAR_SHIPS } from './missions/sullust';
 import { JEDI_HANGAR_SHIPS } from './missions/jediStarfighter';
+import { ROGUE_MISSIONS, RogueMissionId, getRogueMedal, getRogueMissionSpec, isRogueMissionId } from './data/rogueMissions';
 import { ASSAULT_ERAS, ASSAULT_MAPS, ASSAULT_SHIPS, AssaultEra, AssaultFaction, AssaultMapId, AssaultSplitscreenMode, AssaultStatus, getCanonMapShips } from './modes/starshipAssault';
 import { PODRACE_CIRCUITS, PodraceCircuitId } from './modes/tatooinePodrace';
 import { AIRSPEEDER_ROSTER, AirspeederId, AirspeederSpec, CORUSCANT_MODES, CoruscantModeKind } from './modes/coruscantSpeeder';
@@ -158,6 +159,7 @@ const podValBoost = document.getElementById('podValBoost')!;
 const saSteps = document.getElementById('saSteps')!;
 const saCrumb = document.getElementById('saCrumb')!;
 const saEraCards = document.getElementById('saEraCards')!;
+const saBonusEraToggle = document.getElementById('saBonusEraToggle') as HTMLButtonElement | null;
 const saMapCards = document.getElementById('saMapCards')!;
 const saMapViewport = document.getElementById('saMapViewport')!;
 const saMapPrev = document.getElementById('saMapPrev') as HTMLButtonElement | null;
@@ -500,6 +502,7 @@ const pendingOpts = {
 type MenuView = 'main' | 'campaign' | 'assault' | 'squadrons' | 'nonnah' | 'podrace' | 'coruscant' | 'options' | 'debug' | 'credits' | 'showcase' | 'changelog';
 type MissionCategory = 'starfighter' | 'on_foot';
 type SquadronMissionId =
+  | RogueMissionId
   | 'nonnah'
   | 'corellia'
   | 'kile2'
@@ -525,7 +528,20 @@ interface SquadronMissionMeta {
   actionLabel: string;
 }
 
-const SQUADRON_MISSIONS: SquadronMissionMeta[] = [
+const ROGUE_CARD_ENTRIES: SquadronMissionMeta[] = ROGUE_MISSIONS.map((rm) => ({
+  id: rm.id,
+  category: 'starfighter' as const,
+  title: rm.title,
+  shortTitle: `M${String(rm.chapterNumber).padStart(2, '0')}: ${rm.shortTitle}`,
+  series: rm.series,
+  subtitle: rm.subtitle,
+  description: rm.description,
+  accent: rm.accent,
+  focus: rm.destId,
+  actionLabel: 'Select Ship & Deploy',
+}));
+
+const LEGACY_SQUADRON_MISSIONS: SquadronMissionMeta[] = [
   {
     id: 'nonnah',
     category: 'starfighter',
@@ -660,6 +676,18 @@ const SQUADRON_MISSIONS: SquadronMissionMeta[] = [
   },
 ];
 
+const SQUADRON_MISSIONS: SquadronMissionMeta[] = [
+  ...ROGUE_CARD_ENTRIES.filter((r) => r.id === 'rs_mos_eisley' || r.id === 'rs_barkhesh'),
+  LEGACY_SQUADRON_MISSIONS[0],
+  LEGACY_SQUADRON_MISSIONS[1],
+  ...ROGUE_CARD_ENTRIES.filter((r) => r.id === 'rs_gerrard' || r.id === 'rs_jade_moon' || r.id === 'rs_imperial_construction'),
+  LEGACY_SQUADRON_MISSIONS[2],
+  ...ROGUE_CARD_ENTRIES.filter((r) => r.id === 'rs_taloraan' || r.id === 'rs_fest' || r.id === 'rs_chandril' || r.id === 'rs_mon_calamari' || r.id === 'rs_kessel'),
+  LEGACY_SQUADRON_MISSIONS[3],
+  ...ROGUE_CARD_ENTRIES.filter((r) => r.id === 'rs_thyferra' || r.id === 'rs_beggars_canyon'),
+  ...LEGACY_SQUADRON_MISSIONS.slice(4),
+];
+
 let selectedMissionCategory: MissionCategory = 'starfighter';
 const getMissionsInCategory = (cat: MissionCategory = selectedMissionCategory) =>
   SQUADRON_MISSIONS.filter((m) => m.category === cat);
@@ -667,6 +695,8 @@ const getMissionsInCategory = (cat: MissionCategory = selectedMissionCategory) =
 let currentView: MenuView = 'main';
 let assaultStep = 0; // 0: Era -> 1: Planet -> 2: Faction -> 3: Starfighter
 const SA_PLANET_SHORT_NAMES: Record<AssaultMapId, string> = {
+  star_forge: 'Star Forge',
+  korriban_orbit: 'Korriban',
   coruscant: 'Coruscant',
   geonosis: 'Geonosis',
   naboo: 'Naboo',
@@ -677,6 +707,11 @@ const SA_PLANET_SHORT_NAMES: Record<AssaultMapId, string> = {
   cloud_city: 'Bespin',
   scarif: 'Scarif',
   endor_executor: 'Endor',
+  asteroid_cove: 'Asteroid Cove',
+  starkiller_base: 'Starkiller Base',
+  supremacy_battle: 'Crait / Supremacy',
+  vong_coruscant: 'Coruscant Siege',
+  vong_worldship: 'Vong Worldship',
 };
 const getAssaultFactionLabel = (era: AssaultEra, mapId: AssaultMapId, fac: AssaultFaction): string => {
   if (mapId === 'naboo') return fac === 'alliance' ? 'Royal Naboo' : 'Trade Federation';
@@ -684,6 +719,15 @@ const getAssaultFactionLabel = (era: AssaultEra, mapId: AssaultMapId, fac: Assau
   return fac === 'alliance' ? e.allianceName : e.empireName;
 };
 let podraceStep = 0; // 0: Circuit -> 1: Podracer
+const BONUS_ERAS_KEY = 'order42_bonus_eras';
+let bonusErasEnabled = (() => {
+  try {
+    return localStorage.getItem(BONUS_ERAS_KEY) !== '0';
+  } catch {
+    return true;
+  }
+})();
+const getVisibleAssaultEras = () => ASSAULT_ERAS.filter((e) => bonusErasEnabled || !e.bonusPack);
 let selectedEra: AssaultEra = 'clone_wars';
 let selectedMap: AssaultMapId = 'coruscant';
 let selectedFaction: AssaultFaction = 'alliance';
@@ -704,7 +748,7 @@ const ensureMapMatchesEra = () => {
 const getMapAssaultShips = (era: AssaultEra, fac: AssaultFaction, map: AssaultMapId = selectedMap) =>
   getCanonMapShips(era, fac, map);
 let selectedNonnahShip: ShipVariant = 'starfighter';
-let pendingRebelMission: 'nonnah' | 'corellia' | 'kile2' = 'nonnah';
+let pendingRebelMission: 'nonnah' | 'corellia' | 'kile2' | RogueMissionId = 'nonnah';
 let selectedPodraceCircuit: PodraceCircuitId = 'boonta_eve';
 let selectedPodracer: PodracerId = 'anakin';
 let selectedPodraceSplit = false;
@@ -1208,9 +1252,11 @@ const updateAssaultPreview = () => {
   let title = '';
   let sub = '';
   const activeCircuit = PODRACE_CIRCUITS.find((c) => c.id === selectedPodraceCircuit) ?? PODRACE_CIRCUITS[0];
+  const resolveRebelMissionFocus = (): GalaxyFocusId =>
+    isRogueMissionId(pendingRebelMission) ? getRogueMissionSpec(pendingRebelMission).destId : pendingRebelMission;
   let focus: GalaxyFocusId =
     currentView === 'nonnah'
-      ? pendingRebelMission
+      ? resolveRebelMissionFocus()
       : currentView === 'coruscant'
         ? 'coruscant'
         : currentView === 'podrace'
@@ -1303,7 +1349,7 @@ const updateAssaultPreview = () => {
         preview = hoverPreview.preview;
         title = hoverPreview.title;
         sub = hoverPreview.sub;
-        focus = hoverPreview.focus ?? pendingRebelMission;
+        focus = hoverPreview.focus ?? resolveRebelMissionFocus();
       } else {
         const s = NONNAH_REBEL_SHIPS.find((x) => x.variant === selectedNonnahShip) ?? NONNAH_REBEL_SHIPS[0];
         if (s) {
@@ -1311,7 +1357,7 @@ const updateAssaultPreview = () => {
           title = s.name;
           sub = `${s.role} / ${s.stats}`;
         }
-        focus = pendingRebelMission;
+        focus = resolveRebelMissionFocus();
       }
     } else if (hoverPreview) {
       preview = hoverPreview.preview;
@@ -1679,7 +1725,13 @@ missionCategoryTabs.querySelectorAll<HTMLButtonElement>('[data-mission-cat]').fo
 const syncNonnahChrome = () => {
   const shipMeta = NONNAH_REBEL_SHIPS.find((s) => s.variant === selectedNonnahShip) ?? NONNAH_REBEL_SHIPS[0];
   const padHints = isControllerActive();
-  const planetTag = pendingRebelMission === 'corellia' ? 'CORELLIA' : pendingRebelMission === 'kile2' ? 'KILE II' : 'CHORAX';
+  const planetTag = isRogueMissionId(pendingRebelMission)
+    ? getRogueMissionSpec(pendingRebelMission).planetName.toUpperCase()
+    : pendingRebelMission === 'corellia'
+      ? 'CORELLIA'
+      : pendingRebelMission === 'kile2'
+        ? 'KILE II'
+        : 'CHORAX';
   nonnahCrumb.textContent = `SQUADRON MISSIONS / ${planetTag} / REBEL ALLIANCE${shipMeta ? ` / ${shipMeta.name}` : ''}`;
   nonnahBackBtn.textContent = padHints ? 'Back [B]' : 'Back';
   nonnahLaunchBtn.textContent = padHints ? 'Launch [A]' : 'Launch';
@@ -1912,15 +1964,70 @@ let saMapRenderedKey = '';
 let saShipRenderedKey = '';
 let saShipBuildToken = 0;
 
+const syncBonusEraToggleBtn = () => {
+  if (!saBonusEraToggle) return;
+  saBonusEraToggle.classList.toggle('active', bonusErasEnabled);
+  saBonusEraToggle.textContent = bonusErasEnabled
+    ? 'Bonus Era Packs: ON (Old Republic / Sequel / Yuuzhan Vong)'
+    : 'Bonus Era Packs: OFF (Clone Wars & GCW Only)';
+};
+syncBonusEraToggleBtn();
+if (saBonusEraToggle) {
+  saBonusEraToggle.addEventListener('click', (e) => {
+    e.stopPropagation();
+    bonusErasEnabled = !bonusErasEnabled;
+    try {
+      localStorage.setItem(BONUS_ERAS_KEY, bonusErasEnabled ? '1' : '0');
+    } catch {
+      // ignore storage quota errors
+    }
+    const visible = getVisibleAssaultEras();
+    if (!visible.some((er) => er.id === selectedEra) && visible.length) {
+      selectedEra = visible[0].id;
+    }
+    ensureMapMatchesEra();
+    const opts = getMapAssaultShips(selectedEra, selectedFaction);
+    if (!opts.some((o) => o.variant === selectedShip) && opts.length) selectedShip = opts[0].variant;
+    audio.playUiSound('select');
+    syncBonusEraToggleBtn();
+    renderAssaultEras();
+    renderAssaultMaps();
+    renderAssaultFactions();
+    renderAssaultShips();
+    syncAssaultWizardChrome();
+  });
+}
+
 const renderAssaultEras = () => {
-  saEraCards.innerHTML = ASSAULT_ERAS.map((e) => {
-    const accent = e.id === 'clone_wars' ? '#68dcff' : '#ffb85c';
+  const eras = getVisibleAssaultEras();
+  if (!eras.some((er) => er.id === selectedEra) && eras.length) {
+    selectedEra = eras[0].id;
+  }
+  saEraCards.innerHTML = eras.map((e) => {
+    const accent =
+      e.id === 'old_republic'
+        ? '#ffc458'
+        : e.id === 'clone_wars'
+          ? '#68dcff'
+          : e.id === 'sequel'
+            ? '#88c8ff'
+            : e.id === 'yuuzhan_vong'
+              ? '#d47aff'
+              : '#ffb85c';
     const crests =
-      e.id === 'clone_wars'
-        ? `<span class="sbSideCrest">${getCanonEmblemSvg('republic', '#78e2ff')}</span><span class="sbSideCrest">${getCanonEmblemSvg('cis', '#ff7a58')}</span>`
-        : `<span class="sbSideCrest">${getCanonEmblemSvg('rebel', '#ffa448')}</span><span class="sbSideCrest">${getCanonEmblemSvg('empire', '#e8f0fa')}</span>`;
+      e.id === 'old_republic'
+        ? `<span class="sbSideCrest">${getCanonEmblemSvg('republic', '#ffd268')}</span><span class="sbSideCrest">${getCanonEmblemSvg('empire', '#ff5a4a')}</span>`
+        : e.id === 'clone_wars'
+          ? `<span class="sbSideCrest">${getCanonEmblemSvg('republic', '#78e2ff')}</span><span class="sbSideCrest">${getCanonEmblemSvg('cis', '#ff7a58')}</span>`
+          : e.id === 'sequel'
+            ? `<span class="sbSideCrest">${getCanonEmblemSvg('rebel', '#88c8ff')}</span><span class="sbSideCrest">${getCanonEmblemSvg('empire', '#ff6262')}</span>`
+            : e.id === 'yuuzhan_vong'
+              ? `<span class="sbSideCrest">${getCanonEmblemSvg('rebel', '#78e6b8')}</span><span class="sbSideCrest">${getCanonEmblemSvg('cis', '#d47aff')}</span>`
+              : `<span class="sbSideCrest">${getCanonEmblemSvg('rebel', '#ffa448')}</span><span class="sbSideCrest">${getCanonEmblemSvg('empire', '#e8f0fa')}</span>`;
+    const bonusBadge = e.bonusPack ? '<div class="saBonusTag">Bonus Pack</div>' : '';
     return `
     <button class="sbSideCard ${e.id === selectedEra ? 'active' : ''}" data-era="${e.id}" style="--card-accent:${accent}">
+      ${bonusBadge}
       <div class="sbSideCrests">${crests}</div>
       <div class="sbSideName">${e.name}</div>
     </button>
@@ -1985,13 +2092,25 @@ const renderAssaultMaps = () => {
 const renderAssaultFactions = () => {
   ensureMapMatchesEra();
   const allCrest =
-    selectedEra === 'clone_wars'
-      ? getCanonEmblemSvg('republic', '#78e2ff')
-      : getCanonEmblemSvg('rebel', '#ffa448');
+    selectedEra === 'old_republic'
+      ? getCanonEmblemSvg('republic', '#ffd268')
+      : selectedEra === 'clone_wars'
+        ? getCanonEmblemSvg('republic', '#78e2ff')
+        : selectedEra === 'sequel'
+          ? getCanonEmblemSvg('rebel', '#88c8ff')
+          : selectedEra === 'yuuzhan_vong'
+            ? getCanonEmblemSvg('rebel', '#78e6b8')
+            : getCanonEmblemSvg('rebel', '#ffa448');
   const empCrest =
-    selectedEra === 'clone_wars'
-      ? getCanonEmblemSvg('cis', '#ff7a58')
-      : getCanonEmblemSvg('empire', '#e8f0fa');
+    selectedEra === 'old_republic'
+      ? getCanonEmblemSvg('empire', '#ff5a4a')
+      : selectedEra === 'clone_wars'
+        ? getCanonEmblemSvg('cis', '#ff7a58')
+        : selectedEra === 'sequel'
+          ? getCanonEmblemSvg('empire', '#ff6262')
+          : selectedEra === 'yuuzhan_vong'
+            ? getCanonEmblemSvg('cis', '#d47aff')
+            : getCanonEmblemSvg('empire', '#e8f0fa');
   saFactionCards.innerHTML = `
     <button class="sbSideCard ${selectedFaction === 'alliance' ? 'active' : ''}" data-faction="alliance" style="--card-accent:#68e0ff">
       <div class="sbSideCrests"><span class="sbSideCrest">${allCrest}</span></div>
@@ -2196,12 +2315,19 @@ const renderSquadronMissions = () => {
     selectedSquadronMission = list[0].id;
   }
   const campSaved = EscapeOrderCampaign.getSavedCheckpoint();
-  squadronCards.innerHTML = list.map((m) => `
+  const savedMedals = loadSavedSquadronMedals();
+  squadronCards.innerHTML = list.map((m) => {
+    const medal = (isRogueMissionId(m.id) ? getRogueMedal(m.id) : null) ?? savedMedals[m.id] ?? null;
+    const medalCol = medal === 'GOLD' ? '#ffd85c' : medal === 'SILVER' ? '#cce4ff' : '#e69c68';
+    const badgeHtml = medal ? `<span class="saMedalBadge" style="color:${medalCol}">${medal}</span>` : '';
+    return `
     <button class="saCard saMissionClean hasThumb ${m.id === selectedSquadronMission ? 'active' : ''}" data-sq-mission="${m.id}" style="--card-accent:${m.accent}">
+      ${badgeHtml}
       <img class="saMissionBg" alt="" />
       <div class="saCardTitle">${m.shortTitle}</div>
     </button>
-  `).join('');
+  `;
+  }).join('');
   squadronCards.querySelectorAll<HTMLButtonElement>('[data-sq-mission]').forEach((b) => {
     const m = list.find((x) => x.id === b.dataset.sqMission)!;
     const imgEl = b.querySelector<HTMLImageElement>('img');
@@ -2263,7 +2389,7 @@ const renderNonnahShips = () => {
         preview: { kind: 'ship', variant: opt.variant },
         title: opt.name,
         sub: `${opt.role} / ${opt.stats}`,
-        focus: pendingRebelMission,
+        focus: isRogueMissionId(pendingRebelMission) ? getRogueMissionSpec(pendingRebelMission).destId : pendingRebelMission,
       };
       updateAssaultPreview();
     });
@@ -3076,6 +3202,7 @@ const syncMenuLabels = () => {
   const inSullust = !!game?.sullust?.active;
   const inCorellia = !!game?.corellia?.active;
   const inKile2 = !!game?.kile2?.active;
+  const inRogue = !!game?.rogue?.active;
   const inJedi = !!game?.jediStarfighter?.active;
   const inRc = !!game?.republicCommando?.active;
   const isStarted = !!game?.started;
@@ -3087,11 +3214,12 @@ const syncMenuLabels = () => {
       (inNonnah && !game?.nonnah.completed && !game?.nonnah.failed) ||
       (inCorellia && !game?.corellia.completed && !game?.corellia.failed) ||
       (inKile2 && !game?.kile2.completed && !game?.kile2.failed) ||
+      (inRogue && !game?.rogue.completed && !game?.rogue.failed) ||
       (inSullust && !game?.sullust.completed && !game?.sullust.failed && !game?.sullust.inHangar) ||
       (inJedi && !game?.jediStarfighter.completed && !game?.jediStarfighter.failed && !game?.jediStarfighter.inHangar);
     btnAssaultSwitchShip.style.display = canSwitch ? 'flex' : 'none';
   }
-  sandboxOnlyEls.forEach((el) => { el.style.display = (inO66 || inCampaign || inAssault || inPodrace || inNonnah || inSullust || inCorellia || inKile2 || inJedi || inRc) ? 'none' : ''; });
+  sandboxOnlyEls.forEach((el) => { el.style.display = (inO66 || inCampaign || inAssault || inPodrace || inNonnah || inSullust || inCorellia || inKile2 || inRogue || inJedi || inRc) ? 'none' : ''; });
 
   const campSaved = EscapeOrderCampaign.getSavedCheckpoint();
   if (btnCampaignContinue && campaignCpLabel) {
@@ -3359,6 +3487,19 @@ const openKile2RespawnPicker = () => {
   assaultShipPicker.style.display = 'flex';
 };
 
+const openRogueRespawnPicker = () => {
+  if (!game) return;
+  respawnShipOpts = NONNAH_REBEL_SHIPS;
+  const currentVar = game.rogue.playerVariant;
+  respawnShipChoice = respawnShipOpts.some((s) => s.variant === currentVar) ? currentVar : 'starfighter';
+  const obj = game.rogue.getObjective();
+  rspSub.textContent = `${obj.planetName} / Rebel Alliance / Stage ${Math.min(obj.stage + 1, obj.totalStages)} of ${obj.totalStages}`;
+  assaultShipPickerOpen = true;
+  game.input.exitLock();
+  renderRespawnPicker();
+  assaultShipPicker.style.display = 'flex';
+};
+
 const openJediRespawnPicker = () => {
   if (!game) return;
   respawnShipOpts = JEDI_RESPAWN_SHIPS;
@@ -3408,6 +3549,10 @@ const confirmRespawnDeploy = () => {
     closeRespawnPicker();
     selectedNonnahShip = respawnShipChoice;
     game.kile2.deployRespawnShip(respawnShipChoice);
+  } else if (game.rogue?.active && game.rogue.awaitingShipSelect) {
+    closeRespawnPicker();
+    selectedNonnahShip = respawnShipChoice;
+    game.rogue.deployRespawnShip(respawnShipChoice);
   } else if (game.jediStarfighter?.active && game.jediStarfighter.awaitingShipSelect) {
     closeRespawnPicker();
     game.jediStarfighter.deployRespawnShip(respawnShipChoice);
@@ -4346,6 +4491,37 @@ async function ensureGame(): Promise<Game | null> {
               ? 'General Crix Madine defector Lambda shuttle was destroyed over Coronet Bay before reaching hyperspace.'
               : 'You escorted General Crix Madine past the Coronet City harbor turbolasers and TIE squadrons, collapsed the jamming blockade, and jumped safely to hyperspace with Rogue Squadron.';
           }
+        } else if (g.rogue?.active) {
+          const obj = g.rogue.getObjective();
+          const rm = getRogueMissionSpec(g.rogue.missionId);
+          missionWon = !obj.failed;
+          if (mcSub) mcSub.textContent = rm.series;
+          if (mcTitle) mcTitle.textContent = obj.failed ? 'Mission Failed' : `${rm.title} Complete`;
+          if (!obj.failed) {
+            const tier: RogueMedalTier = (obj.medal as RogueMedalTier) ?? 'BRONZE';
+            const nextHint =
+              tier === 'GOLD'
+                ? 'Supreme Allied Commander Citation - Highest Medal Earned!'
+                : tier === 'SILVER'
+                  ? `Gold Target: Under ${formatClockMmSs(rm.medalThresholds.goldSec)} | ${rm.medalThresholds.goldKills}+ Kills | 0 Losses`
+                  : `Silver Target: Under ${formatClockMmSs(rm.medalThresholds.silverSec)} | ${rm.medalThresholds.silverKills}+ Kills`;
+            showRogueSquadronMedalCeremony(
+              g.rogue.missionId,
+              tier,
+              [
+                { label: 'Combat Time', value: formatClockMmSs(obj.elapsed) },
+                { label: 'Enemies Down', value: String(obj.kills) },
+                { label: 'Objectives', value: `${obj.objectivesDestroyed}` },
+                { label: 'Craft Losses', value: String(obj.deaths) },
+              ],
+              nextHint,
+            );
+          }
+          if (mcDesc) {
+            mcDesc.textContent = obj.failed
+              ? `Rogue Squadron failed to complete objectives over ${rm.planetName}.`
+              : rm.description;
+          }
         } else if (g.kile2?.active) {
           const obj = g.kile2.getObjective();
           missionWon = !obj.failed;
@@ -4499,6 +4675,9 @@ async function ensureGame(): Promise<Game | null> {
       };
       g.onKile2RespawnReady = () => {
         openKile2RespawnPicker();
+      };
+      g.onRogueRespawnReady = () => {
+        openRogueRespawnPicker();
       };
       g.onSullustRespawnReady = () => {
         openSullustRespawnPicker();
@@ -4739,6 +4918,7 @@ async function ensureGame(): Promise<Game | null> {
               (g.nonnah?.active && g.nonnah.awaitingShipSelect) ||
           (g.corellia?.active && g.corellia.awaitingShipSelect) ||
           (g.kile2?.active && g.kile2.awaitingShipSelect) ||
+          (g.rogue?.active && g.rogue.awaitingShipSelect) ||
               (g.sullust?.active && g.sullust.awaitingShipSelect) ||
               (g.jediStarfighter?.active && g.jediStarfighter.awaitingShipSelect))
           ) {
@@ -4889,6 +5069,18 @@ const launchNonnah = () => {
     );
     return;
   }
+  if (isRogueMissionId(pendingRebelMission)) {
+    const spec = getRogueMissionSpec(pendingRebelMission);
+    void launchWithBattlefrontZoom(
+      spec.destId,
+      (g) => {
+        g.startRogueMission(spec.id, selectedNonnahShip);
+      },
+      spec.title,
+      `${spec.series} / ${spec.planetName} / ${shipMeta?.name ?? 'Rebel Starfighter'}`,
+    );
+    return;
+  }
   if (pendingRebelMission === 'kile2') {
     void launchWithBattlefrontZoom(
       'kile2',
@@ -4963,6 +5155,13 @@ function confirmSquadronMission() {
   } else if (selectedSquadronMission === 'kile2') {
     pendingRebelMission = 'kile2';
     openSquadronBriefing('kile2', false);
+  } else if (isRogueMissionId(selectedSquadronMission)) {
+    pendingRebelMission = selectedSquadronMission;
+    const spec = getRogueMissionSpec(selectedSquadronMission);
+    selectedNonnahShip = NONNAH_REBEL_SHIPS.some((s) => s.variant === spec.defaultShip) ? spec.defaultShip : 'starfighter';
+    renderNonnahShips();
+    syncNonnahChrome();
+    setView('nonnah');
   } else if (selectedSquadronMission === 'sullust') {
     openSquadronBriefing('sullust', false);
   } else if (selectedSquadronMission === 'geonosis_jedi') {
@@ -5164,6 +5363,12 @@ const runAction = (act: string) => {
       gameCanvas.classList.add('activeScene');
       game.setPaused(false);
       game.kile2.requestPlayerShipSwitch();
+    } else if (game && game.rogue?.active) {
+      menuOverlay.style.display = 'none';
+      galaxyFx.syncVisible();
+      gameCanvas.classList.add('activeScene');
+      game.setPaused(false);
+      game.rogue.requestPlayerShipSwitch();
     } else if (game && game.sullust?.active) {
       menuOverlay.style.display = 'none';
       galaxyFx.syncVisible();
@@ -5299,7 +5504,7 @@ const runAction = (act: string) => {
     void launchWithBattlefrontZoom(
       'meridian',
       (g) => {
-        if (g.order66?.active || g.campaign?.active || g.assault?.active || g.nonnah?.active || g.sullust?.active || g.corellia?.active || g.kile2?.active || g.jediStarfighter?.active || g.republicCommando?.active || g.podrace?.active) g.returnToMeridianIsle();
+        if (g.order66?.active || g.campaign?.active || g.assault?.active || g.nonnah?.active || g.sullust?.active || g.corellia?.active || g.kile2?.active || g.rogue?.active || g.jediStarfighter?.active || g.republicCommando?.active || g.podrace?.active) g.returnToMeridianIsle();
       },
       'Meridian Isle',
       'Open World Sandbox',
@@ -5336,7 +5541,7 @@ const runAction = (act: string) => {
         'meridian',
         (g) => {
           if (!g.started) g.started = true;
-          if (g.order66?.active || g.campaign?.active || g.assault?.active || g.nonnah?.active || g.sullust?.active || g.corellia?.active || g.kile2?.active || g.jediStarfighter?.active || g.republicCommando?.active || g.podrace?.active) g.returnToMeridianIsle();
+          if (g.order66?.active || g.campaign?.active || g.assault?.active || g.nonnah?.active || g.sullust?.active || g.corellia?.active || g.kile2?.active || g.rogue?.active || g.jediStarfighter?.active || g.republicCommando?.active || g.podrace?.active) g.returnToMeridianIsle();
           g.teleportTo(zone);
         },
         'Meridian Isle',
@@ -5702,6 +5907,15 @@ mcReplayBtn.addEventListener('click', () => {
       (g) => g.startCorelliaMission(selectedNonnahShip),
       'Defection at Corellia',
       `Rogue Squadron / Coronet Bay / ${shipMeta?.name ?? 'Rebel Starfighter'}`,
+    );
+  } else if (game?.rogue?.active) {
+    const spec = getRogueMissionSpec(game.rogue.missionId);
+    const shipMeta = NONNAH_REBEL_SHIPS.find((s) => s.variant === selectedNonnahShip) ?? NONNAH_REBEL_SHIPS[0];
+    void launchWithBattlefrontZoom(
+      spec.destId,
+      (g) => g.startRogueMission(spec.id, selectedNonnahShip),
+      spec.title,
+      `${spec.series} / ${spec.planetName} / ${shipMeta?.name ?? 'Rebel Starfighter'}`,
     );
   } else if (game?.kile2?.active) {
     const shipMeta = NONNAH_REBEL_SHIPS.find((s) => s.variant === selectedNonnahShip) ?? NONNAH_REBEL_SHIPS[0];

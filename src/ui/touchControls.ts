@@ -111,7 +111,7 @@ const TOUCH_CSS = `
 }
 `;
 
-type MeterId = 'shipBoost' | 'shipAb1' | 'shipAb2' | 'corBoost' | 'hoverBoost';
+type MeterId = 'shipBoost' | 'shipAb1' | 'shipAb2' | 'shipAb3' | 'corBoost' | 'hoverBoost';
 
 interface BtnDef {
   icon: string;
@@ -483,6 +483,8 @@ export class TouchControls {
       }
       const ab2 = sh.getAbilityStatus(2);
       apply('shipAb2', ab2.fillFrac, ab2.active, !ab2.ready && !ab2.active);
+      const ab3 = sh.getAbilityStatus(3);
+      apply('shipAb3', ab3.fillFrac, ab3.active, !ab3.ready && !ab3.active);
     }
   }
 
@@ -498,6 +500,7 @@ export class TouchControls {
     if (this.game.nonnah?.active && this.game.nonnah.isCutsceneActive()) return false;
     if (this.game.corellia?.active && this.game.corellia.isCutsceneActive()) return false;
     if (this.game.kile2?.active && this.game.kile2.isCutsceneActive()) return false;
+    if (this.game.rogue?.active && this.game.rogue.isCutsceneActive()) return false;
     if (this.game.sullust?.active && (this.game.sullust.inHangar || this.game.sullust.isLaunchingFromHangar)) return false;
     if (this.game.jediStarfighter?.active && (this.game.jediStarfighter.inHangar || this.game.jediStarfighter.isLaunchingFromHangar)) return false;
     if (inp.touchControlsMode === 'off') return false;
@@ -673,8 +676,12 @@ export class TouchControls {
       const sh = this.game.activeShip ?? this.game.ship;
       const ab1 = sh.getAbilityStatus(1);
       const ab2 = sh.getAbilityStatus(2);
+      const ab3 = sh.getAbilityStatus(3);
       const ab2Icon = SHIP_ABILITY_ICONS[ab2.id] ?? UI_ICONS.blaster;
-      const main: BtnDef[] = [];
+      const ab3Icon = SHIP_ABILITY_ICONS[ab3.id] ?? UI_ICONS.repair;
+      const main: BtnDef[] = sh.barrelCount >= 2
+        ? [{ icon: UI_ICONS.blaster, aria: `Fire-Link (${sh.fireLinkMode}x)`, cls: 'cyan shipAbil', key: 'KeyU', tap: true }]
+        : [];
       // Dedicated Boost button is always leftmost above the left stick, followed by Blaster and tactical abilities
       const sub: BtnDef[] =
         ab1.id === 'afterburner'
@@ -682,6 +689,7 @@ export class TouchControls {
               { icon: UI_ICONS.boost, aria: ab1.title, cls: 'cyan shipBoost', key: 'ShiftLeft', meter: 'shipBoost' },
               { icon: UI_ICONS.blaster, aria: 'Fire Lasers', cls: 'hot shipBlaster', mouse: 0 },
               { icon: ab2Icon, aria: ab2.title, cls: 'gold shipAbil', key: 'KeyE', tap: true, meter: 'shipAb2' },
+              { icon: ab3Icon, aria: ab3.title, cls: 'cyan shipAbil', key: 'KeyR', tap: true, meter: 'shipAb3' },
             ]
           : [
               { icon: UI_ICONS.boost, aria: 'Sublight Boost', cls: 'cyan shipBoost', key: 'KeyZ', meter: 'shipBoost' },
@@ -695,6 +703,7 @@ export class TouchControls {
                 meter: 'shipAb1',
               },
               { icon: ab2Icon, aria: ab2.title, cls: 'gold shipAbil', key: 'KeyE', tap: true, meter: 'shipAb2' },
+              { icon: ab3Icon, aria: ab3.title, cls: 'cyan shipAbil', key: 'KeyR', tap: true, meter: 'shipAb3' },
             ];
       this.renderButtons(main, sub);
     }

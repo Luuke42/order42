@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { assetUrl } from '../core/assetUrl';
+import { cloneOgModel, hasOgModel, loadOgModel } from '../entities/openGalaxyModels';
 
 /**
  * Shared procedural celestial bodies (zero dynamic lights, pure ShaderMaterial):
@@ -663,4 +665,206 @@ export function createTythonPlanet(radius: number, sunDir: THREE.Vector3, isMobi
   };
   update(0);
   return { group, ashla, bogan, setSunDir, setOpacity, update };
+}
+
+// ============================================================================
+// Open-Galaxy E1-E3 Photorealistic Planetary Bodies, Clouds, Rings & Skyboxes
+// ============================================================================
+
+export type OgPlanetId =
+  | 'coruscant'
+  | 'csilla'
+  | 'desert01'
+  | 'felucia'
+  | 'gaseous01'
+  | 'gaseous02'
+  | 'korriban'
+  | 'mandalore'
+  | 'moon01'
+  | 'narshadda'
+  | 'oceanic01'
+  | 'snow01'
+  | 'terran01'
+  | 'volcanic01';
+
+export type OgSkyboxId =
+  | 'coruscant'
+  | 'desert'
+  | 'gasgiant01'
+  | 'oceaanic'
+  | 'snow'
+  | 'terran'
+  | 'volcanic'
+  | 'sky_clouds01';
+
+const _ogTexLoader = new THREE.TextureLoader();
+const _ogTexCache = new Map<string, THREE.Texture>();
+
+function loadOgPlanetTexture(relPath: string, srgb = true): THREE.Texture {
+  const cached = _ogTexCache.get(relPath);
+  if (cached) return cached;
+  const t = _ogTexLoader.load(assetUrl(relPath), (loaded) => {
+    loaded.needsUpdate = true;
+  });
+  if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = THREE.RepeatWrapping;
+  t.wrapT = THREE.ClampToEdgeWrapping;
+  t.userData.sharedPbrSingleton = true;
+  _ogTexCache.set(relPath, t);
+  return t;
+}
+
+const PLANET_NIGHT_MAPS: Partial<Record<OgPlanetId, { file: string; color: number; intensity: number }>> = {
+  coruscant: { file: 'assets/og/planets/coruscant_lights.jpg', color: 0xffd28a, intensity: 1.55 },
+  csilla: { file: 'assets/og/planets/csilla_lights.jpg', color: 0x9ce2ff, intensity: 1.35 },
+  narshadda: { file: 'assets/og/planets/narshadda_lights.jpg', color: 0xffc864, intensity: 1.50 },
+  volcanic01: { file: 'assets/og/planets/volcanic01_lava.jpg', color: 0xff5a1e, intensity: 1.80 },
+};
+
+export interface TexturedPlanetHandle {
+  group: THREE.Group;
+  surface: THREE.Mesh;
+  clouds: THREE.Mesh | null;
+  update: (time: number) => void;
+}
+
+/**
+ * E1+E2 Open-Galaxy textured planet builder (with night-city / lava emissive map,
+ * rotating cloud shell, additive atmospheric Fresnel rim, and optional planetary ring).
+ */
+export function createTexturedPlanet(opts: {
+  id: OgPlanetId;
+  radius: number;
+  lightDir?: THREE.Vector3;
+  clouds?: 1 | 2 | 3;
+  rings?: boolean;
+  ringColor?: number;
+  atmoColor?: number;
+  isMobile?: boolean;
+}): TexturedPlanetHandle {
+  const { id, radius, rings = false, ringColor = 0xc6b496, atmoColor = 0x56aaff, isMobile = false } = opts;
+  const lightDir = (opts.lightDir ?? new THREE.Vector3(-0.55, 0.35, -0.75)).clone().normalize();
+  const group = new THREE.Group();
+  const segW = isMobile ? 36 : 56;
+  const segH = isMobile ? 24 : 36;
+
+  const diffMap = loadOgPlanetTexture(`assets/og/planets/${id}_diff.jpg`, true);
+  const nightMeta = PLANET_NIGHT_MAPS[id];
+  const emissiveMap = nightMeta ? loadOgPlanetTexture(nightMeta.file, true) : undefined;
+
+  const surfaceMat = new THREE.MeshStandardMaterial({
+    map: diffMap,
+    emissive: nightMeta ? new THREE.Color(nightMeta.color) : new THREE.Color(0x000000),
+    emissiveMap,
+    emissiveIntensity: nightMeta ? nightMeta.intensity : 0,
+    roughness: 0.78,
+    metalness: 0.06,
+    fog: false,
+  });
+  const surface = new THREE.Mesh(new THREE.SphereGeometry(radius, segW, segH), surfaceMat);
+  surface.userData.noShadow = true;
+  group.add(surface);
+
+  let clouds: THREE.Mesh | null = null;
+  if (opts.clouds) {
+    const cloudMap = loadOgPlanetTexture(`assets/og/planets/clouds0${opts.clouds}.png`, true);
+    const cloudMat = new THREE.MeshStandardMaterial({
+      map: cloudMap,
+      transparent: true,
+      opacity: 0.88,
+      depthWrite: false,
+      roughness: 0.9,
+      metalness: 0,
+      fog: false,
+    });
+    clouds = new THREE.Mesh(new THREE.SphereGeometry(radius * 1.016, segW, segH), cloudMat);
+    clouds.userData.noShadow = true;
+    group.add(clouds);
+  }
+
+  // Rayleigh Fresnel atmospheric rim shell
+  const atmoC = new THREE.Color(atmoColor);
+  const atmoMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uSunDir: { value: lightDir },
+      uColor: { value: atmoC },
+    },
+    vertexShader: SPHERE_VERT,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uSunDir;
+      uniform vec3 uColor;
+      varying vec3 vWN;
+      varying vec3 vWP;
+      void main() {
+        vec3 N = normalize(vWN);
+        vec3 V = normalize(cameraPosition - vWP);
+        float rim = pow(1.0 - max(0.0, dot(N, V)), 2.8);
+        float sunSide = smoothstep(-0.22, 0.48, dot(N, normalize(uSunDir)));
+        gl_FragColor = vec4(uColor * rim * (0.35 + 0.95 * sunSide), 1.0);
+        #include <colorspace_fragment>
+      }
+    `,
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    fog: false,
+  });
+  const atmo = new THREE.Mesh(new THREE.SphereGeometry(radius * 1.048, segW, segH), atmoMat);
+  atmo.userData.noShadow = true;
+  group.add(atmo);
+
+  if (rings) {
+    const mountRing = (obj: THREE.Object3D) => {
+      obj.rotation.set(0.32, 0.15, 0.18);
+      obj.traverse((o) => {
+        if ((o as THREE.Mesh).isMesh) o.userData.noShadow = true;
+      });
+      group.add(obj);
+    };
+    if (hasOgModel('planet_rings')) {
+      const cloned = cloneOgModel('planet_rings', radius * 4.2);
+      if (cloned) mountRing(cloned);
+    } else {
+      const ringGeo = new THREE.RingGeometry(radius * 1.32, radius * 2.18, 56, 1).rotateX(-Math.PI * 0.5);
+      const ringMat = new THREE.MeshStandardMaterial({
+        color: ringColor,
+        transparent: true,
+        opacity: 0.72,
+        side: THREE.DoubleSide,
+        roughness: 0.85,
+        depthWrite: false,
+        fog: false,
+      });
+      mountRing(new THREE.Mesh(ringGeo, ringMat));
+      void loadOgModel('planet_rings', isMobile).then((loaded) => {
+        if (!loaded) return;
+        const c = cloneOgModel('planet_rings', radius * 4.2);
+        if (c && group.parent) mountRing(c);
+      });
+    }
+  }
+
+  const update = (time: number): void => {
+    surface.rotation.y = time * 0.006;
+    if (clouds) clouds.rotation.y = time * 0.011;
+  };
+  return { group, surface, clouds, update };
+}
+
+/** E3 Open-Galaxy low-orbit / cloud skydome sphere (zero fog clipping, zero shadow casting). */
+export function createLowOrbitBackdrop(kind: OgSkyboxId, radius = 14000): THREE.Mesh {
+  const path = kind === 'sky_clouds01' ? 'assets/og/skyboxes/sky_clouds01.jpg' : `assets/og/skyboxes/loworbit_${kind}.jpg`;
+  const map = loadOgPlanetTexture(path, true);
+  map.wrapS = THREE.ClampToEdgeWrapping;
+  map.wrapT = THREE.ClampToEdgeWrapping;
+  const mat = new THREE.MeshBasicMaterial({
+    map,
+    side: THREE.BackSide,
+    depthWrite: false,
+    fog: false,
+  });
+  const mesh = new THREE.Mesh(new THREE.SphereGeometry(radius, 36, 24), mat);
+  mesh.userData.noShadow = true;
+  mesh.renderOrder = -20;
+  return mesh;
 }

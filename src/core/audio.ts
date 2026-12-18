@@ -88,6 +88,29 @@ export const OPTIONAL_FOTG_SFX = [
   'pod_engine',
   'astromech_chirp',
   'thermal_detonator',
+  'beep01_toggle',
+  'beep03_weaponchange',
+  'beep06_positive',
+  'beep_alert',
+  'beep_warning',
+  'engine04_snowspeeder',
+  'engine_awing',
+  'engine_largeship',
+  'impact02_unshieldedhit',
+  'impact03_crash',
+  'mid_explosion_01',
+  'mid_explosion_02',
+  'mid_explosion_03',
+  'mid_explosion_04',
+  'proton_explosion1',
+  'proton_explosion2',
+  'r2d2',
+  'r5',
+  'weapon_counter_measure',
+  'weapon_ioncannon',
+  'weapon_plasma',
+  'wings_close',
+  'wings_open',
 ] as const;
 
 export type OptionalFotgSfxKey = (typeof OPTIONAL_FOTG_SFX)[number];
@@ -3356,20 +3379,20 @@ export class Audio {
   spaceExplosion(scale = 1, at?: THREE.Vector3) {
     if (!this.ctx || !this.gate('explosion', 0.035)) return;
     if (scale >= 2.0) {
-      const playedCap = this.playSampleFirst(['exp_heavy', 'exp_capital'], 0.76, 0.95 + Math.random() * 0.08, at, 260);
+      const playedCap = this.playSampleFirst(['proton_explosion1', 'proton_explosion2', 'exp_heavy', 'exp_capital'], 0.76, 0.95 + Math.random() * 0.08, at, 260);
       const playedShock = this.playSample('exp_shockwave', 0.54, 1.0, at, 260);
       if (playedCap || playedShock) return;
     } else if (scale >= 1.35) {
       const vol = 0.62 * Math.min(1.25, scale * 0.72);
-      const keys = Math.random() < 0.65
-        ? ['exp_heavy', 'exp_medium', 'exp_fighter1']
-        : ['exp_medium', 'exp_fighter2', 'exp_fighter1'];
+      const keys = Math.random() < 0.5
+        ? ['mid_explosion_01', 'mid_explosion_02', 'exp_heavy', 'exp_medium']
+        : ['mid_explosion_03', 'mid_explosion_04', 'exp_medium', 'exp_fighter2'];
       if (this.playSampleFirst(keys, vol, 0.96 + Math.random() * 0.08, at, 190)) return;
     } else {
       const vol = 0.56 * Math.min(1.4, Math.max(0.6, scale));
       const keys = Math.random() < 0.55
-        ? ['exp_medium', 'exp_fighter1', 'exp_fighter2']
-        : ['exp_fighter1', 'exp_fighter2', 'exp_medium'];
+        ? ['mid_explosion_01', 'mid_explosion_03', 'exp_medium', 'exp_fighter1']
+        : ['mid_explosion_02', 'mid_explosion_04', 'exp_fighter2', 'exp_medium'];
       if (this.playSampleFirst(keys, vol, 0.96 + Math.random() * 0.08, at, 140)) return;
     }
     const c = this.ctx;
@@ -3716,6 +3739,36 @@ export class Audio {
     this.noise(this.whiteBuf, 2800, 1100, 2.2, 0.24, 0.045, undefined, 'bandpass', 0.001, 0.21, this.crunchCurve);
   }
 
+  sfoilsOpen() {
+    if (!this.ctx || !this.gate('sfoilToggle', 0.35)) return;
+    if (this.playSampleFirst(['wings_open', 'sfoils'], 0.46, 1.0)) return;
+    this.sfoilToggle();
+  }
+
+  sfoilsClose() {
+    if (!this.ctx || !this.gate('sfoilToggle', 0.35)) return;
+    if (this.playSampleFirst(['wings_close', 'sfoils'], 0.46, 1.0)) return;
+    this.sfoilToggle();
+  }
+
+  ionCannonFire(at?: THREE.Vector3) {
+    if (!this.ctx || !this.gate('ionCannon', 0.045)) return;
+    if (this.playSampleFirst(['weapon_ioncannon', 'weapon_plasma'], 0.52, 0.96 + Math.random() * 0.08, at, 70)) return;
+    this.tone('sawtooth', 780, 185, 0.16, 0.22, at, 0.002, 0, this.plasmaCurve);
+    this.tone('sine', 1420, 420, 0.14, 0.18, at, 0.003, 0.02);
+  }
+
+  fireLinkSwitch() {
+    if (!this.ctx || !this.gate('fireLink', 0.12)) return;
+    if (this.playSampleFirst(['beep03_weaponchange', 'beep01_toggle'], 0.38, 1.02)) return;
+    this.tone('triangle', 680, 960, 0.08, 0.10, undefined, 0.002, 0);
+  }
+
+  repairDockChirp() {
+    if (!this.ctx || !this.gate('repairDock', 2.4)) return;
+    this.playSampleFirst(['r2d2', 'r5', 'beep06_positive'], 0.52, 1.0);
+  }
+
   /** Starfighter afterburner boost ignition burst + roaring sub-bass thrust kick. */
   afterburnerStart() {
     if (!this.ctx || !this.gate('afterburnerStart', 0.8)) return;
@@ -3986,7 +4039,8 @@ export class Audio {
   astromechChirp(mood: 'curious' | 'happy' | 'alert' = 'happy') {
     if (!this.ctx || !this.gate('astroChirp', 0.5)) return;
     const moodPitch = mood === 'alert' ? 1.16 : mood === 'curious' ? 1.06 : 0.98;
-    if (this.playSampleFirst(['astromech_chirp'], 0.48, moodPitch)) return;
+    const droidKeys = Math.random() < 0.5 ? ['r2d2', 'r5', 'astromech_chirp'] : ['r5', 'r2d2', 'astromech_chirp'];
+    if (this.playSampleFirst(droidKeys, 0.48, moodPitch)) return;
     const t = this.ctx.currentTime;
     const patterns: Record<typeof mood, Array<[number, number, number, number]>> = {
       curious: [
@@ -4050,6 +4104,7 @@ export class Audio {
   /** Electronic Countermeasures / Stygium Cloak phase-jammer pulse. */
   ecmPulse() {
     if (!this.ctx || !this.gate('ecmPulse', 0.4)) return;
+    if (this.playSampleFirst(['weapon_counter_measure'], 0.48, 1.0)) return;
     if (
       this.playSampleFirst(['shield_hit'], 0.32, 0.72, undefined, 55, {
         filterType: 'bandpass',

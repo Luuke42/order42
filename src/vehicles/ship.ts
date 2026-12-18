@@ -42,6 +42,7 @@ import {
   type ShipAbilityLoadout,
   type ShipAbilitySlotSpec,
 } from './shipAbilities';
+import type { OgPlayableShipVariant } from '../entities/openGalaxyModels';
 
 export interface ShipAbilityHudState {
   id: ShipAbilityId;
@@ -103,7 +104,8 @@ export type ShipVariant =
   | 'cloud_car'
   | 'snowspeeder'
   | 'v19'
-  | 'laat';
+  | 'laat'
+  | OgPlayableShipVariant;
 
 interface ShipSpec {
   name: string;
@@ -404,6 +406,230 @@ export const SHIP_SPECS: Record<ShipVariant, ShipSpec> = {
     maxShields: 156, shieldRegen: 17, maxHull: 195,
     fireCD: 0.104, heatPerShot: 0.042, laserColor: 0x44ff72, laserDmg: 15.0, missileCD: 1.75,
     camDist: 21.5, camHeight: 5.85,
+  },
+  btlb_ywing: {
+    name: 'BTL-B Republic Y-Wing',
+    cruiseMin: 16, cruiseSpan: 126, boostSpeed: 242, agility: 1.06, rollSpeed: 2.75,
+    maxShields: 165, shieldRegen: 19, maxHull: 195,
+    fireCD: 0.095, heatPerShot: 0.042, laserColor: 0x48a8ff, laserDmg: 14.5, missileCD: 2.4,
+    camDist: 16.5, camHeight: 4.1,
+  },
+  t6_shuttle: {
+    name: 'T-6 Jedi Ambassador Shuttle',
+    cruiseMin: 17, cruiseSpan: 132, boostSpeed: 252, agility: 1.12, rollSpeed: 2.95,
+    maxShields: 190, shieldRegen: 22, maxHull: 210,
+    fireCD: 0.10, heatPerShot: 0.038, laserColor: 0x52dcff, laserDmg: 15.2, missileCD: 3.0,
+    camDist: 20.5, camHeight: 5.2,
+  },
+  gauntlet: {
+    name: 'Kom\'rk Gauntlet Fighter',
+    cruiseMin: 18, cruiseSpan: 146, boostSpeed: 274, agility: 1.28, rollSpeed: 3.45,
+    maxShields: 155, shieldRegen: 18, maxHull: 175,
+    fireCD: 0.088, heatPerShot: 0.040, laserColor: 0xff3c38, laserDmg: 14.5, missileCD: 2.4,
+    camDist: 20.0, camHeight: 5.0,
+  },
+  umbaran_fighter: {
+    name: 'Umbaran Starfighter',
+    cruiseMin: 22, cruiseSpan: 168, boostSpeed: 298, agility: 1.72, rollSpeed: 4.25,
+    maxShields: 112, shieldRegen: 16, maxHull: 105,
+    fireCD: 0.072, heatPerShot: 0.034, laserColor: 0x5cf4ff, laserDmg: 12.2, missileCD: 2.8,
+    camDist: 13.0, camHeight: 3.2,
+  },
+  naboo_cruiser: {
+    name: 'Naboo J-Type Diplomatic Cruiser',
+    cruiseMin: 20, cruiseSpan: 158, boostSpeed: 288, agility: 1.18, rollSpeed: 3.1,
+    maxShields: 210, shieldRegen: 25, maxHull: 185,
+    fireCD: 0.095, heatPerShot: 0.038, laserColor: 0x48ff7a, laserDmg: 13.5, missileCD: 3.0,
+    camDist: 22.0, camHeight: 5.4,
+  },
+  nu_shuttle: {
+    name: 'Nu-Class Republic Attack Shuttle',
+    cruiseMin: 15, cruiseSpan: 126, boostSpeed: 235, agility: 1.02, rollSpeed: 2.65,
+    maxShields: 185, shieldRegen: 20, maxHull: 220,
+    fireCD: 0.098, heatPerShot: 0.040, laserColor: 0x48a8ff, laserDmg: 15.8, missileCD: 2.8,
+    camDist: 21.0, camHeight: 5.4,
+  },
+  moldycrow: {
+    name: 'Moldy Crow (HWK-290)',
+    cruiseMin: 18, cruiseSpan: 148, boostSpeed: 278, agility: 1.32, rollSpeed: 3.55,
+    maxShields: 160, shieldRegen: 20, maxHull: 170,
+    fireCD: 0.088, heatPerShot: 0.038, laserColor: 0xff5a38, laserDmg: 14.2, missileCD: 2.6,
+    camDist: 19.5, camHeight: 4.8,
+  },
+  yt2400: {
+    name: 'Outrider (YT-2400 Freighter)',
+    cruiseMin: 18, cruiseSpan: 146, boostSpeed: 274, agility: 1.24, rollSpeed: 3.3,
+    maxShields: 190, shieldRegen: 22, maxHull: 205,
+    fireCD: 0.092, heatPerShot: 0.038, laserColor: 0xff3838, laserDmg: 15.4, missileCD: 2.5,
+    camDist: 21.0, camHeight: 5.2,
+  },
+  xj_wing: {
+    name: 'T-65XJ3 X-Wing Starfighter',
+    cruiseMin: 20, cruiseSpan: 162, boostSpeed: 292, agility: 1.54, rollSpeed: 3.9,
+    maxShields: 142, shieldRegen: 21, maxHull: 140,
+    fireCD: 0.076, heatPerShot: 0.036, laserColor: 0xff3838, laserDmg: 14.2, missileCD: 2.6,
+    camDist: 13.8, camHeight: 3.3,
+  },
+  clawcraft: {
+    name: 'Chiss Nssis-Class Clawcraft',
+    cruiseMin: 22, cruiseSpan: 172, boostSpeed: 306, agility: 1.76, rollSpeed: 4.35,
+    maxShields: 115, shieldRegen: 17, maxHull: 110,
+    fireCD: 0.070, heatPerShot: 0.034, laserColor: 0x38ff5c, laserDmg: 12.6, missileCD: 2.8,
+    camDist: 12.4, camHeight: 3.0,
+  },
+  tie_interceptor_181: {
+    name: '181st Imperial TIE Interceptor',
+    cruiseMin: 23, cruiseSpan: 176, boostSpeed: 312, agility: 1.82, rollSpeed: 4.5,
+    maxShields: 78, shieldRegen: 12, maxHull: 102,
+    fireCD: 0.068, heatPerShot: 0.032, laserColor: 0x38ff5c, laserDmg: 12.0, missileCD: 2.5,
+    camDist: 12.0, camHeight: 2.9,
+  },
+  tie_interceptor_royal: {
+    name: 'Royal Guard TIE Interceptor',
+    cruiseMin: 23, cruiseSpan: 178, boostSpeed: 316, agility: 1.84, rollSpeed: 4.55,
+    maxShields: 118, shieldRegen: 17, maxHull: 115,
+    fireCD: 0.066, heatPerShot: 0.032, laserColor: 0x38ff5c, laserDmg: 12.5, missileCD: 2.6,
+    camDist: 12.2, camHeight: 2.95,
+  },
+  tie_hunter: {
+    name: 'TIE/hu Hunter',
+    cruiseMin: 21, cruiseSpan: 166, boostSpeed: 298, agility: 1.66, rollSpeed: 4.15,
+    maxShields: 128, shieldRegen: 18, maxHull: 124,
+    fireCD: 0.074, heatPerShot: 0.036, laserColor: 0x38ff5c, laserDmg: 13.4, missileCD: 2.4,
+    camDist: 12.8, camHeight: 3.1,
+  },
+  tie_reaper: {
+    name: 'TIE/rp Reaper',
+    cruiseMin: 16, cruiseSpan: 130, boostSpeed: 242, agility: 1.06, rollSpeed: 2.8,
+    maxShields: 180, shieldRegen: 20, maxHull: 210,
+    fireCD: 0.095, heatPerShot: 0.040, laserColor: 0x38ff5c, laserDmg: 15.0, missileCD: 2.8,
+    camDist: 20.5, camHeight: 5.2,
+  },
+  assault_gunboat: {
+    name: 'Alpha-Class Xg-1 Star Wing',
+    cruiseMin: 18, cruiseSpan: 148, boostSpeed: 276, agility: 1.24, rollSpeed: 3.25,
+    maxShields: 175, shieldRegen: 20, maxHull: 190,
+    fireCD: 0.092, heatPerShot: 0.040, laserColor: 0x38ff5c, laserDmg: 15.2, missileCD: 2.2,
+    camDist: 16.0, camHeight: 4.0,
+  },
+  missile_boat: {
+    name: 'Cygnus Missile Boat',
+    cruiseMin: 20, cruiseSpan: 164, boostSpeed: 304, agility: 1.38, rollSpeed: 3.6,
+    maxShields: 168, shieldRegen: 20, maxHull: 185,
+    fireCD: 0.096, heatPerShot: 0.042, laserColor: 0x38ff5c, laserDmg: 13.8, missileCD: 1.85,
+    camDist: 16.2, camHeight: 4.1,
+  },
+  vt49: {
+    name: 'VT-49 Decimator',
+    cruiseMin: 15, cruiseSpan: 124, boostSpeed: 230, agility: 0.96, rollSpeed: 2.55,
+    maxShields: 230, shieldRegen: 23, maxHull: 265,
+    fireCD: 0.105, heatPerShot: 0.042, laserColor: 0x38ff5c, laserDmg: 16.8, missileCD: 2.5,
+    camDist: 22.5, camHeight: 5.8,
+  },
+  skipray: {
+    name: 'GAT-12 Skipray Blastboat',
+    cruiseMin: 17, cruiseSpan: 138, boostSpeed: 260, agility: 1.16, rollSpeed: 3.05,
+    maxShields: 195, shieldRegen: 22, maxHull: 215,
+    fireCD: 0.094, heatPerShot: 0.040, laserColor: 0x38ff5c, laserDmg: 15.6, missileCD: 2.35,
+    camDist: 19.5, camHeight: 4.9,
+  },
+  punishing_one: {
+    name: 'Punishing One (JumpMaster 5000)',
+    cruiseMin: 18, cruiseSpan: 148, boostSpeed: 278, agility: 1.34, rollSpeed: 3.55,
+    maxShields: 172, shieldRegen: 21, maxHull: 185,
+    fireCD: 0.086, heatPerShot: 0.038, laserColor: 0xff4238, laserDmg: 14.5, missileCD: 2.45,
+    camDist: 18.8, camHeight: 4.7,
+  },
+  mist_hunter: {
+    name: 'Mist Hunter (G-1A Starfighter)',
+    cruiseMin: 18, cruiseSpan: 144, boostSpeed: 268, agility: 1.24, rollSpeed: 3.3,
+    maxShields: 175, shieldRegen: 20, maxHull: 195,
+    fireCD: 0.090, heatPerShot: 0.040, laserColor: 0x48ff62, laserDmg: 15.0, missileCD: 2.6,
+    camDist: 18.2, camHeight: 4.6,
+  },
+  aurek: {
+    name: 'Aurek-Class Tactical Strikefighter',
+    cruiseMin: 21, cruiseSpan: 162, boostSpeed: 292, agility: 1.56, rollSpeed: 3.95,
+    maxShields: 130, shieldRegen: 18, maxHull: 125,
+    fireCD: 0.076, heatPerShot: 0.036, laserColor: 0x48d8ff, laserDmg: 13.0, missileCD: 2.4,
+    camDist: 13.4, camHeight: 3.25,
+  },
+  sith_fighter: {
+    name: 'Sith Supremacy Starfighter',
+    cruiseMin: 22, cruiseSpan: 168, boostSpeed: 300, agility: 1.72, rollSpeed: 4.3,
+    maxShields: 95, shieldRegen: 14, maxHull: 105,
+    fireCD: 0.072, heatPerShot: 0.034, laserColor: 0xff3438, laserDmg: 12.2, missileCD: 2.6,
+    camDist: 12.6, camHeight: 3.05,
+  },
+  sith_interceptor: {
+    name: 'Mark VI Sith Interceptor',
+    cruiseMin: 23, cruiseSpan: 174, boostSpeed: 308, agility: 1.78, rollSpeed: 4.45,
+    maxShields: 112, shieldRegen: 16, maxHull: 110,
+    fireCD: 0.068, heatPerShot: 0.033, laserColor: 0xff3438, laserDmg: 12.5, missileCD: 2.6,
+    camDist: 12.4, camHeight: 3.0,
+  },
+  sith_bomber: {
+    name: 'B28 Extinction Sith Bomber',
+    cruiseMin: 16, cruiseSpan: 128, boostSpeed: 242, agility: 1.08, rollSpeed: 2.8,
+    maxShields: 160, shieldRegen: 18, maxHull: 190,
+    fireCD: 0.096, heatPerShot: 0.042, laserColor: 0xff3438, laserDmg: 14.8, missileCD: 2.15,
+    camDist: 16.5, camHeight: 4.2,
+  },
+  ebon_hawk: {
+    name: 'Ebon Hawk (Dynamic Freighter)',
+    cruiseMin: 19, cruiseSpan: 152, boostSpeed: 282, agility: 1.32, rollSpeed: 3.45,
+    maxShields: 200, shieldRegen: 23, maxHull: 215,
+    fireCD: 0.088, heatPerShot: 0.038, laserColor: 0x58e2ff, laserDmg: 15.2, missileCD: 2.5,
+    camDist: 20.5, camHeight: 5.1,
+  },
+  sith_fury: {
+    name: 'Fury-Class Imperial Interceptor',
+    cruiseMin: 18, cruiseSpan: 148, boostSpeed: 274, agility: 1.24, rollSpeed: 3.25,
+    maxShields: 210, shieldRegen: 24, maxHull: 230,
+    fireCD: 0.092, heatPerShot: 0.040, laserColor: 0xff3438, laserDmg: 15.8, missileCD: 2.35,
+    camDist: 22.0, camHeight: 5.5,
+  },
+  fo_tie: {
+    name: 'First Order TIE/fo Fighter',
+    cruiseMin: 21, cruiseSpan: 164, boostSpeed: 294, agility: 1.66, rollSpeed: 4.2,
+    maxShields: 88, shieldRegen: 14, maxHull: 105,
+    fireCD: 0.074, heatPerShot: 0.035, laserColor: 0x44ff5c, laserDmg: 11.8, missileCD: 2.7,
+    camDist: 12.0, camHeight: 2.95,
+  },
+  fo_tie_sf: {
+    name: 'First Order TIE/sf Special Forces',
+    cruiseMin: 20, cruiseSpan: 160, boostSpeed: 290, agility: 1.54, rollSpeed: 3.9,
+    maxShields: 132, shieldRegen: 18, maxHull: 136,
+    fireCD: 0.078, heatPerShot: 0.037, laserColor: 0x44ff5c, laserDmg: 13.6, missileCD: 2.3,
+    camDist: 12.8, camHeight: 3.1,
+  },
+  fo_tie_interceptor: {
+    name: 'First Order TIE/ba Interceptor',
+    cruiseMin: 23, cruiseSpan: 176, boostSpeed: 312, agility: 1.82, rollSpeed: 4.5,
+    maxShields: 108, shieldRegen: 16, maxHull: 112,
+    fireCD: 0.068, heatPerShot: 0.033, laserColor: 0xff3c38, laserDmg: 12.4, missileCD: 2.5,
+    camDist: 12.2, camHeight: 2.95,
+  },
+  fo_tie_bomber: {
+    name: 'First Order TIE Bomber',
+    cruiseMin: 16, cruiseSpan: 126, boostSpeed: 238, agility: 1.06, rollSpeed: 2.8,
+    maxShields: 148, shieldRegen: 17, maxHull: 185,
+    fireCD: 0.098, heatPerShot: 0.042, laserColor: 0x44ff5c, laserDmg: 14.2, missileCD: 2.1,
+    camDist: 15.8, camHeight: 4.0,
+  },
+  vong_coralskipper: {
+    name: 'Yuuzhan Vong Yorik-et Coralskipper',
+    cruiseMin: 21, cruiseSpan: 166, boostSpeed: 298, agility: 1.70, rollSpeed: 4.25,
+    maxShields: 128, shieldRegen: 22, maxHull: 126,
+    fireCD: 0.078, heatPerShot: 0.036, laserColor: 0xff6830, laserDmg: 13.4, missileCD: 2.6,
+    camDist: 12.6, camHeight: 3.05,
+  },
+  vong_gunship: {
+    name: 'Yuuzhan Vong Yorik-Vec Gunship',
+    cruiseMin: 16, cruiseSpan: 132, boostSpeed: 244, agility: 1.12, rollSpeed: 2.95,
+    maxShields: 195, shieldRegen: 24, maxHull: 225,
+    fireCD: 0.094, heatPerShot: 0.040, laserColor: 0xff7838, laserDmg: 15.8, missileCD: 2.4,
+    camDist: 19.5, camHeight: 4.9,
   },
 };
 
@@ -837,10 +1063,15 @@ export class Ship {
   private salvoTarget: LockableTarget | null = null;
   slot1CD = 0;
   slot2CD = 0;
+  slot3CD = 0;
   slot1ActiveT = 0;
   slot2ActiveT = 0;
+  slot3ActiveT = 0;
   private slot1Queued = false;
   private slot2Queued = false;
+  private slot3Queued = false;
+  private pendingPadR1T = 0;
+  fireLinkMode: 1 | 2 | 4 = 1;
   private cloakUnshimmerT = 0;
   private tailMuzzleFlashes: THREE.Group[] = [];
   private tailFlashT: number[] = [];
@@ -1208,10 +1439,15 @@ export class Ship {
   private resetAbilities() {
     this.slot1CD = 0;
     this.slot2CD = 0;
+    this.slot3CD = 0;
     this.slot1ActiveT = 0;
     this.slot2ActiveT = 0;
+    this.slot3ActiveT = 0;
     this.slot1Queued = false;
     this.slot2Queued = false;
+    this.slot3Queued = false;
+    this.pendingPadR1T = 0;
+    this.fireLinkMode = 1;
     this.cloakUnshimmerT = 0;
     this.salvoLeft = 0;
     this.salvoTimer = 0;
@@ -1480,8 +1716,56 @@ export class Ship {
     if (id === 'afterburner') return this.boosting;
     return (
       (this.abilities.slot1.id === id && this.slot1ActiveT > 0) ||
-      (this.abilities.slot2.id === id && this.slot2ActiveT > 0)
+      (this.abilities.slot2.id === id && this.slot2ActiveT > 0) ||
+      (this.abilities.slot3.id === id && this.slot3ActiveT > 0)
     );
+  }
+
+  /** Number of forward laser cannons mounted on this airframe. */
+  get barrelCount(): number {
+    const useFoilMuzzles = this.foilPivots.length > 0 && this.foilPivots.length === this.muzzleFlashes.length;
+    return Math.max(1, useFoilMuzzles ? this.foilPivots.length : this.muzzleOffsets.length);
+  }
+
+  /** Human-readable weapon fire-link mode label (1X, 2X, 4X, or ALL). */
+  getFireLinkLabel(): string {
+    const count = this.barrelCount;
+    if (count < 2 || this.fireLinkMode === 1) return '1X';
+    if (this.fireLinkMode === 2) return '2X';
+    return count >= 4 ? '4X' : 'ALL';
+  }
+
+  /** Cycle weapon fire-link configuration (Single alternating -> Dual linked -> Quad linked). */
+  cycleFireLink(): void {
+    const count = this.barrelCount;
+    if (count < 2) {
+      this.fireLinkMode = 1;
+      return;
+    }
+    if (this.fireLinkMode === 1) this.fireLinkMode = 2;
+    else if (this.fireLinkMode === 2 && count >= 3) this.fireLinkMode = 4;
+    else this.fireLinkMode = 1;
+    const lbl = this.getFireLinkLabel();
+    this.game.hud.toast(`Weapon Fire-Link: ${lbl}`, '#8ce6ff');
+    if (this.occupied) {
+      this.inp.rumble(45, 0.14, 0.10);
+      (this.game.audio as unknown as { fireLinkSwitch?: () => void }).fireLinkSwitch?.();
+    }
+  }
+
+  /** Hangar / Support Carrier repair bay tick: restores hull & shields and recharges ability/ordnance cooldowns. */
+  repairAndResupply(hullRate: number, shieldRate: number, cdAccel: number, dt: number): void {
+    if (this.state === 'destroyed') return;
+    this.hull = Math.min(this.spec.maxHull, this.hull + hullRate * dt);
+    this.shields = Math.min(this.spec.maxShields, this.shields + shieldRate * dt);
+    this.heat = Math.max(0, this.heat - 1.2 * dt);
+    this.overheated = false;
+    this.boost = Math.min(100, this.boost + 42 * dt);
+    this.slot1CD = Math.max(0, this.slot1CD - cdAccel * dt);
+    this.slot2CD = Math.max(0, this.slot2CD - cdAccel * dt);
+    this.slot3CD = Math.max(0, this.slot3CD - cdAccel * dt);
+    this.damagedEngineIdx = -1;
+    this.damageFireSprite.visible = false;
   }
 
   /** True when Stygium Cloak or Electronic Countermeasures is actively hiding this ship from enemy AI tracking. */
@@ -1493,8 +1777,8 @@ export class Ship {
     return slotSpec.cooldownOverride ?? SHIP_ABILITY_DEFS[slotSpec.id].cooldown;
   }
 
-  getAbilityStatus(slotNum: 1 | 2): ShipAbilityHudState {
-    const slotSpec = slotNum === 1 ? this.abilities.slot1 : this.abilities.slot2;
+  getAbilityStatus(slotNum: 1 | 2 | 3): ShipAbilityHudState {
+    const slotSpec = slotNum === 1 ? this.abilities.slot1 : slotNum === 2 ? this.abilities.slot2 : this.abilities.slot3;
     const def = SHIP_ABILITY_DEFS[slotSpec.id];
     if (slotSpec.id === 'afterburner') {
       return {
@@ -1510,8 +1794,8 @@ export class Ship {
         activeSec: 0,
       };
     }
-    const cd = slotNum === 1 ? this.slot1CD : this.slot2CD;
-    const actT = slotNum === 1 ? this.slot1ActiveT : this.slot2ActiveT;
+    const cd = slotNum === 1 ? this.slot1CD : slotNum === 2 ? this.slot2CD : this.slot3CD;
+    const actT = slotNum === 1 ? this.slot1ActiveT : slotNum === 2 ? this.slot2ActiveT : this.slot3ActiveT;
     const maxCd = Math.max(0.1, this.slotMaxCooldown(slotSpec));
     if (actT > 0 && def.duration > 0) {
       return {
@@ -1610,7 +1894,18 @@ export class Ship {
       this.game.research.log('ship_takeoff', {});
     }
 
+    if (this.pendingPadR1T > 0) {
+      this.pendingPadR1T -= dt;
+      if (this.pendingPadR1T <= 0) {
+        this.pendingPadR1T = 0;
+        if (this.state === 'flying') this.slot2Queued = true;
+      }
+    }
+
     if (this.state === 'flying') {
+      if (!spawnGrace && (inp.pressed('KeyU') || inp.padPressed(PAD.L3))) {
+        this.cycleFireLink();
+      }
       if (
         this.abilities.slot1.id !== 'afterburner' &&
         (inp.pressed('ShiftLeft') ||
@@ -1621,8 +1916,19 @@ export class Ship {
       ) {
         this.slot1Queued = true;
       }
-      if (inp.padPressed(PAD.RB) || inp.pressed('KeyE') || inp.pressed('KeyR')) {
+      if (inp.pressed('KeyE')) {
         this.slot2Queued = true;
+      }
+      if (inp.pressed('KeyR') || inp.pressed('Digit3')) {
+        this.slot3Queued = true;
+      }
+      const lbPressed = inp.padPressed(PAD.LB);
+      const rbPressed = inp.padPressed(PAD.RB);
+      if ((lbPressed && rbPressed) || (inp.padDown(PAD.LB) && rbPressed) || (this.pendingPadR1T > 0 && lbPressed)) {
+        this.slot3Queued = true;
+        this.pendingPadR1T = 0;
+      } else if (rbPressed) {
+        this.pendingPadR1T = 0.085;
       }
     }
 
@@ -1685,7 +1991,7 @@ export class Ship {
 
   tryLand(): boolean {
     const assaultHg = this.game.assault?.active ? this.game.assault.getHangarAt(this.pos) : null;
-    if (!assaultHg && (this.game.assault?.active || this.game.nonnah?.active || this.game.sullust?.active || this.game.corellia?.active || this.game.kile2?.active || this.game.jediStarfighter?.active)) {
+    if (!assaultHg && (this.game.assault?.active || this.game.nonnah?.active || this.game.sullust?.active || this.game.corellia?.active || this.game.kile2?.active || this.game.rogue?.active || this.game.jediStarfighter?.active)) {
       this.game.hud.toast(
         this.game.assault?.active && this.game.assault.mapId === 'naboo'
           ? 'Fly inside the Lucrehulk Bow Hangar Ring to land'
@@ -1803,7 +2109,7 @@ export class Ship {
     this.game.research.log('ship_destroyed', {});
     if (this.game.assault?.active) {
       this.game.assault.onPlayerDestroyed(this.isSecondaryPlayer);
-    } else if (this.game.nonnah?.active || this.game.sullust?.active || this.game.corellia?.active || this.game.kile2?.active || this.game.jediStarfighter?.active) {
+    } else if (this.game.nonnah?.active || this.game.sullust?.active || this.game.corellia?.active || this.game.kile2?.active || this.game.rogue?.active || this.game.jediStarfighter?.active) {
       if (this.occupied) this.game.hud.toast(`${this.spec.name} downed - Squadron reinforcement inbound`, '#ffd84f');
     } else if (this.occupied) {
       this.game.hud.toast('Ship destroyed - returning to the Skyport', '#ff6060');
@@ -1827,11 +2133,17 @@ export class Ship {
     } else if (this.slot2CD > 0) {
       this.slot2CD = Math.max(0, this.slot2CD - h);
     }
+    if (this.slot3ActiveT > 0) {
+      this.slot3ActiveT = Math.max(0, this.slot3ActiveT - h);
+    } else if (this.slot3CD > 0) {
+      this.slot3CD = Math.max(0, this.slot3CD - h);
+    }
     if (this.cloakUnshimmerT > 0) {
       this.cloakUnshimmerT = Math.max(0, this.cloakUnshimmerT - h);
       if (this.cloakUnshimmerT <= 0) {
         if (this.abilities.slot1.id === 'stygium_cloak') this.slot1ActiveT = 0;
         if (this.abilities.slot2.id === 'stygium_cloak') this.slot2ActiveT = 0;
+        if (this.abilities.slot3.id === 'stygium_cloak') this.slot3ActiveT = 0;
       }
     }
 
@@ -1864,7 +2176,7 @@ export class Ship {
 
     switch (this.state) {
       case 'destroyed':
-        if (game.assault?.active || game.nonnah?.active || game.sullust?.active || game.corellia?.active || game.kile2?.active || game.jediStarfighter?.active) return;
+        if (game.assault?.active || game.nonnah?.active || game.sullust?.active || game.corellia?.active || game.kile2?.active || game.rogue?.active || game.jediStarfighter?.active) return;
         if (this.stateT > 3) { if (this.occupied) game.forceFoot(); this.resetHome(); }
         return;
       case 'landed':
@@ -1962,6 +2274,8 @@ export class Ship {
       this.zooming = false;
       this.slot1Queued = false;
       this.slot2Queued = false;
+      this.slot3Queued = false;
+      this.pendingPadR1T = 0;
       this.stick.set(0, 0);
       this.rollSmoothed = 0;
       this.roll = 0;
@@ -1974,6 +2288,8 @@ export class Ship {
       this.boosting = false;
       this.zooming = false;
       this.slot1Queued = false;
+      this.slot3Queued = false;
+      this.pendingPadR1T = 0;
       this.stick.set(0, 0);
       this.throttleInput = 0;
       this.roll = 0;
@@ -2252,6 +2568,7 @@ export class Ship {
     if (this.game.sullust?.active) return this.game.sullust.leadPoint(this.pos, this.forward, boltSpd);
     if (this.game.corellia?.active) return this.game.corellia.leadPoint(this.pos, this.forward, boltSpd);
     if (this.game.kile2?.active) return this.game.kile2.leadPoint(this.pos, this.forward, boltSpd);
+    if (this.game.rogue?.active) return this.game.rogue.leadPoint(this.pos, this.forward, boltSpd);
     if (this.game.jediStarfighter?.active) return this.game.jediStarfighter.leadPoint(this.pos, this.forward, boltSpd);
     if (this.game.space?.inSpace) return this.game.space.leadPoint(this.pos, this.forward, boltSpd);
     return this.game.enemies.leadPoint(this.pos, this.forward, boltSpd);
@@ -2309,18 +2626,26 @@ export class Ship {
     const heatSink = this.isAbilityActive('heat_sink');
     const jediFocus = this.isAbilityActive('jedi_focus');
     const cloakedAmbush = this.isAbilityActive('stygium_cloak');
+    const ionActive = this.isAbilityActive('ion_cannon');
     if (cloakedAmbush && this.cloakUnshimmerT <= 0) {
       this.cloakUnshimmerT = 0.38;
     }
 
-    this.fireCD = overcharged
-      ? this.spec.fireCD * 1.18
-      : heatSink
-        ? this.spec.fireCD * 0.76
-        : this.spec.fireCD;
-
     const useFoilMuzzles = this.foilPivots.length > 0 && this.foilPivots.length === this.muzzleFlashes.length;
     const count = Math.max(1, useFoilMuzzles ? this.foilPivots.length : this.muzzleOffsets.length);
+    const linkBarrels = overcharged ? count : Math.min(count, this.fireLinkMode);
+    const cdScale = overcharged
+      ? 1.18
+      : linkBarrels >= 4
+        ? 2.05
+        : linkBarrels === 3
+          ? 1.72
+          : linkBarrels === 2
+            ? 1.42
+            : heatSink
+              ? 0.76
+              : 1.0;
+    this.fireCD = this.spec.fireCD * (heatSink && !overcharged && linkBarrels > 1 ? cdScale * 0.8 : cdScale);
 
     // converge on a point 250 m ahead (wider gimbal auto-tracking cone on touch controls, Nantex Gimbal Overdrive, or Overcharge)
     let aim = this.pos.clone().addScaledVector(this.forward, 250);
@@ -2344,6 +2669,7 @@ export class Ship {
       }
     }
 
+    const boltColor = ionActive ? 0x42dcff : this.spec.laserColor;
     const fireBarrel = (barrelIdx: number, dmgScale: number) => {
       let muzzle: THREE.Vector3;
       const indexedFoil = this.foilPivots.find((fp) => fp.muzzleIdx === barrelIdx && fp.muzzleObj);
@@ -2356,15 +2682,17 @@ export class Ship {
       }
       const dir = aim.clone().sub(muzzle).normalize();
       this.game.bolts.fire(muzzle, dir.multiplyScalar(boltSpd), this.boltTeam, {
-        color: this.spec.laserColor,
-        damage: this.spec.laserDmg * dmgScale * (cloakedAmbush ? 1.60 : 1.0),
+        color: boltColor,
+        damage: this.spec.laserDmg * dmgScale * (cloakedAmbush ? 1.60 : 1.0) * (ionActive ? 1.05 : 1.0),
         life: 1.6,
-        length: overcharged || cloakedAmbush ? 6.4 : 5,
-        width: overcharged || cloakedAmbush ? 2.15 : 1.6,
+        length: overcharged || cloakedAmbush ? 6.4 : ionActive ? 5.8 : 5,
+        width: overcharged || cloakedAmbush || ionActive ? 2.2 : 1.6,
+        isIon: ionActive,
+        ionDisableSec: ionActive ? 4.5 : 0,
       });
       if (this.muzzleFlashT.length > barrelIdx) this.muzzleFlashT[barrelIdx] = 0.06;
       this.cockpitMuzzleFlashT = 0.095;
-      this.game.fx.burst(muzzle, this.spec.laserColor, 3, 4.5, { life: 0.09, gravity: 0, drag: 5 });
+      this.game.fx.burst(muzzle, boltColor, 3, 4.5, { life: 0.09, gravity: 0, drag: 5 });
     };
 
     if (overcharged) {
@@ -2372,25 +2700,53 @@ export class Ship {
       const perBarrelScale = count >= 4 ? 0.56 : count === 3 ? 0.72 : 0.94;
       this.group.updateMatrixWorld(true);
       for (let b = 0; b < count; b++) fireBarrel(b, perBarrelScale);
+    } else if (linkBarrels >= 2) {
+      const perBarrelScale = linkBarrels >= 4 ? 0.78 : linkBarrels === 3 ? 0.84 : 0.90;
+      this.group.updateMatrixWorld(true);
+      for (let b = 0; b < linkBarrels; b++) fireBarrel((this.wing + b) % count, perBarrelScale);
+      this.wing = (this.wing + linkBarrels) % count;
     } else {
       this.wing = (this.wing + 1) % count;
       fireBarrel(this.wing, 1.0);
     }
 
-    if (this.occupied) this.inp.rumble(overcharged ? 55 : 40, overcharged ? 0.20 : 0.13, overcharged ? 0.09 : 0.05);
+    if (this.occupied) this.inp.rumble(overcharged || linkBarrels >= 4 ? 55 : 40, overcharged || linkBarrels >= 4 ? 0.20 : 0.13, overcharged ? 0.09 : 0.05);
 
     if (!overcharged && !heatSink && !jediFocus) {
-      this.heat += this.spec.heatPerShot;
+      const heatMult = linkBarrels >= 4 ? 2.25 : linkBarrels === 3 ? 1.90 : linkBarrels === 2 ? 1.60 : 1.0;
+      this.heat += this.spec.heatPerShot * heatMult;
       if (this.heat >= 1) { this.overheated = true; this.heat = 1; this.game.audio.overheatVent(); this.game.hud.toast('Lasers overheated!', '#ff8040'); }
     }
-    const extA = this.game.audio as unknown as { awingLaser?: () => void; yt1300Laser?: () => void };
-    if ((this.variant === 'yt1300' || this.variant === 'ravenclaw') && extA.yt1300Laser) {
+    const extA = this.game.audio as unknown as { awingLaser?: () => void; yt1300Laser?: () => void; ionCannonFire?: () => void };
+    if (ionActive && extA.ionCannonFire) {
+      extA.ionCannonFire();
+    } else if ((this.variant === 'yt1300' || this.variant === 'ravenclaw' || this.variant === 'yt2400' || this.variant === 'ebon_hawk' || this.variant === 'moldycrow' || this.variant === 'punishing_one' || this.variant === 'mist_hunter') && extA.yt1300Laser) {
       extA.yt1300Laser();
-    } else if (this.variant === 'tie_fighter' || this.variant === 'tie_interceptor' || this.variant === 'tie_bomber' || this.variant === 'tie_phantom' || this.variant === 'tie_defender' || this.variant === 'tie_avenger' || this.variant === 'vulture' || this.variant === 'vulture_tpm' || this.variant === 'tridroid' || this.variant === 'nantex') {
+    } else if (
+      this.variant === 'tie_fighter' || this.variant === 'tie_interceptor' || this.variant === 'tie_bomber' ||
+      this.variant === 'tie_phantom' || this.variant === 'tie_defender' || this.variant === 'tie_avenger' ||
+      this.variant === 'tie_interceptor_181' || this.variant === 'tie_interceptor_royal' || this.variant === 'tie_hunter' ||
+      this.variant === 'fo_tie' || this.variant === 'fo_tie_sf' || this.variant === 'fo_tie_interceptor' || this.variant === 'fo_tie_bomber' ||
+      this.variant === 'clawcraft' || this.variant === 'vulture' || this.variant === 'vulture_tpm' || this.variant === 'tridroid' || this.variant === 'nantex'
+    ) {
       this.game.audio.tieLaser();
-    } else if (this.variant === 'ywing' || this.variant === 'uwing' || this.variant === 'bwing' || this.variant === 'yt1300' || this.variant === 'lambda' || this.variant === 'cis_shuttle' || this.variant === 'hyena' || this.variant === 'arc170' || this.variant === 'firespray' || this.variant === 'laat') {
+    } else if (
+      this.variant === 'ywing' || this.variant === 'btlb_ywing' || this.variant === 'uwing' || this.variant === 'bwing' ||
+      this.variant === 'yt1300' || this.variant === 'lambda' || this.variant === 'cis_shuttle' || this.variant === 'hyena' ||
+      this.variant === 'arc170' || this.variant === 'firespray' || this.variant === 'laat' || this.variant === 'nu_shuttle' ||
+      this.variant === 'tie_reaper' || this.variant === 'assault_gunboat' || this.variant === 'missile_boat' || this.variant === 'vt49' ||
+      this.variant === 'skipray' || this.variant === 'gauntlet' || this.variant === 't6_shuttle' || this.variant === 'naboo_cruiser' ||
+      this.variant === 'sith_bomber' || this.variant === 'sith_fury' || this.variant === 'vong_gunship'
+    ) {
       this.game.audio.heavyLaser();
-    } else if ((this.variant === 'awing' || this.variant === 'vwing' || this.variant === 'v19' || this.variant === 'n1' || this.variant === 'ewing' || this.variant === 'cloud_car' || this.variant === 'delta7' || this.variant === 'delta7b' || this.variant === 'eta2_anakin' || this.variant === 'eta2_obiwan' || this.variant === 'eta2_ahsoka' || this.variant === 'eta2_mace' || this.variant === 'eta2_mustafar' || this.variant === 'eta2_utapau' || this.variant === 'eta2_yoda') && extA.awingLaser) {
+    } else if (
+      (this.variant === 'awing' || this.variant === 'vwing' || this.variant === 'v19' || this.variant === 'n1' ||
+        this.variant === 'ewing' || this.variant === 'cloud_car' || this.variant === 'aurek' || this.variant === 'umbaran_fighter' ||
+        this.variant === 'sith_fighter' || this.variant === 'sith_interceptor' || this.variant === 'vong_coralskipper' ||
+        this.variant === 'delta7' || this.variant === 'delta7b' || this.variant === 'eta2_anakin' || this.variant === 'eta2_obiwan' ||
+        this.variant === 'eta2_ahsoka' || this.variant === 'eta2_mace' || this.variant === 'eta2_mustafar' || this.variant === 'eta2_utapau' || this.variant === 'eta2_yoda') &&
+      extA.awingLaser
+    ) {
       extA.awingLaser();
     } else {
       this.game.audio.xwingLaser();
@@ -2413,6 +2769,9 @@ export class Ship {
     }
     if (this.game.kile2?.active) {
       return this.game.kile2.bestTarget(this.pos, this.forward, 1950, 0.22 + touchBonus);
+    }
+    if (this.game.rogue?.active) {
+      return this.game.rogue.bestTarget(this.pos, this.forward, 1950, 0.22 + touchBonus);
     }
     if (this.game.jediStarfighter?.active) {
       return this.game.jediStarfighter.bestTarget(this.pos, this.forward, 2150, 0.22 + touchBonus);
@@ -2506,9 +2865,11 @@ export class Ship {
 
     if (this.slot2Queued) {
       this.slot2Queued = false;
-      if (!this.boosting) {
-        this.tryActivateSlot(2);
-      }
+      this.tryActivateSlot(2);
+    }
+    if (this.slot3Queued) {
+      this.slot3Queued = false;
+      this.tryActivateSlot(3);
     }
 
     // Staggered Concussion Salvo / LAAT 16-rocket Micro-Missile Pod Swarm queue
@@ -2568,11 +2929,11 @@ export class Ship {
     }
   }
 
-  private tryActivateSlot(slotNum: 1 | 2) {
-    const slotSpec = slotNum === 1 ? this.abilities.slot1 : this.abilities.slot2;
+  private tryActivateSlot(slotNum: 1 | 2 | 3) {
+    const slotSpec = slotNum === 1 ? this.abilities.slot1 : slotNum === 2 ? this.abilities.slot2 : this.abilities.slot3;
     const def = SHIP_ABILITY_DEFS[slotSpec.id];
-    const cd = slotNum === 1 ? this.slot1CD : this.slot2CD;
-    const act = slotNum === 1 ? this.slot1ActiveT : this.slot2ActiveT;
+    const cd = slotNum === 1 ? this.slot1CD : slotNum === 2 ? this.slot2CD : this.slot3CD;
+    const act = slotNum === 1 ? this.slot1ActiveT : slotNum === 2 ? this.slot2ActiveT : this.slot3ActiveT;
     if (cd > 0 || act > 0) return;
 
     const maxCd = this.slotMaxCooldown(slotSpec);
@@ -2580,9 +2941,12 @@ export class Ship {
       if (slotNum === 1) {
         this.slot1ActiveT = duration;
         this.slot1CD = cooldown;
-      } else {
+      } else if (slotNum === 2) {
         this.slot2ActiveT = duration;
         this.slot2CD = cooldown;
+      } else {
+        this.slot3ActiveT = duration;
+        this.slot3CD = cooldown;
       }
     };
 
@@ -2593,6 +2957,7 @@ export class Ship {
       heatSinkVent?: () => void;
       weaponOvercharge?: () => void;
       compositeBeamFire?: () => void;
+      ionCannonFire?: () => void;
       forceLightningArc?: () => void;
       buzzDroidLatch?: (at?: THREE.Vector3) => void;
     };
@@ -2694,6 +3059,18 @@ export class Ship {
           extA.compositeBeamFire?.();
         }
         this.ensureCompositeBeamFx();
+        break;
+      }
+      case 'ion_cannon': {
+        setTimers(def.duration, maxCd);
+        this.heat = 0;
+        this.overheated = false;
+        if (this.occupied) {
+          this.game.input.rumble(175, 0.38, 0.54);
+          this.game.hud.flare('#42dcff', 0.36, 0.5, 0.5, 0.34);
+          (extA.ionCannonFire ?? extA.shieldSurge)?.();
+        }
+        this.triggerAuraRing(0x42dcff);
         break;
       }
       case 'proton_torpedo': {
@@ -2862,6 +3239,8 @@ export class Ship {
       this.game.corellia.visitEnemyShips(evaluate);
     } else if (this.game.kile2?.active) {
       this.game.kile2.visitEnemyShips(evaluate);
+    } else if (this.game.rogue?.active) {
+      this.game.rogue.visitEnemyShips(evaluate);
     } else if (this.game.jediStarfighter?.active) {
       this.game.jediStarfighter.visitEnemyShips(evaluate);
     } else if (this.game.space?.inSpace) {
@@ -3009,6 +3388,7 @@ export class Ship {
     const muzzle = new THREE.Vector3(lateralOffset, -0.55, 2.2).applyQuaternion(this.q).add(this.pos);
     this.game.bolts.fire(muzzle, this.forward.multiplyScalar(this.speed + 150), this.boltTeam, {
       kind: 'missile',
+      ordnanceKind: lateralOffset !== 0 ? 'heavy_torp' : 'torpedo',
       color: 0x48dcff,
       tailColor: 0x62e8ff,
       trailColor: 0x70f0ff,
@@ -3026,6 +3406,7 @@ export class Ship {
     const vel = this.forward.multiplyScalar(this.speed + 165);
     this.game.bolts.fire(muzzle, vel, this.boltTeam, {
       kind: 'missile',
+      ordnanceKind: 'rocket',
       color: 0xff8428,
       tailColor: 0xffaa44,
       trailColor: 0xff9238,
@@ -3411,6 +3792,7 @@ export class Ship {
         this.isAbilityActive('astromech_repair') ||
         this.isAbilityActive('shield_surge') ||
         this.isAbilityActive('ecm_jammer') ||
+        this.isAbilityActive('ion_cannon') ||
         this.isAbilityActive('jedi_focus');
       this.auraRing.visible = hasAura && this.state === 'flying';
       if (this.auraRing.visible) {
@@ -3736,7 +4118,13 @@ export class Ship {
       const want = (this.state === 'landed' || this.state === 'landing' || (autoFoldOnBoost && (this.boosting || holdFoilForHyper))) ? 0 : this.sfoilTarget;
       if (dt > 0 && this.occupied && want !== this.lastWantFoil) {
         this.lastWantFoil = want;
-        (this.game.audio as unknown as { sfoilToggle?: () => void }).sfoilToggle?.();
+        const fAudio = this.game.audio as unknown as {
+          sfoilsOpen?: () => void;
+          sfoilsClose?: () => void;
+          sfoilToggle?: () => void;
+        };
+        if (want > 0.5) (fAudio.sfoilsOpen ?? fAudio.sfoilToggle)?.();
+        else (fAudio.sfoilsClose ?? fAudio.sfoilToggle)?.();
       }
       this.sfoilOpen = dt > 0 ? damp(this.sfoilOpen, want, 5.2, dt) : want;
       this.applyFoils();

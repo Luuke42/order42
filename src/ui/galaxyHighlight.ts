@@ -32,7 +32,14 @@ export type GalaxyFocusId =
   | 'cloud_city'
   | 'naboo'
   | 'lucrehulk_dock'
-  | 'endor_executor';
+  | 'endor_executor'
+  | 'star_forge'
+  | 'korriban_orbit'
+  | 'asteroid_cove'
+  | 'starkiller_base'
+  | 'supremacy_battle'
+  | 'vong_coruscant'
+  | 'vong_worldship';
 
 interface SectorNode {
   id: string;
@@ -278,9 +285,86 @@ const NODES: Record<string, SectorNode> = {
     color: '#66f098',
     planetAsset: 'assets/cards/map_endor_executor.jpg',
   },
+  star_forge: {
+    id: 'star_forge',
+    label: 'LEHON / STAR FORGE',
+    sub: 'OLD REPUBLIC / RAKATA SYSTEM',
+    x: 0.34,
+    y: 0.62,
+    r: 0.15,
+    armAngle: 0.35,
+    color: '#ffb048',
+    planetAsset: 'assets/og/planets/volcanic01_diff.jpg',
+  },
+  korriban_orbit: {
+    id: 'korriban_orbit',
+    label: 'KORRIBAN ORBIT',
+    sub: 'OLD REPUBLIC / HORUSET SYSTEM',
+    x: 0.69,
+    y: 0.22,
+    r: 0.14,
+    armAngle: 0.55,
+    color: '#ff6454',
+    planetAsset: 'assets/og/planets/korriban_diff.jpg',
+  },
+  asteroid_cove: {
+    id: 'asteroid_cove',
+    label: 'ASTEROID COVE',
+    sub: 'GALACTIC CIVIL WAR / HOTH FIELD',
+    x: 0.57,
+    y: 0.79,
+    r: 0.14,
+    armAngle: -0.25,
+    color: '#8cc4ff',
+    planetAsset: 'assets/og/planets/moon01_diff.jpg',
+  },
+  starkiller_base: {
+    id: 'starkiller_base',
+    label: 'STARKILLER BASE',
+    sub: 'SEQUEL / UNKNOWN REGIONS',
+    x: 0.28,
+    y: 0.36,
+    r: 0.15,
+    armAngle: -0.52,
+    color: '#ff7060',
+    planetAsset: 'assets/og/planets/snow01_diff.jpg',
+  },
+  supremacy_battle: {
+    id: 'supremacy_battle',
+    label: 'CRAIT ORBIT / SUPREMACY',
+    sub: 'SEQUEL / MEGA-STAR DESTROYER',
+    x: 0.54,
+    y: 0.85,
+    r: 0.15,
+    armAngle: -0.10,
+    color: '#96c8ff',
+    planetAsset: 'assets/og/planets/gaseous02_diff.jpg',
+  },
+  vong_coruscant: {
+    id: 'vong_coruscant',
+    label: 'CORUSCANT SIEGE',
+    sub: 'YUUZHAN VONG WAR / CORE WORLDS',
+    x: 0.52,
+    y: 0.48,
+    r: 0.15,
+    armAngle: -0.35,
+    color: '#ff9648',
+    planetAsset: 'assets/og/planets/coruscant_diff.jpg',
+  },
+  vong_worldship: {
+    id: 'vong_worldship',
+    label: 'VONG WORLDSHIP',
+    sub: 'YUUZHAN VONG WAR / OUTER RIM',
+    x: 0.81,
+    y: 0.33,
+    r: 0.15,
+    armAngle: 0.72,
+    color: '#d47aff',
+    planetAsset: 'assets/og/planets/felucia_diff.jpg',
+  },
 };
 
-const ASSAULT_IDS = ['coruscant', 'death_star', 'kamino', 'scarif', 'hoth', 'cloud_city', 'geonosis', 'naboo', 'lucrehulk_dock', 'endor_executor'] as const;
+const ASSAULT_IDS = ['coruscant', 'death_star', 'kamino', 'scarif', 'hoth', 'cloud_city', 'geonosis', 'naboo', 'lucrehulk_dock', 'endor_executor', 'star_forge', 'korriban_orbit', 'asteroid_cove', 'starkiller_base', 'supremacy_battle', 'vong_coruscant', 'vong_worldship'] as const;
 
 function hexToRgba(hex: string, alpha: number): string {
   const n = parseInt(hex.replace('#', ''), 16);

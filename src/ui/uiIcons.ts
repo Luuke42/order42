@@ -308,6 +308,10 @@ export const SHIP_ABILITY_ICONS: Record<ShipAbilityId, string> = {
   ),
   // Force-guided Lightning / Ordinance Strike
   force_lightning: UI_ICONS.forceLightning,
+  // SW-4 / Twin Ion Cannon EM discharge ring & bolt
+  ion_cannon: svgWrap(
+    `<circle cx="12" cy="12" r="7.5" stroke-dasharray="4 2.5"/><path d="M13.5 5L8.5 12h4l-2 7 5-7h-4l2-7z"/>`,
+  ),
   // T-47 Harpoon barb trailing a looped tow cable
   tow_cable: svgWrap(
     `<path d="M20 4l-7 7M20 4h-4.6M20 4v4.6"/><path d="M13 11c-3.4 3.4-8.6 1.8-8.6 5.2 0 3.6 8.8 3.6 8.8.4 0-2.6-5-2.6-5 .3 0 2.2 2.8 3.1 5.8 3.1"/>`,
@@ -510,6 +514,18 @@ export function drawCanvasAbilitySymbol(
       ctx.lineTo(cx + r * 0.48, cy - r * 0.08);
       ctx.lineTo(cx - r * 0.05, cy - r * 0.08);
       ctx.closePath();
+      ctx.stroke();
+      break;
+    }
+    case 'ion_cannon': {
+      ctx.beginPath();
+      ctx.arc(cx, cy, r * 0.82, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(cx + r * 0.16, cy - r * 0.56);
+      ctx.lineTo(cx - r * 0.34, cy + r * 0.04);
+      ctx.lineTo(cx + r * 0.08, cy + r * 0.04);
+      ctx.lineTo(cx - r * 0.16, cy + r * 0.56);
       ctx.stroke();
       break;
     }

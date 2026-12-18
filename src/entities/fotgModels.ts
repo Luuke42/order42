@@ -7,6 +7,14 @@ import type { BuiltShipMesh, FoilPivot } from './shipMeshes';
 import { buildStaticHangarCloneGuard } from './cloneTrooper';
 import { withGlbCacheBust } from '../core/assetUrl';
 import { applyPbrSurface, setPbrQualityTier } from '../world/pbrMaterials';
+import {
+  OG_SHIP_GLB_SCALE,
+  OG_SHIP_HIT_RADIUS,
+  buildOgFighterMesh,
+  getOgKeysForMap,
+  isOgShipVariant,
+  preloadOgModels,
+} from './openGalaxyModels';
 
 export type FotgModelKey =
   | 'starfighter'
@@ -3180,10 +3188,10 @@ function paintOuterEta2Flaps(
 }
 
 const ETA2_WING_ROUNDELS: readonly [number, number, number][] = [
-  [0.1596, 0.0819, 0.036],
-  [0.2520, 0.0829, 0.036],
-  [0.5385, 0.4038, 0.036],
-  [0.3994, 0.5083, 0.036],
+  [0.1596, 0.0819, 0.023],
+  [0.2520, 0.0829, 0.023],
+  [0.5385, 0.4038, 0.023],
+  [0.3994, 0.5083, 0.023],
 ];
 
 function isInsideEta2WingEmblem(u: number, v: number): boolean {
@@ -3494,9 +3502,7 @@ function paintRecoloredEta2(
   let aaMask: Float32Array | undefined;
   const isProtected = (u: number, v: number): boolean => {
     if (isWingMap) {
-      if (isInsideEta2WingEmblem(u, v)) return true;
-      // Preserve crisp white Republic tally/kill-mark stripes on inner left wing edge
-      return u < 0.25 && v > 0.25 && v < 0.65;
+      return isInsideEta2WingEmblem(u, v);
     }
     if (u >= 0.618 && u <= 0.768 && v <= 0.612) return true;
     return u >= 0.42 && u <= 0.58 && v >= 0.16 && v <= 0.42;
@@ -3522,16 +3528,23 @@ function paintRecoloredEta2(
       const u = (i % w) / w;
       const v = Math.floor(i / w) / h;
       if (isProtected(u, v)) continue;
+      // Preserve ONLY the crisp white Republic kill-mark tally dashes on the wing panel without protecting maroon paint around them
+      if (isWingMap && u >= 0.045 && u <= 0.098 && v >= 0.320 && v <= 0.585 && sat <= 0.22 && lum >= 0.54) {
+        continue;
+      }
 
       const pm = aaMask[i];
+      const isOrigPaint = sat > 0.15 && r > b * (isYellowSource ? 1.32 : 1.15);
+      const blend = isOrigPaint ? Math.max(pm, 0.92) : pm;
       if (isWingMap) {
-        if (pm > 0.02 || (sat > 0.15 && r > b * 1.15)) {
+        if (blend > 0.02) {
           const pCol = lum > 0.44 ? primaryHi : primary;
-          const kP = Math.min(1.18, Math.max(0.42, lum / 0.38));
+          const kP = Math.min(1.18, Math.max(0.55, lum / 0.36));
           const kS = Math.min(1.14, Math.max(0.54, lum / 0.64));
-          px[j] = Math.min(255, (hullSilver[0] * kS * (1 - pm) + pCol[0] * kP * pm) * 255);
-          px[j + 1] = Math.min(255, (hullSilver[1] * kS * (1 - pm) + pCol[1] * kP * pm) * 255);
-          px[j + 2] = Math.min(255, (hullSilver[2] * kS * (1 - pm) + pCol[2] * kP * pm) * 255);
+          px[j] = Math.min(255, (hullSilver[0] * kS * (1 - blend) + pCol[0] * kP * blend) * 255);
+          px[j + 1] = Math.min(255, (hullSilver[1] * kS * (1 - blend) + pCol[1] * kP * blend) * 255);
+          px[j + 2] = Math.min(255, (hullSilver[2] * kS * (1 - blend) + pCol[2] * kP * blend) * 255);
+          aaMask[i] = blend;
         } else if (lum > 0.46 && sat <= 0.16 && u < 0.75) {
           const k = Math.min(1.15, Math.max(0.52, lum / 0.64));
           px[j] = Math.min(255, hullSilver[0] * k * 255);
@@ -3540,17 +3553,18 @@ function paintRecoloredEta2(
         }
       } else {
         if (u >= 0.768 && v <= 0.642) {
-          const k = Math.min(1.16, Math.max(0.42, lum / 0.38));
+          const k = Math.min(1.16, Math.max(0.55, lum / 0.36));
           px[j] = Math.min(255, primary[0] * k * 255);
           px[j + 1] = Math.min(255, primary[1] * k * 255);
           px[j + 2] = Math.min(255, primary[2] * k * 255);
           aaMask[i] = 1.0;
-        } else if (pm > 0.02 || (sat > 0.15 && r > b * 1.15)) {
-          const kP = Math.min(1.16, Math.max(0.42, lum / 0.38));
+        } else if (blend > 0.02) {
+          const kP = Math.min(1.16, Math.max(0.55, lum / 0.36));
           const kS = Math.min(1.14, Math.max(0.50, lum / 0.54));
-          px[j] = Math.min(255, (hullSilver[0] * kS * (1 - pm) + primary[0] * kP * pm) * 255);
-          px[j + 1] = Math.min(255, (hullSilver[1] * kS * (1 - pm) + primary[1] * kP * pm) * 255);
-          px[j + 2] = Math.min(255, (hullSilver[2] * kS * (1 - pm) + primary[2] * kP * pm) * 255);
+          px[j] = Math.min(255, (hullSilver[0] * kS * (1 - blend) + primary[0] * kP * blend) * 255);
+          px[j + 1] = Math.min(255, (hullSilver[1] * kS * (1 - blend) + primary[1] * kP * blend) * 255);
+          px[j + 2] = Math.min(255, (hullSilver[2] * kS * (1 - blend) + primary[2] * kP * blend) * 255);
+          aaMask[i] = blend;
         } else if (u <= 0.618 && v <= 0.615 && lum > 0.34 && sat <= 0.16) {
           const k = Math.min(1.14, Math.max(0.52, lum / 0.54));
           px[j] = Math.min(255, hullSilver[0] * k * 255);
@@ -3659,7 +3673,7 @@ function paintMustafarEta2(
 
 /**
  * Obi-Wan's Episode III Utapau Blue Eta-2 (matches Venator hangar & ILM studio reference):
- * deep Republic slate-teal blue (#1b455d) over weathered brushed titanium-silver (#b1b9c2) + twin slate-blue S-foil stripes.
+ * rich Republic cobalt-sapphire blue (#18529F / #2670C8) over weathered brushed titanium-silver (#BBC2C9) + twin blue S-foil stripes.
  */
 function paintUtapauEta2(
   root: THREE.Object3D,
@@ -3667,22 +3681,22 @@ function paintUtapauEta2(
   isWingMap: boolean,
   generateSecondaryMaps: boolean,
 ): void {
-  const slateTealBlue: Rgb = [0.106, 0.270, 0.365];
-  const slateTealHi: Rgb = [0.145, 0.345, 0.455];
-  const brushedTitanium: Rgb = [0.695, 0.725, 0.760];
+  const utapauBlue: Rgb = [0.095, 0.320, 0.625];
+  const utapauBlueHi: Rgb = [0.150, 0.440, 0.785];
+  const brushedTitanium: Rgb = [0.735, 0.760, 0.790];
   paintRecoloredEta2(
     root,
     sm,
     isWingMap,
     false,
-    slateTealBlue,
-    slateTealHi,
+    utapauBlue,
+    utapauBlueHi,
     brushedTitanium,
     (z, absY) => {
-      if (z > 0.92 || z < -0.96 || absY > 1.54) return slateTealBlue;
+      if (z > 0.92 || z < -0.96 || absY > 1.54) return utapauBlue;
       const diag = absY - 0.18 * z;
       if (z > -0.92 && z < 0.56 && (Math.abs(diag - 0.62) < 0.075 || Math.abs(diag - 1.04) < 0.075)) {
-        return slateTealBlue;
+        return utapauBlue;
       }
       return brushedTitanium;
     },
@@ -6163,9 +6177,13 @@ export async function preloadFotgForMap(
       if (k in MODEL_FILES) list.push(k);
     }
   }
+  const ogKeys = getOgKeysForMap(mapId);
   if (isMobileDevice || _ultraLowMode) {
     if (list.length > 0) {
       await preloadFotgModels(list, true);
+    }
+    if (ogKeys.length > 0) {
+      await preloadOgModels(ogKeys, true);
     }
     if (mapId === 'geonosis' && !_ultraLowMode) {
       await loadFotgAnimatedModel('atte', true).catch(() => null);
@@ -6175,6 +6193,9 @@ export async function preloadFotgForMap(
   const tasks: Promise<unknown>[] = [];
   if (list.length > 0) {
     tasks.push(preloadFotgModels(list, false));
+  }
+  if (ogKeys.length > 0) {
+    tasks.push(preloadOgModels(ogKeys, false));
   }
   if (mapId === 'geonosis') {
     tasks.push(loadFotgAnimatedModel('atte', false).catch(() => null));
@@ -7289,6 +7310,7 @@ export const CANON_SHIP_GLB_SCALE: Record<ShipVariant, number> = {
   v19: 0.955, // V-19 Torrent: 12.56m GLB -> 12.00m canon open wingspan
   laat: 1.000, // LAAT/i Coruscant Guard Gunship: 17.00m canon length (18.62m wingspan)
   ravenclaw: 1.000, // Raven's Claw Moldy Crow successor: 17.50m packed canon length
+  ...OG_SHIP_GLB_SCALE,
 };
 
 export const CANON_SHIP_HIT_RADIUS: Record<ShipVariant, number> = {
@@ -7332,6 +7354,7 @@ export const CANON_SHIP_HIT_RADIUS: Record<ShipVariant, number> = {
   v19: 6.4,
   laat: 8.8,
   ravenclaw: 8.4,
+  ...OG_SHIP_HIT_RADIUS,
 };
 
 /**
@@ -8871,6 +8894,7 @@ export function buildFotgFighterMesh(
   delta7Color?: Delta7Color,
   preserveSfoils = false,
 ): BuiltShipMesh | null {
+  if (isOgShipVariant(variant)) return buildOgFighterMesh(variant, mobileAiLite);
   if (!(variant in MODEL_FILES)) return null;
   const model =
     (variant === 'firespray' && livery === 'jango' ? cloneFotgModel('firespray_jango') : null) ??

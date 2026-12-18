@@ -1,4 +1,4 @@
-// Pure 7-bit ASCII inline-SVG Aurebesh glyph table + <1s decode animator.
+// Pure 7-bit ASCII inline-SVG Aurebesh glyph table + <1s decode animator + HUD canvas font helper.
 // Zero Unicode symbols (> 0x7F) to comply with AGENTS.md Rule 4.3.
 
 const AUREBESH_PATHS: Record<string, string> = {
@@ -142,4 +142,31 @@ export function animateAurebeshDecode(
     cancelled = true;
     if (rafId) cancelAnimationFrame(rafId);
   };
+}
+
+export const AUREBESH_FONT_FAMILY = "'AurebeshCondensed', 'Aurebesh', monospace";
+export const SW_DISPLAY_FONT_FAMILY = "'StarWarsDisplay', 'Segoe UI', system-ui, sans-serif";
+
+/**
+ * Draw a decorative Aurebesh Star Wars galactic glyph subtitle strip on a 2D HUD canvas.
+ * Always keep primary interactive controls and objectives in readable Latin text alongside this flair.
+ */
+export function drawAurebeshTag(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  sizePx = 9,
+  color = 'rgba(136, 224, 255, 0.55)',
+  alpha = 0.72,
+  align: CanvasTextAlign = 'center',
+): void {
+  if (!text) return;
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.font = `${sizePx}px ${AUREBESH_FONT_FAMILY}`;
+  ctx.fillStyle = color;
+  ctx.textAlign = align;
+  ctx.fillText(text, x, y);
+  ctx.restore();
 }

@@ -1,4 +1,18 @@
 import * as THREE from 'three';
+import { assetUrl } from '../core/assetUrl';
+
+let _sharedLightningTex: THREE.Texture | null = null;
+function getLightningFilamentTex(): THREE.Texture {
+  if (_sharedLightningTex) return _sharedLightningTex;
+  _sharedLightningTex = new THREE.TextureLoader().load(assetUrl('assets/og/fx/lightning.png'), (loaded) => {
+    loaded.colorSpace = THREE.SRGBColorSpace;
+    loaded.wrapS = THREE.RepeatWrapping;
+    loaded.wrapT = THREE.ClampToEdgeWrapping;
+    loaded.needsUpdate = true;
+  });
+  _sharedLightningTex.colorSpace = THREE.SRGBColorSpace;
+  return _sharedLightningTex;
+}
 
 const _dir = new THREE.Vector3();
 const _p1 = new THREE.Vector3();
@@ -52,19 +66,32 @@ export class GlowingBolt {
 
     this.corePos = new Float32Array(vCount * 3);
     this.auraPos = new Float32Array(vCount * 3);
+    const uvs = new Float32Array(vCount * 2);
+    for (let s = 0; s <= segs; s++) {
+      const v = s / Math.max(1, segs);
+      const b = s * 8;
+      uvs[b] = 0; uvs[b + 1] = v;
+      uvs[b + 2] = 1; uvs[b + 3] = v;
+      uvs[b + 4] = 0; uvs[b + 5] = v;
+      uvs[b + 6] = 1; uvs[b + 7] = v;
+    }
 
     this.coreGeo = new THREE.BufferGeometry();
     this.coreGeo.setAttribute('position', new THREE.BufferAttribute(this.corePos, 3));
+    this.coreGeo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
     this.coreGeo.setIndex(new THREE.BufferAttribute(indices, 1));
 
     this.auraGeo = new THREE.BufferGeometry();
     this.auraGeo.setAttribute('position', new THREE.BufferAttribute(this.auraPos, 3));
+    this.auraGeo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
     this.auraGeo.setIndex(new THREE.BufferAttribute(indices, 1));
 
+    const filamentTex = getLightningFilamentTex();
     this.auraMat = new THREE.MeshBasicMaterial({
       color: auraColor,
+      map: filamentTex,
       transparent: true,
-      opacity: 0.62,
+      opacity: 0.70,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,

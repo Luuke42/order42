@@ -214,12 +214,50 @@ function getArchetype(variant: ShipVariant): CrashArchetype {
       return 'droid';
     case 'tie_defender':
     case 'tie_avenger':
+    case 'tie_interceptor_181':
+    case 'tie_interceptor_royal':
+    case 'tie_hunter':
+    case 'fo_tie':
+    case 'fo_tie_sf':
+    case 'fo_tie_interceptor':
+    case 'fo_tie_bomber':
+    case 'clawcraft':
       return 'tie';
+    case 'xj_wing':
+    case 'aurek':
+    case 'gauntlet':
+      return 'snub_sfoil';
+    case 'btlb_ywing':
+    case 'assault_gunboat':
+    case 'missile_boat':
+    case 'sith_bomber':
+      return 'nacelle_bomber';
+    case 'umbaran_fighter':
+    case 'sith_fighter':
+    case 'sith_interceptor':
+    case 'vong_coralskipper':
+      return 'razor_interceptor';
+    case 't6_shuttle':
+    case 'nu_shuttle':
+    case 'tie_reaper':
+    case 'naboo_cruiser':
+      return 'asymmetric_heavy';
     case 'yt1300':
     case 'ravenclaw':
     case 'firespray':
     case 'laat':
+    case 'moldycrow':
+    case 'yt2400':
+    case 'vt49':
+    case 'skipray':
+    case 'punishing_one':
+    case 'mist_hunter':
+    case 'ebon_hawk':
+    case 'sith_fury':
+    case 'vong_gunship':
       return 'heavy_gunship';
+    default:
+      return 'snub_sfoil';
   }
 }
 
@@ -300,6 +338,8 @@ function getEngineFireOffset(variant: ShipVariant, side: number): THREE.Vector3 
       return new THREE.Vector3(s * 1.85, 0.25, -2.55);
     case 'laat':
       return new THREE.Vector3(s * 1.28, 1.85, -7.45);
+    default:
+      return new THREE.Vector3(s * 1.35, 0, -4.4);
   }
 }
 

@@ -25,7 +25,14 @@ export type BattlefrontDestId =
   | 'naboo'
   | 'cloud_city'
   | 'lucrehulk_dock'
-  | 'endor_executor';
+  | 'endor_executor'
+  | 'star_forge'
+  | 'korriban_orbit'
+  | 'asteroid_cove'
+  | 'starkiller_base'
+  | 'supremacy_battle'
+  | 'vong_coruscant'
+  | 'vong_worldship';
 
 interface DestSpec {
   id: BattlefrontDestId;
@@ -65,6 +72,13 @@ const PLANET_REL_PATHS: Record<BattlefrontDestId, string> = {
   naboo: 'assets/maps/naboo.jpg',
   lucrehulk_dock: 'assets/cards/map_lucrehulk_dock.jpg',
   endor_executor: 'assets/cards/map_endor_executor.jpg',
+  star_forge: 'assets/og/planets/volcanic01_diff.jpg',
+  korriban_orbit: 'assets/og/planets/korriban_diff.jpg',
+  asteroid_cove: 'assets/og/planets/moon01_diff.jpg',
+  starkiller_base: 'assets/og/planets/snow01_diff.jpg',
+  supremacy_battle: 'assets/og/planets/gaseous02_diff.jpg',
+  vong_coruscant: 'assets/og/planets/coruscant_diff.jpg',
+  vong_worldship: 'assets/og/planets/felucia_diff.jpg',
 };
 
 export function getGalaxyImageUrl(): string {
@@ -374,6 +388,97 @@ const DESTS: Record<BattlefrontDestId, DestSpec> = {
     py: -0.04,
     accent: '#66f098',
     planetHue: ['#0e2b1d', '#246b42', '#66f098'],
+  },
+  star_forge: {
+    id: 'star_forge',
+    planet: 'LEHON / STAR FORGE',
+    region: 'UNKNOWN REGIONS / RAKATA ARCHIPELAGO',
+    location: 'SOLAR ORBIT / RAKATAN FORGE CORE',
+    coords: 'GRID G-11 / OLD REPUBLIC',
+    gx: 0.34,
+    gy: 0.62,
+    px: 0.04,
+    py: -0.06,
+    accent: '#ffb048',
+    planetHue: ['#2c1206', '#9a3c10', '#ffc05c'],
+  },
+  korriban_orbit: {
+    id: 'korriban_orbit',
+    planet: 'KORRIBAN',
+    region: 'OUTER RIM / HORUSET SYSTEM',
+    location: 'HIGH ORBIT / SITH FLEET BLOCKADE',
+    coords: 'GRID R-05 / OLD REPUBLIC',
+    gx: 0.69,
+    gy: 0.22,
+    px: -0.06,
+    py: 0.05,
+    accent: '#ff6454',
+    planetHue: ['#24090c', '#6e1e1a', '#ff7c52'],
+  },
+  asteroid_cove: {
+    id: 'asteroid_cove',
+    planet: 'ANOAT ASTEROID BELT',
+    region: 'OUTER RIM / HOTH SECTOR',
+    location: 'SMUGGLER COVE / ASTEROID STATION',
+    coords: 'GRID K-18 / GALACTIC CIVIL WAR',
+    gx: 0.57,
+    gy: 0.79,
+    px: 0.08,
+    py: 0.02,
+    accent: '#8cc4ff',
+    planetHue: ['#121d2d', '#314c6e', '#98c8f4'],
+  },
+  starkiller_base: {
+    id: 'starkiller_base',
+    planet: 'STARKILLER BASE',
+    region: 'UNKNOWN REGIONS / ILUM SYSTEM',
+    location: 'THERMAL OSCILLATOR / TRENCH APPROACH',
+    coords: 'GRID G-07 / SEQUEL ERA',
+    gx: 0.28,
+    gy: 0.36,
+    px: -0.08,
+    py: 0.04,
+    accent: '#ff7060',
+    planetHue: ['#101c2d', '#36587c', '#d8f0ff'],
+  },
+  supremacy_battle: {
+    id: 'supremacy_battle',
+    planet: 'CRAIT ORBIT',
+    region: 'OUTER RIM / RESISTANCE LINE',
+    location: 'MEGA-CLASS STAR DREADNOUGHT SUPREMACY',
+    coords: 'GRID N-17 / SEQUEL ERA',
+    gx: 0.54,
+    gy: 0.85,
+    px: 0.06,
+    py: -0.05,
+    accent: '#96c8ff',
+    planetHue: ['#0e1522', '#283c54', '#a4c8f0'],
+  },
+  vong_coruscant: {
+    id: 'vong_coruscant',
+    planet: 'CORUSCANT SIEGE',
+    region: 'CORE WORLDS / YUUZHAN VONG WAR',
+    location: 'ORBITAL DEFENSE LINE / DOVIN BASAL FLEET',
+    coords: 'GRID L-09 / NEW JEDI ORDER',
+    gx: 0.52,
+    gy: 0.48,
+    px: 0.10,
+    py: 0.10,
+    accent: '#ff9648',
+    planetHue: ['#26120c', '#6e2816', '#ff9e4a'],
+  },
+  vong_worldship: {
+    id: 'vong_worldship',
+    planet: 'KOROS STROHNA',
+    region: 'OUTER RIM / EXTRA-GALACTIC CORRIDOR',
+    location: 'VONG WORLDSHIP / BIOLOGICAL HULL',
+    coords: 'GRID S-07 / NEW JEDI ORDER',
+    gx: 0.81,
+    gy: 0.33,
+    px: -0.05,
+    py: -0.06,
+    accent: '#d47aff',
+    planetHue: ['#1e0c2a', '#502068', '#d47aff'],
   },
 };
 

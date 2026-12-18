@@ -11,7 +11,7 @@ import {
   stripSecondaryPbrMapsOnMobile,
 } from './fotgModels';
 import { aimBoneBodyDir, applyBoneBodyEuler } from './autoRig';
-import { applyPbrSurface } from '../world/pbrMaterials';
+import { applyPbrSurface, getPbrMapSet } from '../world/pbrMaterials';
 
 interface MaceWinduSource {
   scene: THREE.Object3D;
@@ -111,6 +111,77 @@ export async function loadMaceWinduSource(isMobile = false): Promise<MaceWinduSo
     })()
       .then(([gltf, cyberArmScene]) => {
         const scene = gltf.scene;
+        const convertClothMat = !lowMem ? getPbrMapSet('jediCloth', 8, 8) : null;
+        const processMaterial = (mat: THREE.Material): THREE.Material => {
+          if (!mat || !(mat as THREE.MeshStandardMaterial).isMeshStandardMaterial) return mat;
+          const std = mat as THREE.MeshStandardMaterial;
+          const isHead = (std.name || '').toLowerCase().includes('head');
+          if (ultraLow) {
+            downscaleTexIfMobile(std.map, 256);
+            downscaleTexIfMobile(std.emissiveMap, 128);
+            stripSecondaryPbrMapsOnMobile(std, true);
+          } else if (lowMem) {
+            downscaleTexIfMobile(std.map, 512);
+            downscaleTexIfMobile(std.normalMap, 256);
+            downscaleTexIfMobile(std.emissiveMap, 256);
+            stripSecondaryPbrMapsOnMobile(std, false);
+          } else {
+            for (const t of [std.map, std.normalMap]) {
+              if (t) {
+                t.anisotropy = 8;
+                t.needsUpdate = true;
+              }
+            }
+          }
+          if (isHead) {
+            // Natural matte skin on Mace's head (never plastic or metallic)
+            std.metalness = 0.0;
+            std.metalnessMap = null;
+            std.roughnessMap = null;
+            std.roughness = 0.76;
+            std.envMapIntensity = 0.28;
+            std.needsUpdate = true;
+            return std;
+          }
+          // Strip metallic factor (0.916 in GLB) and packed metalness map from Jedi robes/tunic
+          std.metalness = 0.0;
+          std.metalnessMap = null;
+          if (convertClothMat) {
+            const clothMat = new THREE.MeshPhysicalMaterial({
+              name: std.name,
+              color: std.color.clone(),
+              map: std.map,
+              normalMap: std.normalMap,
+              normalScale: new THREE.Vector2(1.05, 1.05),
+              aoMap: std.aoMap,
+              aoMapIntensity: std.aoMapIntensity,
+              emissive: std.emissive.clone(),
+              emissiveMap: std.emissiveMap,
+              emissiveIntensity: std.emissiveIntensity,
+              side: std.side,
+              transparent: std.transparent,
+              opacity: std.opacity,
+              alphaTest: std.alphaTest,
+              vertexColors: std.vertexColors,
+              metalness: 0.0,
+              metalnessMap: null,
+              roughness: 0.96,
+              roughnessMap: convertClothMat.roughnessMap,
+              envMapIntensity: 0.22,
+              sheen: 0.52,
+              sheenRoughness: 0.86,
+              sheenColor: new THREE.Color(0xd2c4aa),
+            });
+            std.dispose();
+            return clothMat;
+          }
+          std.roughnessMap = null;
+          std.roughness = 0.93;
+          std.envMapIntensity = 0.22;
+          std.needsUpdate = true;
+          return std;
+        };
+
         scene.traverse((obj) => {
           const sm = obj as THREE.SkinnedMesh;
           if ((obj as THREE.Mesh).isMesh) {
@@ -119,30 +190,10 @@ export async function loadMaceWinduSource(isMobile = false): Promise<MaceWinduSo
             if (sm.isSkinnedMesh) {
               sm.frustumCulled = false;
             }
-            const mats = Array.isArray(sm.material) ? sm.material : [sm.material];
-            for (const mat of mats) {
-              if (mat && (mat as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
-                const std = mat as THREE.MeshStandardMaterial;
-                if (ultraLow) {
-                  downscaleTexIfMobile(std.map, 256);
-                  downscaleTexIfMobile(std.emissiveMap, 128);
-                  stripSecondaryPbrMapsOnMobile(std, true);
-                } else if (lowMem) {
-                  downscaleTexIfMobile(std.map, 512);
-                  downscaleTexIfMobile(std.normalMap, 256);
-                  downscaleTexIfMobile(std.emissiveMap, 256);
-                  stripSecondaryPbrMapsOnMobile(std, false);
-                } else {
-                  for (const t of [std.map, std.normalMap, std.roughnessMap, std.metalnessMap]) {
-                    if (t) {
-                      t.anisotropy = 8;
-                      t.needsUpdate = true;
-                    }
-                  }
-                }
-                std.envMapIntensity = 1.15;
-                std.needsUpdate = true;
-              }
+            if (Array.isArray(sm.material)) {
+              sm.material = sm.material.map(processMaterial);
+            } else if (sm.material) {
+              sm.material = processMaterial(sm.material);
             }
           }
         });

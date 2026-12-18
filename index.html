@@ -12,6 +12,26 @@
     <link id="fav3" rel="apple-touch-icon" href="./icons/icon-512.png" />
     <title>Escape the Order</title>
     <style>
+      @font-face {
+        font-family: 'Aurebesh';
+        src: url('./assets/fonts/aurebesh.otf') format('opentype');
+        font-display: swap;
+      }
+      @font-face {
+        font-family: 'AurebeshBold';
+        src: url('./assets/fonts/aurebesh-bold.otf') format('opentype');
+        font-display: swap;
+      }
+      @font-face {
+        font-family: 'AurebeshCondensed';
+        src: url('./assets/fonts/aurebesh-condensed.otf') format('opentype');
+        font-display: swap;
+      }
+      @font-face {
+        font-family: 'StarWarsDisplay';
+        src: url('./assets/fonts/sw-font.ttf') format('truetype');
+        font-display: swap;
+      }
       :root {
         --galaxy-bg: url('./assets/maps/galaxy.jpg');
         --saber-bg: url('./icons/saber-bg.jpg');
@@ -776,6 +796,52 @@
         gap: 20px;
         max-width: 760px;
         margin: 12px auto;
+      }
+      .sbEraGrid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(168px, 1fr));
+        gap: 14px;
+        max-width: 960px;
+        margin: 10px auto;
+      }
+      .saBonusToggleBtn {
+        appearance: none;
+        padding: 7px 14px;
+        border-radius: 999px;
+        border: 1px solid rgba(132, 212, 255, 0.34);
+        background: rgba(12, 26, 48, 0.78);
+        color: #b8dcff;
+        font-size: 11px;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        font-weight: 700;
+        cursor: pointer;
+        transition: border-color 0.2s, background 0.2s, color 0.2s;
+      }
+      .saBonusToggleBtn.active {
+        border-color: rgba(108, 238, 198, 0.78);
+        background: rgba(18, 62, 68, 0.76);
+        color: #9effe0;
+      }
+      .saBonusTag {
+        font-size: 9px;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        color: #ffd87a;
+        opacity: 0.88;
+      }
+      .saMedalBadge {
+        position: absolute;
+        top: 8px;
+        right: 8px;
+        z-index: 3;
+        padding: 2px 8px;
+        border-radius: 999px;
+        font-size: 9px;
+        font-weight: 800;
+        letter-spacing: 0.1em;
+        background: rgba(8, 14, 24, 0.85);
+        border: 1px solid currentColor;
       }
       .sbSideCard {
         display: flex;
@@ -4047,7 +4113,7 @@
       <div class="menuShell">
         <div class="menuHeader">
           <h1>Escape the Order</h1>
-          <div class="menuMeta" id="versionBadge" title="Open Patch Notes &amp; Test Checklist">v0.24.0w</div>
+          <div class="menuMeta" id="versionBadge" title="Open Patch Notes &amp; Test Checklist">v0.25.0w</div>
         </div>
 
         <div id="updateBanner" style="display:none">
@@ -4135,7 +4201,10 @@
           <div class="saCrumb" id="saCrumb">Select Era</div>
 
           <div class="saStepPane active" data-pane="0">
-            <div class="sbSideBySide" id="saEraCards"></div>
+            <div style="display:flex;justify-content:center;margin-bottom:8px;">
+              <button type="button" id="saBonusEraToggle" class="saBonusToggleBtn active">Bonus Era Packs: ON (Old Republic / Sequel / Yuuzhan Vong)</button>
+            </div>
+            <div class="sbEraGrid" id="saEraCards"></div>
           </div>
           <div class="saStepPane" data-pane="1">
             <div class="sbCarouselWrap">
@@ -4187,7 +4256,7 @@
         <div id="squadronSetup" class="subView">
           <div class="subHeading">Missions</div>
           <div class="missionTabs" id="missionCategoryTabs">
-            <button type="button" class="missionTabBtn active" data-mission-cat="starfighter">Starfighter (5)</button>
+            <button type="button" class="missionTabBtn active" data-mission-cat="starfighter">Starfighter (17)</button>
             <button type="button" class="missionTabBtn" data-mission-cat="on_foot">On Foot (6)</button>
           </div>
           <div class="saCrumb" id="squadronCrumb" style="display:none"></div>
@@ -4453,7 +4522,7 @@
         <div id="changelogView" class="subView">
           <div class="subHeading">Patch Notes &amp; Tests</div>
           <div class="clTopRow">
-            <div class="clBuildMeta" id="changelogBuildVer">Build v0.24.0w</div>
+            <div class="clBuildMeta" id="changelogBuildVer">Build v0.25.0w</div>
             <div class="clCounter" id="changelogTestCounter">0 / 0 tested</div>
           </div>
           <div class="clTabs" id="changelogTabs">
@@ -5007,7 +5076,7 @@
           var f3 = document.getElementById('fav3'); if (f3) f3.href = './public/icons/icon-512.png';
           var s = document.createElement('script');
           s.type = 'module';
-          s.src = './dist/assets/game.js?v=0.24.0';
+          s.src = './dist/assets/game.js?v=0.25.0';
           s.onerror = function () { showErr('Could not load ./dist/assets/game.js'); };
           document.body.appendChild(s);
         };

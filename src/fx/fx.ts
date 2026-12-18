@@ -1,4 +1,21 @@
 import * as THREE from 'three';
+import { assetUrl } from '../core/assetUrl';
+
+export type FlipbookKind = 'explosion' | 'fireball' | 'tie';
+
+interface FlipbookSlot {
+  mesh: THREE.Mesh;
+  mat: THREE.ShaderMaterial;
+  uTime: { value: number };
+  uSize: { value: number };
+  uGrid: { value: THREE.Vector2 };
+  uTotal: { value: number };
+  uAlpha: { value: number };
+  age: number;
+  dur: number;
+  baseSize: number;
+  active: boolean;
+}
 
 interface SmokePuff {
   x: number;
@@ -52,6 +69,10 @@ export class FX {
   private smokeColorAttr: THREE.InstancedBufferAttribute;
   private smokeSpinAttr: THREE.InstancedBufferAttribute;
   readonly smokeMesh: THREE.Mesh;
+  private flipbookPool: FlipbookSlot[] = [];
+  private flipbookNext = 0;
+  private flipbookGeo = new THREE.PlaneGeometry(1, 1);
+  private flipbookTexCache: Partial<Record<FlipbookKind, THREE.Texture>> = {};
 
   constructor(private scene: THREE.Scene) {
     const g = new THREE.BufferGeometry();
@@ -172,6 +193,96 @@ export class FX {
         active: false,
       });
     }
+    this.initFlipbookTextures();
+  }
+
+  private initFlipbookTextures(): void {
+    const loader = new THREE.TextureLoader();
+    const loadSheet = (kind: FlipbookKind, path: string) => {
+      const tex = loader.load(assetUrl(path));
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.wrapS = THREE.ClampToEdgeWrapping;
+      tex.wrapT = THREE.ClampToEdgeWrapping;
+      this.flipbookTexCache[kind] = tex;
+    };
+    loadSheet('explosion', 'assets/og/fx/explosion_5x5.png');
+    loadSheet('fireball', 'assets/og/fx/fireball_8x8.png');
+    loadSheet('tie', 'assets/og/fx/tie_explosion.png');
+  }
+
+  /** Spawn an animated Open-Galaxy flipbook explosion billboard at world position `p`. */
+  spawnFlipbook(p: THREE.Vector3, size = 8, kind: FlipbookKind = 'explosion', dur = 0.62): void {
+    const tex = this.flipbookTexCache[kind] ?? this.flipbookTexCache.explosion;
+    if (!tex) return;
+    let slot: FlipbookSlot | undefined;
+    if (this.flipbookPool.length < 28) {
+      const uTime = { value: 0 };
+      const uSize = { value: size };
+      const uGrid = { value: new THREE.Vector2(kind === 'fireball' ? 8 : 5, kind === 'fireball' ? 8 : 5) };
+      const uTotal = { value: kind === 'fireball' ? 64 : 25 };
+      const uAlpha = { value: 1 };
+      const mat = new THREE.ShaderMaterial({
+        uniforms: {
+          uMap: { value: tex },
+          uTime,
+          uSize,
+          uGrid,
+          uTotal,
+          uAlpha,
+        },
+        vertexShader: `
+          uniform float uSize;
+          varying vec2 vUv;
+          void main() {
+            vUv = uv;
+            vec4 mv = modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+            mv.xy += position.xy * uSize;
+            gl_Position = projectionMatrix * mv;
+          }
+        `,
+        fragmentShader: `
+          uniform sampler2D uMap;
+          uniform float uTime;
+          uniform vec2 uGrid;
+          uniform float uTotal;
+          uniform float uAlpha;
+          varying vec2 vUv;
+          void main() {
+            float idx = floor(clamp(uTime, 0.0, 0.999) * uTotal);
+            float col = mod(idx, uGrid.x);
+            float row = floor(idx / uGrid.x);
+            vec2 cellUv = vec2((col + vUv.x) / uGrid.x, 1.0 - (row + 1.0 - vUv.y) / uGrid.y);
+            vec4 c = texture2D(uMap, cellUv);
+            gl_FragColor = vec4(c.rgb * uAlpha, c.a * uAlpha);
+            #include <tonemapping_fragment>
+            #include <colorspace_fragment>
+          }
+        `,
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(this.flipbookGeo, mat);
+      mesh.frustumCulled = false;
+      this.scene.add(mesh);
+      slot = { mesh, mat, uTime, uSize, uGrid, uTotal, uAlpha, age: 0, dur, baseSize: size, active: false };
+      this.flipbookPool.push(slot);
+    } else {
+      slot = this.flipbookPool.find((x) => !x.active) ?? this.flipbookPool[this.flipbookNext++ % this.flipbookPool.length];
+    }
+    const cols = kind === 'fireball' ? 8 : 5;
+    slot.mat.uniforms.uMap.value = tex;
+    slot.uGrid.value.set(cols, cols);
+    slot.uTotal.value = cols * cols;
+    slot.uTime.value = 0;
+    slot.uAlpha.value = 1;
+    slot.uSize.value = size;
+    slot.baseSize = size;
+    slot.age = 0;
+    slot.dur = dur;
+    slot.active = true;
+    slot.mesh.position.copy(p);
+    slot.mesh.visible = true;
   }
 
   /** Spawn normal-blended expanding dark/grey smoke puffs for battle-damaged engines & hulls. */
@@ -292,6 +403,7 @@ export class FX {
 
   explosion(p: THREE.Vector3, scale = 1) {
     this.flash(p, 0xffb347, 4 * scale, 0.45);
+    this.spawnFlipbook(p, 7.5 * scale, scale >= 2.1 ? 'fireball' : 'explosion', scale >= 2.1 ? 0.78 : 0.58);
     this.burst(p, 0xffa040, 80, 18 * scale, { life: 1.0, gravity: 3, drag: 1.5 });
     this.burst(p, 0x555555, 40, 8 * scale, { life: 1.6, gravity: -1, drag: 1 });
   }
@@ -326,6 +438,20 @@ export class FX {
       if (a >= 1) { f.m.visible = false; this.flashPool.push(f.m); this.flashes.splice(k, 1); continue; }
       f.m.scale.setScalar(f.size * (0.4 + a * 0.8));
       (f.m.material as THREE.MeshBasicMaterial).opacity = 1 - a;
+    }
+    for (let k = 0; k < this.flipbookPool.length; k++) {
+      const fb = this.flipbookPool[k];
+      if (!fb.active) continue;
+      fb.age += dt;
+      const frac = fb.age / Math.max(0.05, fb.dur);
+      if (frac >= 1) {
+        fb.active = false;
+        fb.mesh.visible = false;
+        continue;
+      }
+      fb.uTime.value = frac;
+      fb.uSize.value = fb.baseSize * (0.85 + frac * 0.42);
+      fb.uAlpha.value = frac > 0.75 ? 1 - (frac - 0.75) / 0.25 : 1;
     }
     if (this.activeSmokeCount > 0) {
       const drag = Math.exp(-1.6 * dt);

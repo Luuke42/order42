@@ -580,7 +580,7 @@ const TYTHON_RIVER_SEGMENTS: readonly RiverSegPrecomp[] = (() => {
 })();
 
 // 5 Expansive Continents across the 5.2 km sphere (unit centers + angular radii in radians)
-const CONTINENT_CENTERS: readonly { dir: THREE.Vector3; innerRad: number; outerRad: number; elevBoost: number }[] = [
+const CONTINENT_CENTERS: readonly { dir: THREE.Vector3; innerRad: number; outerRad: number; elevBoost: number; minDot: number }[] = [
   // 1. Northern Sanctuary Continent (covers North Pole, Home, Base, First Temple, Seeing Stone, Podrace, AT-AT, Whills)
   { dir: latLonToDir(64, -18), innerRad: 0.42, outerRad: 0.96, elevBoost: 24 },
   // 2. Eastern Volcanic & Sith Highlands (Sith Temple, Mining Settlement, Eastern Spaceport, Stone Circle)
@@ -591,7 +591,7 @@ const CONTINENT_CENTERS: readonly { dir: THREE.Vector3; innerRad: number; outerR
   { dir: latLonToDir(-20, 40), innerRad: 0.28, outerRad: 0.68, elevBoost: 20 },
   // 5. Far-Side Obsidian & Monolith Polar Continent (Act IV Monolith, Far-Side Spaceport)
   { dir: latLonToDir(-42, 172), innerRad: 0.34, outerRad: 0.78, elevBoost: 34 },
-];
+].map((c) => ({ ...c, minDot: Math.cos(Math.min(Math.PI, c.outerRad + 0.24)) }));
 
 // 3.8 km Closed Spherical Podrace Canyon Circuit around lat +50, lon +10 (16 control points)
 export const TYTHON_PODRACE_SPHERE_DIRS: readonly THREE.Vector3[] = (() => {
@@ -844,6 +844,7 @@ export function tythonSphereElev(dir: THREE.Vector3): number {
   for (let i = 0; i < CONTINENT_CENTERS.length; i++) {
     const c = CONTINENT_CENTERS[i];
     const dot = clamp(nx * c.dir.x + ny * c.dir.y + nz * c.dir.z, -1, 1);
+    if (dot < c.minDot) continue;
     const ang = Math.acos(dot) + coastWarp;
     if (ang < c.outerRad) {
       const m = 1 - smoothstep(c.innerRad, c.outerRad, ang);

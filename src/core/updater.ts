@@ -13,7 +13,7 @@ declare const __EO42_PC_BUILD__: boolean | undefined;
 export const APP_VERSION =
   typeof __APP_BUILD_VERSION__ === 'string' && __APP_BUILD_VERSION__.length > 0
     ? __APP_BUILD_VERSION__
-    : '0.24.0';
+    : '0.25.0';
 
 /** Platform ID suffix appended to unified version displays: p = PC, a = Android, w = Web. */
 export type PlatformVersionId = 'p' | 'a' | 'w';

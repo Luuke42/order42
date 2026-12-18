@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { assetUrl } from '../core/assetUrl';
 import {
   getTerrainNormalUniform,
   getTerrainPhotoUniform,
@@ -318,8 +319,8 @@ export function upgradeTythonTerrainMaterial(
           vec3 snowT = vec3(0.86, 0.89, 0.93) * (0.88 + 0.12 * macroB);`
       : `float fw = length(fwidth(P));
           float aaFade = 1.0 - smoothstep(0.22, 1.85, fw);
-          float nearMix = (1.0 - smoothstep(42.0, 260.0, vTyDist)) * aaFade;
-          tyBumpNear = (1.0 - smoothstep(18.0, 145.0, vTyDist)) * aaFade;
+          float nearMix = (1.0 - smoothstep(30.0, 170.0, vTyDist)) * aaFade;
+          tyBumpNear = (1.0 - smoothstep(16.0, 95.0, vTyDist)) * aaFade;
 
           float macroA = tyNoise3D(P * 0.014 + vec3(4.2, -1.5, -2.7));
           float macroB = tyNoise3D(P * 0.052 - vec3(7.1, 2.3, 3.4));
@@ -355,16 +356,16 @@ export function upgradeTythonTerrainMaterial(
           float wBaseMeadow = max(0.0, 1.0 - wCliff) * (1.0 - shoreFactor) * (1.0 - tyPlazaW) * (1.0 - tySnowW);
 
           // Sample ONLY active biome photogrammetry textures per fragment (6..12 fetches vs 33 unconditional!)
-          vec3 meadowT = (wBaseMeadow > 0.01 || (wCliff > 0.01 && h > 6.0))
+          vec3 meadowT = (wBaseMeadow > 0.035 || (wCliff > 0.035 && h > 6.0))
             ? tyTriAntiTile(uTexMeadow, P, bw, 0.135, 0.026, nearMix)
             : vec3(0.28, 0.32, 0.22);
-          vec3 forestT = wForest > 0.01 ? tyTriAntiTile(uTexForest, P, bw, 0.145, 0.028, nearMix) : meadowT;
-          vec3 graniteT = (wCliff + wOutcrop + tyPlazaW + shoreFactor) > 0.01
+          vec3 forestT = wForest > 0.035 ? tyTriAntiTile(uTexForest, P, bw, 0.145, 0.028, nearMix) : meadowT;
+          vec3 graniteT = (wCliff + wOutcrop + tyPlazaW + shoreFactor) > 0.035
             ? tyTriAntiTile(uTexGranite, P, bw, 0.095, 0.020, nearMix)
             : vec3(0.45);
-          vec3 sandT = shoreFactor > 0.01 ? tyTriAntiTile(uTexSand, P, bw, 0.165, 0.032, nearMix) : graniteT;
-          vec3 stoneT = tyPlazaW > 0.01 ? tyTriAntiTile(uTexStone, P, bw, 0.125, 0.026, nearMix) : graniteT;
-          vec3 snowT = tySnowW > 0.01 ? tyTri(uTexSnow, P, bw, 0.044) : vec3(0.88);`;
+          vec3 sandT = shoreFactor > 0.035 ? tyTriAntiTile(uTexSand, P, bw, 0.165, 0.032, nearMix) : graniteT;
+          vec3 stoneT = tyPlazaW > 0.035 ? tyTriAntiTile(uTexStone, P, bw, 0.125, 0.026, nearMix) : graniteT;
+          vec3 snowT = tySnowW > 0.035 ? tyTri(uTexSnow, P, bw, 0.044) : vec3(0.88);`;
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
@@ -483,16 +484,24 @@ export function upgradeTythonTerrainMaterial(
           ${
             isMobile
               ? ''
-              : `if (tyBumpNear > 0.01) {
-            vec2 mnXZ = texture2D(uTexMeadowN, P.xz * 0.135).xy * 2.0 - 1.0;
-            vec2 gnZY = texture2D(uTexGraniteN, P.zy * 0.095).xy * 2.0 - 1.0;
-            vec2 gnXZ = texture2D(uTexGraniteN, P.xz * 0.095).xy * 2.0 - 1.0;
-            vec2 gnXY = texture2D(uTexGraniteN, P.xy * 0.095).xy * 2.0 - 1.0;
-            vec3 mNormW = vec3(mnXZ.x, 0.0, mnXZ.y) * bw.y;
-            vec3 gNormW = vec3(0.0, gnZY.y, gnZY.x) * bw.x + vec3(gnXZ.x, 0.0, gnXZ.y) * bw.y + vec3(gnXY.x, gnXY.y, 0.0) * bw.z;
+              : `if (tyBumpNear > 0.02) {
+            vec3 mNormW = vec3(0.0);
+            float rm = 0.90;
+            if (tyRockW < 0.96) {
+              vec2 mnXZ = texture2D(uTexMeadowN, P.xz * 0.135).xy * 2.0 - 1.0;
+              mNormW = vec3(mnXZ.x, 0.0, mnXZ.y) * bw.y;
+              rm = texture2D(uTexMeadowR, P.xz * 0.135).g;
+            }
+            vec3 gNormW = vec3(0.0);
+            float rg = 0.78;
+            if (tyRockW > 0.04) {
+              vec2 gnZY = texture2D(uTexGraniteN, P.zy * 0.095).xy * 2.0 - 1.0;
+              vec2 gnXZ = texture2D(uTexGraniteN, P.xz * 0.095).xy * 2.0 - 1.0;
+              vec2 gnXY = texture2D(uTexGraniteN, P.xy * 0.095).xy * 2.0 - 1.0;
+              gNormW = vec3(0.0, gnZY.y, gnZY.x) * bw.x + vec3(gnXZ.x, 0.0, gnXZ.y) * bw.y + vec3(gnXY.x, gnXY.y, 0.0) * bw.z;
+              rg = texture2D(uTexGraniteR, P.xz * 0.095).g * bw.y + texture2D(uTexGraniteR, P.zy * 0.095).g * bw.x + texture2D(uTexGraniteR, P.xy * 0.095).g * bw.z;
+            }
             tyPhotoNormW = mix(mNormW, gNormW, tyRockW) * (1.0 - tySnowW * 0.7);
-            float rm = texture2D(uTexMeadowR, P.xz * 0.135).g;
-            float rg = texture2D(uTexGraniteR, P.xz * 0.095).g * bw.y + texture2D(uTexGraniteR, P.zy * 0.095).g * bw.x + texture2D(uTexGraniteR, P.xy * 0.095).g * bw.z;
             tyPhotoRough = clamp(mix(rm, rg, tyRockW), 0.32, 0.96);
           }`
           }
@@ -526,7 +535,7 @@ export function upgradeTythonTerrainMaterial(
         #include <opaque_fragment>`,
       );
   };
-  mat.customProgramCacheKey = () => (isMobile ? 'tython-terrain-sphere-triplanar-mob-v3' : 'tython-terrain-sphere-triplanar-pbr-v9');
+  mat.customProgramCacheKey = () => (isMobile ? 'tython-terrain-sphere-triplanar-mob-v3' : 'tython-terrain-sphere-triplanar-pbr-v10');
   mat.needsUpdate = true;
   protectCustomShaderMaterial(mat);
 }
@@ -1896,7 +1905,7 @@ function applyCanopySway(mat: THREE.MeshStandardMaterial, shared: TythonSharedUn
         #endif
         vec3 tyTreeWorld = (modelMatrix * vec4(tyO, 1.0)).xyz;
         float tyTreeDist = length(tyTreeWorld - uCam);
-        float tyTreeFade = (1.0 - smoothstep(1050.0, 1550.0, tyTreeDist)) * (1.0 - smoothstep(0.55, 0.65, uSpaceBlend));
+        float tyTreeFade = (1.0 - smoothstep(780.0, 1180.0, tyTreeDist)) * (1.0 - smoothstep(0.55, 0.65, uSpaceBlend));
         transformed *= tyTreeFade;
         ${
           strength > 0
@@ -1960,7 +1969,7 @@ export function buildTythonTrees(
   const coniferTex = makeConiferBoughTexture(rnd, isMobile);
 
   const barkMat = new THREE.MeshStandardMaterial({ map: barkTex, vertexColors: true, roughness: 0.94, metalness: 0.0 });
-  applyCanopySway(barkMat, shared, 0, 'tython-bark-cull-v3');
+  applyCanopySway(barkMat, shared, 0, 'tython-bark-cull-v4');
   const leafMat = new THREE.MeshStandardMaterial({
     map: broadleafTex,
     alphaTest: 0.46,
@@ -1969,7 +1978,7 @@ export function buildTythonTrees(
     metalness: 0.0,
     side: THREE.DoubleSide,
   });
-  applyCanopySway(leafMat, shared, 0.048, 'tython-canopy-sway-v3');
+  applyCanopySway(leafMat, shared, 0.048, 'tython-canopy-sway-v4');
   const coniferLeafMat = new THREE.MeshStandardMaterial({
     map: coniferTex,
     alphaTest: 0.46,
@@ -1978,7 +1987,7 @@ export function buildTythonTrees(
     metalness: 0.0,
     side: THREE.DoubleSide,
   });
-  applyCanopySway(coniferLeafMat, shared, 0.032, 'tython-conifer-sway-v3');
+  applyCanopySway(coniferLeafMat, shared, 0.032, 'tython-conifer-sway-v4');
   const leafDepthMat = !isMobile ? makeTreeDepthMaterial(broadleafTex, shared, 'tython-canopy-depth-v1') : null;
   const coniferDepthMat = !isMobile ? makeTreeDepthMaterial(coniferTex, shared, 'tython-conifer-depth-v1') : null;
 
@@ -2004,6 +2013,9 @@ export function buildTythonTrees(
   ];
 
   const out: THREE.Object3D[] = [];
+  const cx = TYTHON_SPHERE_CENTER.x;
+  const cy = TYTHON_SPHERE_CENTER.y;
+  const cz = TYTHON_SPHERE_CENTER.z;
   const make = (
     geo: THREE.BufferGeometry,
     mat: THREE.Material,
@@ -2013,20 +2025,32 @@ export function buildTythonTrees(
     depthMat?: THREE.Material | null,
   ) => {
     if (idx.length === 0) return;
-    const m = new THREE.InstancedMesh(geo, mat, idx.length);
+    // Partition into 8 spatial octants around Tython center so frustum culling skips far-side trees & shadows
+    const buckets: number[][] = [[], [], [], [], [], [], [], []];
     for (let k = 0; k < idx.length; k++) {
-      m.setMatrixAt(k, transforms[idx[k]]);
-      if (palette) m.setColorAt(k, palette[Math.floor(rnd() * palette.length)]);
+      const i = idx[k];
+      const e = transforms[i].elements;
+      const oct = (e[12] >= cx ? 1 : 0) | (e[13] >= cy ? 2 : 0) | (e[14] >= cz ? 4 : 0);
+      buckets[oct].push(i);
     }
-    m.instanceMatrix.needsUpdate = true;
-    if (m.instanceColor) m.instanceColor.needsUpdate = true;
-    m.castShadow = shadow && !isMobile;
-    if (shadow && !isMobile && depthMat) {
-      m.customDepthMaterial = depthMat;
+    for (let oct = 0; oct < 8; oct++) {
+      const b = buckets[oct];
+      if (b.length === 0) continue;
+      const m = new THREE.InstancedMesh(geo, mat, b.length);
+      for (let k = 0; k < b.length; k++) {
+        m.setMatrixAt(k, transforms[b[k]]);
+        if (palette) m.setColorAt(k, palette[Math.floor(rnd() * palette.length)]);
+      }
+      m.instanceMatrix.needsUpdate = true;
+      if (m.instanceColor) m.instanceColor.needsUpdate = true;
+      m.castShadow = shadow && !isMobile;
+      if (shadow && !isMobile && depthMat) {
+        m.customDepthMaterial = depthMat;
+      }
+      m.receiveShadow = true;
+      m.computeBoundingSphere();
+      out.push(m);
     }
-    m.receiveShadow = true;
-    m.computeBoundingSphere();
-    out.push(m);
   };
   make(broad.bark, barkMat, broadIdx, false);
   make(broad.leaves, leafMat, broadIdx, true, broadPalette, leafDepthMat);
@@ -2041,8 +2065,8 @@ export function buildTythonScrubBushes(
   shared: TythonSharedUniforms,
   isMobile: boolean,
   rnd: () => number,
-): THREE.InstancedMesh | null {
-  if (transforms.length === 0) return null;
+): THREE.Object3D[] {
+  if (transforms.length === 0) return [];
   const tex = makeScrubBushTexture(rnd, isMobile);
   const pos: number[] = [];
   const col: number[] = [];
@@ -2075,8 +2099,10 @@ export function buildTythonScrubBushes(
   });
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = shared.uTime;
+    shader.uniforms.uCam = shared.uCam;
+    shader.uniforms.uSpaceBlend = shared.uSpaceBlend;
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\nuniform float uTime;`)
+      .replace('#include <common>', `#include <common>\nuniform float uTime;\nuniform vec3 uCam;\nuniform float uSpaceBlend;`)
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
@@ -2085,13 +2111,18 @@ export function buildTythonScrubBushes(
         #else
           vec3 sbO = vec3(0.0);
         #endif
-        float sbH = max(transformed.y, 0.0);
-        float sbW = sin(uTime * 1.55 + sbO.x * 0.14 + sbO.z * 0.11) * 0.08 * sbH * sbH;
-        transformed.x += sbW;
-        transformed.z += sbW * 0.55;`,
+        vec3 sbWorld = (modelMatrix * vec4(sbO, 1.0)).xyz;
+        float sbFade = (1.0 - smoothstep(190.0, 270.0, length(sbWorld - uCam))) * (1.0 - smoothstep(0.55, 0.65, uSpaceBlend));
+        transformed *= sbFade;
+        if (sbFade > 0.01) {
+          float sbH = max(transformed.y, 0.0);
+          float sbW = sin(uTime * 1.55 + sbO.x * 0.14 + sbO.z * 0.11) * 0.08 * sbH * sbH * sbFade;
+          transformed.x += sbW;
+          transformed.z += sbW * 0.55;
+        }`,
       );
   };
-  mat.customProgramCacheKey = () => 'tython-scrub-bush-v1';
+  mat.customProgramCacheKey = () => 'tython-scrub-bush-v2';
   protectCustomShaderMaterial(mat);
 
   const palette = [
@@ -2100,17 +2131,32 @@ export function buildTythonScrubBushes(
     new THREE.Color(0.96, 0.88, 0.72),
     new THREE.Color(0.76, 0.80, 0.70),
   ];
-  const mesh = new THREE.InstancedMesh(geo, mat, transforms.length);
+  const out: THREE.Object3D[] = [];
+  const cx = TYTHON_SPHERE_CENTER.x;
+  const cy = TYTHON_SPHERE_CENTER.y;
+  const cz = TYTHON_SPHERE_CENTER.z;
+  const buckets: number[][] = [[], [], [], [], [], [], [], []];
   for (let i = 0; i < transforms.length; i++) {
-    mesh.setMatrixAt(i, transforms[i]);
-    mesh.setColorAt(i, palette[Math.floor(rnd() * palette.length)]);
+    const e = transforms[i].elements;
+    const oct = (e[12] >= cx ? 1 : 0) | (e[13] >= cy ? 2 : 0) | (e[14] >= cz ? 4 : 0);
+    buckets[oct].push(i);
   }
-  mesh.instanceMatrix.needsUpdate = true;
-  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-  mesh.castShadow = false;
-  mesh.receiveShadow = true;
-  mesh.computeBoundingSphere();
-  return mesh;
+  for (let oct = 0; oct < 8; oct++) {
+    const b = buckets[oct];
+    if (b.length === 0) continue;
+    const mesh = new THREE.InstancedMesh(geo, mat, b.length);
+    for (let k = 0; k < b.length; k++) {
+      mesh.setMatrixAt(k, transforms[b[k]]);
+      mesh.setColorAt(k, palette[Math.floor(rnd() * palette.length)]);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    mesh.castShadow = false;
+    mesh.receiveShadow = true;
+    mesh.computeBoundingSphere();
+    out.push(mesh);
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -3810,6 +3856,14 @@ export function createAshlaSphereMesh(shared: TythonSharedUniforms, isMobile: bo
  */
 export interface TythonSphericalFoliage {
   group: THREE.Group;
+  beginPatch(
+    body: SphericalBody,
+    centerDir: THREE.Vector3,
+    clearings: readonly { dir: THREE.Vector3; radiusM: number }[],
+    alt: number,
+    immediate?: boolean,
+  ): void;
+  stepPatch(budget?: number): void;
   updatePatch(
     body: SphericalBody,
     centerDir: THREE.Vector3,
@@ -3899,9 +3953,9 @@ export function createSphericalTythonFoliage(
     new THREE.Color(0.84, 0.68, 0.62),
   ];
 
-  const grassMax = isMobile ? 320 : 2800;
-  const fernMax = isMobile ? 95 : 720;
-  const flowerMax = isMobile ? 95 : 720;
+  const grassMax = isMobile ? 320 : 1500;
+  const fernMax = isMobile ? 95 : 380;
+  const flowerMax = isMobile ? 95 : 380;
 
   const grassMesh = makeLayer(buildGrassTuftGeometry(rnd), makeGrassCardTexture(rnd, isMobile), grassMax, 0.34, grassCols, 'tython-sph-grass-v1');
   const fernMesh = makeLayer(buildFernGeometry(rnd), makeFernFrondTexture(rnd, isMobile), fernMax, 0.18, fernCols, 'tython-sph-fern-v1');
@@ -3920,74 +3974,159 @@ export function createSphericalTythonFoliage(
     }
     return arr;
   };
-  const grassOff = mkOffsets(grassMax, isMobile ? 48 : 88, 0.82, 1.48);
-  const fernOff = mkOffsets(fernMax, isMobile ? 56 : 98, 0.84, 1.58);
-  const flowerOff = mkOffsets(flowerMax, isMobile ? 44 : 76, 0.82, 1.36);
+  const grassOff = mkOffsets(grassMax, isMobile ? 48 : 72, 0.82, 1.48);
+  const fernOff = mkOffsets(fernMax, isMobile ? 56 : 80, 0.84, 1.58);
+  const flowerOff = mkOffsets(flowerMax, isMobile ? 44 : 62, 0.82, 1.36);
 
-  const _east = new THREE.Vector3();
-  const _north = new THREE.Vector3();
+  const layers = [
+    {
+      mesh: grassMesh,
+      offs: grassOff,
+      maxCount: grassMax,
+      minElev: 3.4,
+      maxElev: 86,
+      staging: new Float32Array(grassMax * 16),
+    },
+    {
+      mesh: fernMesh,
+      offs: fernOff,
+      maxCount: fernMax,
+      minElev: 3.0,
+      maxElev: 70,
+      staging: new Float32Array(fernMax * 16),
+    },
+    {
+      mesh: flowerMesh,
+      offs: flowerOff,
+      maxCount: flowerMax,
+      minElev: 4.2,
+      maxElev: 68,
+      staging: new Float32Array(flowerMax * 16),
+    },
+  ];
+
+  const _jobEast = new THREE.Vector3();
+  const _jobNorth = new THREE.Vector3();
+  const _jobCenterDir = new THREE.Vector3();
   const _d = new THREE.Vector3();
   const _p = new THREE.Vector3();
   const _dummy = new THREE.Object3D();
 
-  const populateLayer = (
-    mesh: THREE.InstancedMesh,
-    offs: Float32Array,
-    maxCount: number,
+  interface ActiveClearing {
+    dir: THREE.Vector3;
+    minDot: number;
+  }
+  const activeClearings: ActiveClearing[] = [];
+  let activeClearingsLen = 0;
+  let jobActive = false;
+  let jobBody: SphericalBody | null = null;
+  let jobLayer = 0;
+  let jobSrcIdx = 0;
+  let jobOutIdx = 0;
+
+  const stepPatch = (budget = 380) => {
+    if (!jobActive || !jobBody) return;
+    let remaining = budget;
+    const invR = 1 / jobBody.radius;
+    while (jobActive && remaining > 0) {
+      const lay = layers[jobLayer];
+      const batchEnd = Math.min(lay.maxCount, jobSrcIdx + remaining);
+      remaining -= batchEnd - jobSrcIdx;
+      for (; jobSrcIdx < batchEnd; jobSrcIdx++) {
+        const i = jobSrcIdx;
+        const ex = lay.offs[i * 4];
+        const sz = lay.offs[i * 4 + 1];
+        _d.copy(_jobCenterDir)
+          .addScaledVector(_jobEast, ex * invR)
+          .addScaledVector(_jobNorth, -sz * invR)
+          .normalize();
+        const surfR = jobBody.surfaceRadiusAt(_d);
+        const elev = surfR - jobBody.radius;
+        if (elev < lay.minElev || elev > lay.maxElev) continue;
+
+        let blocked = false;
+        for (let c = 0; c < activeClearingsLen; c++) {
+          const cl = activeClearings[c];
+          if (_d.dot(cl.dir) > cl.minDot) {
+            blocked = true;
+            break;
+          }
+        }
+        if (blocked) continue;
+
+        _p.copy(_d).multiplyScalar(surfR - 0.08).add(jobBody.center);
+        alignGroupToSphere(_dummy, jobBody.center, _p, lay.offs[i * 4 + 2]);
+        const sc = lay.offs[i * 4 + 3];
+        _dummy.scale.set(sc, sc, sc);
+        _dummy.updateMatrix();
+        _dummy.matrix.toArray(lay.staging, jobOutIdx * 16);
+        jobOutIdx++;
+      }
+      if (jobSrcIdx >= lay.maxCount) {
+        const dst = lay.mesh.instanceMatrix.array as Float32Array;
+        dst.set(lay.staging.subarray(0, jobOutIdx * 16));
+        lay.mesh.count = jobOutIdx;
+        lay.mesh.instanceMatrix.needsUpdate = true;
+        jobLayer++;
+        jobSrcIdx = 0;
+        jobOutIdx = 0;
+        if (jobLayer >= layers.length) {
+          jobActive = false;
+        }
+      }
+    }
+  };
+
+  const beginPatch = (
     body: SphericalBody,
     centerDir: THREE.Vector3,
     clearings: readonly { dir: THREE.Vector3; radiusM: number }[],
-    minElev: number,
-    maxElev: number,
+    alt: number,
+    immediate = false,
   ) => {
-    surfaceBasis(centerDir, _east, _north);
-    const invR = 1 / body.radius;
-    let outIdx = 0;
-    for (let i = 0; i < maxCount; i++) {
-      const ex = offs[i * 4];
-      const sz = offs[i * 4 + 1];
-      _d.copy(centerDir)
-        .addScaledVector(_east, ex * invR)
-        .addScaledVector(_north, -sz * invR)
-        .normalize();
-      const surfR = body.surfaceRadiusAt(_d);
-      const elev = surfR - body.radius;
-      if (elev < minElev || elev > maxElev) continue;
-
-      let blocked = false;
-      for (let c = 0; c < clearings.length; c++) {
-        const cl = clearings[c];
-        const dot = _d.dot(cl.dir);
-        const arcApprox = Math.sqrt(Math.max(0, 2 - 2 * dot)) * body.radius;
-        if (arcApprox < cl.radiusM) {
-          blocked = true;
-          break;
-        }
-      }
-      if (blocked) continue;
-
-      _p.copy(_d).multiplyScalar(surfR - 0.08).add(body.center);
-      alignGroupToSphere(_dummy, body.center, _p, offs[i * 4 + 2]);
-      const sc = offs[i * 4 + 3];
-      _dummy.scale.set(sc, sc, sc);
-      _dummy.updateMatrix();
-      mesh.setMatrixAt(outIdx++, _dummy.matrix);
+    if (body.id !== 'tython' || alt > 95) {
+      group.visible = false;
+      jobActive = false;
+      return;
     }
-    mesh.count = outIdx;
-    mesh.instanceMatrix.needsUpdate = true;
+    group.visible = true;
+    jobBody = body;
+    _jobCenterDir.copy(centerDir);
+    surfaceBasis(_jobCenterDir, _jobEast, _jobNorth);
+
+    activeClearingsLen = 0;
+    const invR = 1 / body.radius;
+    for (let c = 0; c < clearings.length; c++) {
+      const cl = clearings[c];
+      const maxArcM = 115 + cl.radiusM;
+      const filterMinDot = Math.cos(Math.min(Math.PI, maxArcM * invR));
+      if (_jobCenterDir.dot(cl.dir) < filterMinDot) continue;
+      const angRatio = cl.radiusM * invR;
+      const minDot = 1 - 0.5 * angRatio * angRatio;
+      if (activeClearingsLen < activeClearings.length) {
+        activeClearings[activeClearingsLen].dir = cl.dir;
+        activeClearings[activeClearingsLen].minDot = minDot;
+      } else {
+        activeClearings.push({ dir: cl.dir, minDot });
+      }
+      activeClearingsLen++;
+    }
+
+    jobActive = true;
+    jobLayer = 0;
+    jobSrcIdx = 0;
+    jobOutIdx = 0;
+    if (immediate) {
+      stepPatch(grassMax + fernMax + flowerMax + 16);
+    }
   };
 
   return {
     group,
+    beginPatch,
+    stepPatch,
     updatePatch(body, centerDir, clearings, alt) {
-      if (body.id !== 'tython' || alt > 110) {
-        group.visible = false;
-        return;
-      }
-      group.visible = true;
-      populateLayer(grassMesh, grassOff, grassMax, body, centerDir, clearings, 3.4, 86);
-      populateLayer(fernMesh, fernOff, fernMax, body, centerDir, clearings, 3.0, 70);
-      populateLayer(flowerMesh, flowerOff, flowerMax, body, centerDir, clearings, 4.2, 68);
+      beginPatch(body, centerDir, clearings, alt, true);
     },
   };
 }
@@ -4199,3 +4338,58 @@ export function buildTythonSphericalRivers(
 
 // Keep ASHLA_SPHERE_BODY referenced cleanly if needed by callers
 export { ASHLA_SPHERE_BODY };
+
+const _redwoodLoader = new THREE.TextureLoader();
+
+/**
+ * H6 Open-Galaxy Aerial Photorealistic Redwood Canopy Batches:
+ * 4 GPU-instanced crossed-billboard foliage layers using redwood01..04.png for lush high-altitude
+ * forest horizons on Tython with only 4 draw calls total.
+ */
+export function buildTythonRedwoodGroves(transforms: THREE.Matrix4[], isMobile: boolean): THREE.Object3D[] {
+  const cap = isMobile ? 72 : 220;
+  const count = Math.min(transforms.length, cap);
+  if (count <= 0) return [];
+
+  const out: THREE.Object3D[] = [];
+  // Two crossed vertical cards merged into one lightweight billboard geometry anchored at trunk base (y = 0)
+  const pA = new THREE.PlaneGeometry(15, 28);
+  pA.translate(0, 13.5, 0);
+  const pB = new THREE.PlaneGeometry(15, 28);
+  pB.rotateY(Math.PI * 0.5);
+  pB.translate(0, 13.5, 0);
+  const merged = mergeGeometries([pA, pB], false);
+  pA.dispose();
+  pB.dispose();
+  if (!merged) return out;
+
+  const perLayer = Math.ceil(count / 4);
+  for (let l = 0; l < 4; l++) {
+    const start = l * perLayer;
+    const end = Math.min(count, start + perLayer);
+    const n = end - start;
+    if (n <= 0) continue;
+    const tex = _redwoodLoader.load(assetUrl(`assets/og/terrain/redwood0${l + 1}.png`), (loaded) => {
+      loaded.needsUpdate = true;
+    });
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const mat = new THREE.MeshStandardMaterial({
+      map: tex,
+      alphaTest: 0.42,
+      side: THREE.DoubleSide,
+      roughness: 0.9,
+      metalness: 0.0,
+    });
+    const inst = new THREE.InstancedMesh(merged, mat, n);
+    inst.castShadow = false;
+    inst.receiveShadow = true;
+    inst.userData.noShadow = true;
+    for (let i = 0; i < n; i++) {
+      inst.setMatrixAt(i, transforms[start + i]);
+    }
+    inst.instanceMatrix.needsUpdate = true;
+    inst.computeBoundingSphere();
+    out.push(inst);
+  }
+  return out;
+}

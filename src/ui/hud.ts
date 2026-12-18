@@ -9,6 +9,7 @@ import { TouchControls } from './touchControls';
 import { LensFX } from './lensFx';
 import { drawCanvasAbilitySymbol, UI_ICONS } from './uiIcons';
 import { resolveDominantSphericalBody, surfaceBasis } from '../missions/tythonSphere';
+import { assetUrl } from '../core/assetUrl';
 
 const _hudTmp = new THREE.Vector3();
 const _hudProjV = new THREE.Vector3();
@@ -168,6 +169,10 @@ export class HUD {
   private stickC: HTMLCanvasElement;
   private trickT = 0;
   private vignetteT = 0;
+  private hitConfirmT = 0;
+  private hitConfirmKill = false;
+  private hitConfirmColor = '#ffe478';
+  private hitConfirmImg: HTMLImageElement | null = null;
   private lastMiniPos = new THREE.Vector3();
   private lastMiniSpan = 360;
   private miniHover: { px: number; py: number } | null = null;
@@ -245,6 +250,9 @@ export class HUD {
     this.el['help'].innerHTML = HELP_HTML;
     this.touchControls = new TouchControls(game);
     this.lensFx = new LensFX(game, root);
+    const hcImg = new Image();
+    hcImg.onload = () => { this.hitConfirmImg = hcImg; };
+    hcImg.src = assetUrl('assets/og/hud/cross-01-hit.png');
 
     // ---- Minimap click-to-fast-travel ----
     const stopAll = (e: Event) => { e.stopPropagation(); };
@@ -397,6 +405,11 @@ export class HUD {
 
   hurt() { this.vignetteT = 0.35; }
   flare(color: string, intensity = 0.55, x = 0.5, y = 0.48, life = 0.34) { this.lensFx.triggerFlare(color, intensity, x, y, life); }
+  notifyHitConfirm(kill = false, color = '#ffe478') {
+    this.hitConfirmT = kill ? 0.24 : 0.14;
+    this.hitConfirmKill = kill;
+    this.hitConfirmColor = kill ? '#ff5840' : color;
+  }
 
   trick(_text: string, _pts: number, _ok: boolean) {
     // Flip trick popups intentionally disabled for a cleaner minimal HUD
@@ -489,6 +502,7 @@ export class HUD {
       this.el['hud'].classList.remove('ui-hidden');
     }
     this.lensFx.update(dt);
+    if (this.hitConfirmT > 0) this.hitConfirmT = Math.max(0, this.hitConfirmT - dt);
     const vrOn = !!this.game.vr?.isActive();
     const splitOn = !!this.game.isSplitscreenActive?.();
     this.el['hud'].classList.toggle('vr-on', vrOn);
@@ -513,11 +527,12 @@ export class HUD {
     const inSullust = !!game.sullust?.active;
     const inCorellia = !!game.corellia?.active;
     const inKile2 = !!game.kile2?.active;
+    const inRogue = !!game.rogue?.active;
     const inJedi = !!game.jediStarfighter?.active;
     const inPodrace = !!game.podrace?.active;
     const inCoruscant = !!game.coruscantCity?.active;
-    const inSpace = !inAssault && !inNonnah && !inSullust && !inCorellia && !inKile2 && !inJedi && !inPodrace && !inCoruscant && !!game.space?.inSpace;
-    const area = inSpace || inAssault || inNonnah || inSullust || inCorellia || inKile2 || inJedi || inPodrace || inCoruscant ? null : NAMED_AREAS.find((a) => Math.hypot(pos.x - a.x, pos.z - a.z) < a.r);
+    const inSpace = !inAssault && !inNonnah && !inSullust && !inCorellia && !inKile2 && !inRogue && !inJedi && !inPodrace && !inCoruscant && !!game.space?.inSpace;
+    const area = inSpace || inAssault || inNonnah || inSullust || inCorellia || inKile2 || inRogue || inJedi || inPodrace || inCoruscant ? null : NAMED_AREAS.find((a) => Math.hypot(pos.x - a.x, pos.z - a.z) < a.r);
     this.zone = inAssault
       ? game.assault.getStatus().mapName
       : inCoruscant
@@ -530,7 +545,9 @@ export class HUD {
             ? 'Corellia / Coronet Bay'
             : inKile2
               ? 'Kile II Sandstone Canyons'
-              : inJedi
+              : inRogue && game.rogue
+                ? game.rogue.getObjective().planetName
+                : inJedi
             ? 'Geonosis Red Spire Canyon'
           : inPodrace
           ? `${game.podrace.getStatus().planetName} / ${game.podrace.getStatus().circuitName}`
@@ -562,7 +579,7 @@ export class HUD {
     this.set('shards', taken >= game.world.shards.length && game.world.shards.length > 0 ? 'All Shards Found' : '');
 
     // Vitals (hidden in starfighters, podrace & Coruscant speeders because vehicle telemetry is shown instead)
-    this.show('vitals', mode !== 'ship' && !inAssault && !inNonnah && !inSullust && !inCorellia && !inKile2 && !inJedi && !inPodrace && !inCoruscant);
+    this.show('vitals', mode !== 'ship' && !inAssault && !inNonnah && !inSullust && !inCorellia && !inKile2 && !inRogue && !inJedi && !inPodrace && !inCoruscant);
     if (mode !== 'ship') {
       this.set('vitalsLabel', 'HEALTH');
       (this.el['hp'] as HTMLElement).style.width = `${p.health}%`;
@@ -687,7 +704,7 @@ export class HUD {
     const inO66 = !!o66?.active;
     const camp = game.campaign;
     const inCampaign = !!camp?.active;
-    this.el['hud'].classList.toggle('assault-on', inAssault || inNonnah || inSullust || inCorellia || inKile2 || inJedi);
+    this.el['hud'].classList.toggle('assault-on', inAssault || inNonnah || inSullust || inCorellia || inKile2 || inRogue || inJedi);
     this.show('assaultBar', inAssault);
     if (inAssault) {
       const st = game.assault.getStatus();
@@ -715,9 +732,9 @@ export class HUD {
       this.show('assaultRespawn', false);
     }
 
-    this.show('mapwrap', !inO66 && !inCampaign && !inAssault && !inNonnah && !inPodrace && !inSullust && !inCorellia && !inKile2 && !inJedi && !inCoruscant);
-    if (this.el['mbMap']) this.el['mbMap'].style.display = (inO66 || inCampaign || inAssault || inNonnah || inPodrace || inSullust || inCorellia || inKile2 || inJedi || inCoruscant) ? 'none' : '';
-    this.show('missionObj', inO66 || inCampaign || inNonnah || inPodrace || inSullust || inCorellia || inKile2 || inJedi || inCoruscant);
+    this.show('mapwrap', !inO66 && !inCampaign && !inAssault && !inNonnah && !inPodrace && !inSullust && !inCorellia && !inKile2 && !inRogue && !inJedi && !inCoruscant);
+    if (this.el['mbMap']) this.el['mbMap'].style.display = (inO66 || inCampaign || inAssault || inNonnah || inPodrace || inSullust || inCorellia || inKile2 || inRogue || inJedi || inCoruscant) ? 'none' : '';
+    this.show('missionObj', inO66 || inCampaign || inNonnah || inPodrace || inSullust || inCorellia || inKile2 || inRogue || inJedi || inCoruscant);
     if (inCoruscant && game.coruscantCity) {
       const cst = game.coruscantCity.getStatus();
       const gp = inp.usingGamepad;
@@ -908,6 +925,35 @@ export class HUD {
       this.set(
         'missionObj',
         `<div class="mTag">ROGUE SQUADRON / CORELLIA</div><div class="mTitle">${obj.title}</div>${shuttleBarHtml}<div class="mDetail">${obj.detail}</div>`,
+        true,
+      );
+      if (!obj.completed && !obj.failed && obj.waypoint) {
+        const wpProj = _hudProjV.copy(obj.waypoint).project(game.camera);
+        if (wpProj.z < 1) {
+          const sx = THREE.MathUtils.clamp((wpProj.x * 0.5 + 0.5) * innerWidth, 34, innerWidth - 34);
+          const sy = THREE.MathUtils.clamp((-wpProj.y * 0.5 + 0.5) * innerHeight, 44, innerHeight - 54);
+          this.show('waypoint', true);
+          this.el['waypoint'].style.left = `${sx}px`;
+          this.el['waypoint'].style.top = `${sy}px`;
+          this.set('wpDist', obj.extractionActive ? 'HYPERSPACE' : '');
+        } else {
+          this.show('waypoint', false);
+        }
+      } else {
+        this.show('waypoint', false);
+      }
+    } else if (inRogue && game.rogue) {
+      const obj = game.rogue.getObjective();
+      this.set('zoneName', `${obj.planetName} / ${obj.missionTitle}`);
+      this.el['missionObj'].style.left = 'auto';
+      this.el['missionObj'].style.right = 'max(10px,env(safe-area-inset-right))';
+      this.el['missionObj'].style.transform = 'none';
+      this.el['missionObj'].style.top = this.touchControls.shouldShow()
+        ? 'max(40px,calc(env(safe-area-inset-top) + 36px))'
+        : 'max(10px,env(safe-area-inset-top))';
+      this.set(
+        'missionObj',
+        `<div class="mTag">ROGUE SQUADRON / ${obj.planetName.toUpperCase()}</div><div class="mTitle">${obj.title}</div><div class="mDetail">${obj.detail}</div>`,
         true,
       );
       if (!obj.completed && !obj.failed && obj.waypoint) {
@@ -1663,8 +1709,9 @@ export class HUD {
     const inSullust = !!this.game.sullust?.active;
     const inCorellia = !!this.game.corellia?.active;
     const inKile2 = !!this.game.kile2?.active;
+    const inRogue = !!this.game.rogue?.active;
     const inJedi = !!this.game.jediStarfighter?.active;
-    const inSpace = !inAssault && !inNonnah && !inSullust && !inCorellia && !inKile2 && !inJedi && !!this.game.space?.inSpace;
+    const inSpace = !inAssault && !inNonnah && !inSullust && !inCorellia && !inKile2 && !inRogue && !inJedi && !!this.game.space?.inSpace;
     const myFaction = inAssault
       ? (isPlayer2 ? this.game.assault.p2Faction : this.game.assault.playerFaction)
       : 'alliance';
@@ -1725,6 +1772,11 @@ export class HUD {
       for (const c of this.game.kile2.getRadarContacts()) {
         const d = c.pos.distanceTo(camPos);
         if (d < 2200) contacts.push({ ...c, dist: d });
+      }
+    } else if (inRogue && this.game.rogue) {
+      for (const c of this.game.rogue.getRadarContacts()) {
+        const d = c.pos.distanceTo(camPos);
+        if (d < 2600) contacts.push({ ...c, dist: d });
       }
     } else if (inJedi && this.game.jediStarfighter) {
       for (const c of this.game.jediStarfighter.getRadarContacts()) {
@@ -1865,6 +1917,7 @@ export class HUD {
     const inSullust = !!this.game.sullust?.active;
     const inCorellia = !!this.game.corellia?.active;
     const inKile2 = !!this.game.kile2?.active;
+    const inRogue = !!this.game.rogue?.active;
     const inJedi = !!this.game.jediStarfighter?.active;
     const t = this.game.time;
     const touchOn = this.touchControls.shouldShow();
@@ -1924,7 +1977,7 @@ export class HUD {
     // ------------------------------------------------------------------
     // 1. TOP-LEFT CLASSIC BATTLEFRONT II CIRCULAR SPACE RADAR (desktop)
     // ------------------------------------------------------------------
-    if ((!compact || isSplitHalf) && (inAssault || inNonnah || inSullust || inCorellia || inKile2 || inJedi)) {
+    if ((!compact || isSplitHalf) && (inAssault || inNonnah || inSullust || inCorellia || inKile2 || inRogue || inJedi)) {
       const rx = isSplitHalf ? 64 : 80;
       const ry = vy0 + (isSplitHalf ? 62 : 82);
       const R = isSplitHalf ? 42 : 58;
@@ -1977,7 +2030,7 @@ export class HUD {
       const shipFwd = s.forward;
       const shipRight = _hudShipRight.set(-1, 0, 0).applyQuaternion(s.q);
       const shipUp = s.up;
-      const radarRange = (inNonnah || inSullust || inCorellia || inKile2 || inJedi)
+      const radarRange = (inNonnah || inSullust || inCorellia || inKile2 || inRogue || inJedi)
         ? 1450
         : assault.mapId === 'endor_executor'
           ? 3800
@@ -1988,7 +2041,7 @@ export class HUD {
               : 1050;
       const rel = _hudRel;
 
-      const radarEnemyBlue = !inNonnah && !inSullust && !inCorellia && !inKile2 && !inJedi && (isPlayer2 ? assault.p2Faction : assault.playerFaction) === 'empire';
+      const radarEnemyBlue = !inNonnah && !inSullust && !inCorellia && !inKile2 && !inRogue && !inJedi && (isPlayer2 ? assault.p2Faction : assault.playerFaction) === 'empire';
       for (let i = 0; i < contacts.length; i++) {
         const c = contacts[i];
         rel.copy(c.pos).sub(s.pos);
@@ -2003,7 +2056,7 @@ export class HUD {
         const by = ry + ny * R;
 
         if (c.team === 'capital') {
-          ctx.fillStyle = (inNonnah || inSullust || inCorellia || inKile2 || inJedi) ? '#ffd84f' : (radarEnemyBlue ? '#58e0ff' : '#ff5c4e');
+          ctx.fillStyle = (inNonnah || inSullust || inCorellia || inKile2 || inRogue || inJedi) ? '#ffd84f' : (radarEnemyBlue ? '#58e0ff' : '#ff5c4e');
           ctx.beginPath();
           ctx.moveTo(bx, by - 4); ctx.lineTo(bx + 4, by); ctx.lineTo(bx, by + 4); ctx.lineTo(bx - 4, by);
           ctx.closePath();
@@ -2075,13 +2128,14 @@ export class HUD {
     drawSegmentedArc(ax, ay, arcR, Math.PI * 0.20, -Math.PI * 0.20, 12, spdFrac, spdColor, 'rgba(92,216,255,0.16)', arcW1);
     drawSegmentedArc(ax, ay, arcR - arcGap, Math.PI * 0.17, -Math.PI * 0.17, 10, heatFrac, heatColor, 'rgba(92,216,255,0.12)', arcW2);
 
-    // Battlefront II Dual Starfighter Special Ability Tiles anchored cleanly at the bottom edge of the screen (zero numeric readouts!)
+    // Battlefront II Triple Starfighter Special Ability Tiles + Fire-Link pill at bottom center
     if (!touchOn || isSplitHalf) {
       const gp = this.game.input.usingGamepad;
       const ab1 = s.getAbilityStatus(1);
       const ab2 = s.getAbilityStatus(2);
-      const tw = compact && !isSplitHalf ? 84 : 102;
-      const th = compact && !isSplitHalf ? 26 : 31;
+      const ab3 = s.getAbilityStatus(3);
+      const tw = compact && !isSplitHalf ? 72 : 94;
+      const th = compact && !isSplitHalf ? 25 : 30;
       const drawAbilityTile = (
         ab: ReturnType<typeof s.getAbilityStatus>,
         keyLbl: string,
@@ -2116,19 +2170,19 @@ export class HUD {
 
         // Key prompt pill on left
         ctx.fillStyle = ab.active ? '#ffffff' : 'rgba(112, 218, 255, 0.18)';
-        ctx.fillRect(x0 + 5, y0 + 5, 28, 14);
-        ctx.font = '800 8.5px "Segoe UI", Consolas, monospace';
+        ctx.fillRect(x0 + 4, y0 + 5, 28, 13);
+        ctx.font = '800 8px "Segoe UI", Consolas, monospace';
         ctx.fillStyle = ab.active ? '#061528' : '#bceeff';
         ctx.textAlign = 'center';
-        ctx.fillText(keyLbl, x0 + 19, y0 + 14.8);
+        ctx.fillText(keyLbl, x0 + 18, y0 + 14.3);
 
         // Vector ability symbol in center
         const symColor = ab.active ? '#ffffff' : ab.ready ? ab.accent : 'rgba(170, 212, 240, 0.52)';
-        drawCanvasAbilitySymbol(ctx, ab.id, x0 + tw * 0.56, y0 + 12, 7.8, symColor);
+        drawCanvasAbilitySymbol(ctx, ab.id, x0 + tw * 0.62, y0 + 11.5, 7.2, symColor);
 
         if (hasLock && ab.cooldownSec <= 0) {
           // Compact vector target-lock diamond pip
-          const lx = x0 + tw - 12;
+          const lx = x0 + tw - 11;
           const ly = y0 + 11.5;
           ctx.strokeStyle = '#ff8658';
           ctx.lineWidth = 1.4;
@@ -2153,17 +2207,33 @@ export class HUD {
       const bottomMargin = isSplitHalf ? 12 : 18;
       const tileY = vy0 + vh - th - bottomMargin;
       const centerX = w * 0.5;
-      const halfGap = tw * 0.5 + 8;
+      const stride = tw + 8;
       const k1Lbl = isPlayer2 ? 'P2-1' : gp ? 'LB' : 'SHF';
       const k2Lbl = isPlayer2 ? 'P2-2' : gp ? 'RB' : 'E';
-      drawAbilityTile(ab1, k1Lbl, centerX - halfGap, tileY, false);
-      drawAbilityTile(
-        ab2,
-        k2Lbl,
-        centerX + halfGap,
-        tileY,
-        !!(s.usesTargetLock && s.lock.target && s.lock.target.alive && s.lock.t >= 1 && ab2.ready),
-      );
+      const k3Lbl = isPlayer2 ? 'P2-3' : gp ? 'L+R' : 'R';
+      const targetLockedReady = !!(s.usesTargetLock && s.lock.target && s.lock.target.alive && s.lock.t >= 1);
+      drawAbilityTile(ab1, k1Lbl, centerX - stride, tileY, false);
+      drawAbilityTile(ab2, k2Lbl, centerX, tileY, targetLockedReady && ab2.ready && !ab3.active);
+      drawAbilityTile(ab3, k3Lbl, centerX + stride, tileY, targetLockedReady && ab3.ready && ab3.id === 'force_lightning');
+
+      if (!isPlayer2 && s.barrelCount >= 2) {
+        const linkLbl = s.getFireLinkLabel();
+        const linkKey = gp ? 'L3' : 'U';
+        const pillText = s.isAbilityActive('ion_cannon') ? `ION | ${linkLbl}` : `${linkKey} LINK ${linkLbl}`;
+        ctx.save();
+        ctx.font = '800 8.5px "Segoe UI", Consolas, monospace';
+        const pw = Math.max(58, ctx.measureText(pillText).width + 14);
+        const py = tileY - 17;
+        ctx.fillStyle = s.isAbilityActive('ion_cannon') ? 'rgba(20, 72, 108, 0.85)' : 'rgba(6, 18, 36, 0.72)';
+        ctx.strokeStyle = s.isAbilityActive('ion_cannon') ? '#42dcff' : 'rgba(116, 224, 255, 0.36)';
+        ctx.lineWidth = 1;
+        ctx.fillRect(centerX - pw * 0.5, py, pw, 13);
+        ctx.strokeRect(centerX - pw * 0.5, py, pw, 13);
+        ctx.fillStyle = s.isAbilityActive('ion_cannon') ? '#9ef4ff' : s.fireLinkMode > 1 ? '#ffd864' : '#a8e8ff';
+        ctx.textAlign = 'center';
+        ctx.fillText(pillText, centerX, py + 9.2);
+        ctx.restore();
+      }
     }
 
     // Classic Battlefront II / Rogue Squadron Central Bore Sight + Sticky Lead Diamond + Missile Lock Box
@@ -2205,6 +2275,28 @@ export class HUD {
     ctx.beginPath();
     ctx.arc(ax, ay, compact ? 1.6 : 2.2, 0, Math.PI * 2);
     ctx.fill();
+
+    // Open-Galaxy G2 Crosshair Hit-Confirm flash around bore sight
+    if (this.hitConfirmT > 0 && !isPlayer2) {
+      const k = THREE.MathUtils.clamp(this.hitConfirmT / (this.hitConfirmKill ? 0.24 : 0.14), 0, 1);
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, k * 1.15);
+      if (this.hitConfirmImg) {
+        const hs = (this.hitConfirmKill ? 42 : 30) * (compact ? 0.72 : 1) * (1.15 - k * 0.15);
+        ctx.drawImage(this.hitConfirmImg, ax - hs * 0.5, ay - hs * 0.5, hs, hs);
+      }
+      ctx.strokeStyle = this.hitConfirmColor;
+      ctx.lineWidth = (this.hitConfirmKill ? 2.6 : 1.9) * (compact ? 0.75 : 1);
+      const rIn = (compact ? 7 : 11) + (1 - k) * 4;
+      const rOut = rIn + (this.hitConfirmKill ? 10 : 6.5);
+      ctx.beginPath();
+      ctx.moveTo(ax - rOut, ay - rOut); ctx.lineTo(ax - rIn, ay - rIn);
+      ctx.moveTo(ax + rOut, ay - rOut); ctx.lineTo(ax + rIn, ay - rIn);
+      ctx.moveTo(ax - rOut, ay + rOut); ctx.lineTo(ax - rIn, ay + rIn);
+      ctx.moveTo(ax + rOut, ay + rOut); ctx.lineTo(ax + rIn, ay + rIn);
+      ctx.stroke();
+      ctx.restore();
+    }
 
     // Lead indicator diamond + subtle tether line from the sticky locked/engaged target
     if (lp && lp.vis) {
@@ -2670,7 +2762,7 @@ const HELP_HTML = `<h3 style="margin:0 0 8px;letter-spacing:.06em;text-transform
 <tr><td>Space Hangars &amp; Capital Ships</td><td>Fly straight UP into Meridian Orbit (or launch from Debug menu): <b>2 Imperial Star Destroyers + 2 Alliance Cruisers + Escort Frigates.</b> Fly into any illuminated <b>Hangar Bay</b> and press <b>F / Triangle (Y)</b> to land, board parked faction fighters (TIE Interceptor/Bomber or X-Wing/A-Wing/ARC-170), slash through the <b>Blast Door</b>, destroy the <b>Reactor Core</b>, and <b>evacuate within 20 seconds</b> before self-destruct detonation.</td></tr>
 <tr><td>Order 66 Campaign</td><td>5-act story mission with <b>auto-saving checkpoints</b>: Burning Jedi Temple, Rainy Cyberpunk City (Speeder Bike), Bioluminescent Alien Jungle (ARC-170), Orbital Space Battle, Abandoned Ice Moon Temple and Holocron.</td></tr>
 <tr><td>Republic Commando (FPS)</td><td><b>KB/Mouse:</b> <b>WASD</b> move | <b>Shift</b> sprint | <b>C / Ctrl</b> Crouch &amp; Tactical Cover-Snap (in cover: <b>RMB</b> Peek-ADS, <b>LMB</b> Blindfire, <b>Space</b> Cover Vault) | <b>Space</b> jump | <b>LMB</b> fire | <b>RMB</b> ADS / Sniper Scope | <b>R</b> reload | <b>1 / 2 / 3</b> or <b>Wheel</b> DC-17m attachments (Blaster / Sniper / Anti-Armor) | <b>V</b> Wrist Vibroblade melee | <b>L</b> Helmet Flashlight | <b>F</b> Breach / Bacta-Revive / Resupply | <b>4 / 5</b> Squad Orders (Form Up / Search &amp; Destroy)<br><b>Gamepad:</b> <b>LS</b> move | <b>L3</b> sprint | <b>RS</b> aim | <b>Circle (B)</b> Crouch / Cover-Snap | <b>A</b> Jump / Cover Vault | <b>R2</b> fire / Blindfire | <b>L2</b> Peek-ADS / zoom | <b>Square (X)</b> reload | <b>R3</b> Vibroblade | <b>D-Pad Left/Right</b> switch attachment | <b>D-Pad Up/Down</b> squad orders | <b>Triangle (Y)</b> Breach / Revive.</td></tr>
-<tr><td>Repulsorcraft &amp; Starfighters</td><td><b>Speeder Bike / Podracer:</b> WASD / RT+LT+LS | Podracer Q/E or L1/R1 tilt, Shift/A boost, hold C/B repair | F / Triangle exit<br><b>Starfighters:</b> Space/A lift off | Mouse/RS pitch &amp; yaw | A/D &amp; LS roll/throttle | RMB/L2 zoom | <b>Shift (or Q) / L1 = Ability 1</b> (S-Foil Boost, Astromech Repair, ECM Jammer, Stygium Cloak, Deflector Surge, Seismic Charge, Force Reflexes) | <b>E (or R) / R1 = Ability 2</b> (Proton Torpedoes, Multi-Missile Salvo, Heat Sink, Laser Barrage, Composite Beam, Buzz-Droid Pod, Force Lightning) | LMB/R2 lasers | X/Left S-foils | F/Triangle land.</td></tr>
+<tr><td>Repulsorcraft &amp; Starfighters</td><td><b>Speeder Bike / Podracer:</b> WASD / RT+LT+LS | Podracer Q/E or L1/R1 tilt, Shift/A boost, hold C/B repair | F / Triangle exit<br><b>Starfighters:</b> Space/A lift off | Mouse/RS pitch &amp; yaw | A/D &amp; LS roll/throttle | RMB/L2 zoom | <b>Shift (or Q) / L1 = Ability 1 (Boost)</b> | <b>E / R1 = Ability 2 (Ordnance / Primary Strike)</b> | <b>R (or 3) / L1+R1 = Ability 3 (Specialist: Ion Cannon, Repair, Heat Sink, ECM, Cloak)</b> | <b>U / L3 = Fire-Link (1x / 2x / 4x)</b> | LMB/R2 lasers | X/Left S-foils | F/Triangle land.</td></tr>
 <tr><td>2-Player Splitscreen &amp; PCVR</td><td><b>2P Splitscreen (Starship Battle Co-op / Versus &amp; Podracing):</b> Top = Player 1, Bottom = Player 2. Supports <b>2 Gamepads</b> (Pad 1 = P1, Pad 2 = P2), <b>1 Gamepad + KB/Mouse</b> (KB/Mouse = P1, Pad = P2), or <b>Shared Keyboard</b> (WASD/Mouse = P1, Arrow Keys / IJKL + Enter / Numpad 0 fire + Right Shift boost = P2). Press <b>P</b> to cycle Player 2 camera (Chase / Close / 3D Cockpit).<br><b>PCVR &amp; VR Stereo 360 Cockpit Mode:</b> Press <b>V</b> in vehicles (or <b>Shift+V</b> on foot, or toggle VR Cockpit Mode in Menu / Options) to enter native <b>OpenXR / WebXR</b> headset stereo (SteamVR, Quest Link, Index, Vive) with motion controller flight input, or Desktop <b>Side-by-Side 64mm IPD Stereo 360 Cockpit</b> preview (hold <b>Alt + Mouse</b> or <b>[ / ]</b> &amp; <b>PageUp / PageDown</b> to look 360 degrees around the cockpit, <b>Home</b> or <b>Left Stick Click</b> to recenter). Press <b>T / C</b> in Podracers to enter 1st-person 3D Cockpit cam.</td></tr>
 <tr><td>Menu &amp; Debug</td><td><b>Esc / Options (Start)</b> opens the centered-left menu (Level Selection, Options, Debug Vehicle Spawner) | <b>J (or F10) / L3</b> Hide UI | Hotkeys: <b>F2-F9</b> spawn starfighters &amp; repulsorcraft | <b>M / Share</b> Fast-Travel Map</td></tr>
 </table>

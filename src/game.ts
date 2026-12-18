@@ -28,6 +28,8 @@ import { NonnahMission } from './missions/nonnah';
 import { SullustMission } from './missions/sullust';
 import { CorelliaMission } from './missions/corellia';
 import { Kile2Mission } from './missions/kile2';
+import { RogueCampaignMode } from './modes/rogueCampaign';
+import { getRogueMissionSpec, type RogueMissionId } from './data/rogueMissions';
 import { JediStarfighterMission } from './missions/jediStarfighter';
 import { RepublicCommandoMission } from './missions/republicCommando';
 import { AssaultEra, AssaultFaction, AssaultMapId, AssaultSplitscreenMode, AssaultStatus, StarshipAssaultMode } from './modes/starshipAssault';
@@ -166,6 +168,7 @@ export class Game {
   sullust!: SullustMission;
   corellia!: CorelliaMission;
   kile2!: Kile2Mission;
+  rogue!: RogueCampaignMode;
   jediStarfighter!: JediStarfighterMission;
   republicCommando!: RepublicCommandoMission;
   assault!: StarshipAssaultMode;
@@ -188,6 +191,7 @@ export class Game {
       (this.sullust?.active && this.sullust.awaitingShipSelect) ||
       (this.corellia?.active && this.corellia.awaitingShipSelect) ||
       (this.kile2?.active && this.kile2.awaitingShipSelect) ||
+      (this.rogue?.active && this.rogue.awaitingShipSelect) ||
       (this.jediStarfighter?.active && this.jediStarfighter.awaitingShipSelect)
     );
   }
@@ -230,6 +234,7 @@ export class Game {
   private pcDrsScale = 1.0;
   private pcDrsLowSec = 0;
   private pcDrsHighSec = 0;
+  private pcDrsCooldownT = 0;
   private perfGraceT = 0;
   time = 0;
   started = false;
@@ -247,6 +252,7 @@ export class Game {
   onSullustRespawnReady?: () => void;
   onCorelliaRespawnReady?: () => void;
   onKile2RespawnReady?: () => void;
+  onRogueRespawnReady?: () => void;
   onJediRespawnReady?: () => void;
   private islandObjects: THREE.Object3D[] = [];
   private hitStopT = 0;
@@ -477,7 +483,7 @@ export class Game {
     this.enemies = new EnemyManager(this);
     this.space = new SpaceSector(this);
     this.phys.hangarFloorHook = (x, z, fromY) => {
-      if (this.assault?.active || this.campaign?.active || this.nonnah?.active || this.sullust?.active || this.corellia?.active || this.kile2?.active || this.jediStarfighter?.active || this.podrace?.active || !this.space?.group.visible) return null;
+      if (this.assault?.active || this.campaign?.active || this.nonnah?.active || this.sullust?.active || this.corellia?.active || this.kile2?.active || this.rogue?.active || this.jediStarfighter?.active || this.podrace?.active || !this.space?.group.visible) return null;
       const sp = this.space as unknown as { hangarFloorAt?: (x: number, z: number, fromY: number) => number | null };
       return sp?.hangarFloorAt?.(x, z, fromY) ?? null;
     };
@@ -490,6 +496,7 @@ export class Game {
     this.sullust.onComplete = () => this.onMissionComplete?.();
     this.corellia = new CorelliaMission(this);
     this.kile2 = new Kile2Mission(this);
+    this.rogue = new RogueCampaignMode(this);
     this.jediStarfighter = new JediStarfighterMission(this);
     this.jediStarfighter.onComplete = () => this.onMissionComplete?.();
     this.republicCommando = new RepublicCommandoMission(this);
@@ -628,6 +635,7 @@ export class Game {
     this.pcDrsScale = 1.0;
     this.pcDrsLowSec = 0;
     this.pcDrsHighSec = 0;
+    this.pcDrsCooldownT = 0;
     this.perfTier = this.tierForMode(mode);
     setPbrQualityTier(this.isMobileGraphics || this.input.isMobile, this.isUltraLowGraphics);
     this.applyPerfTier();
@@ -698,7 +706,7 @@ export class Game {
 
   applyPerfTier() {
     const dpr = window.devicePixelRatio || 1;
-    const isAirMode = !!(this.assault?.active || this.nonnah?.active || this.sullust?.active || this.corellia?.active || this.kile2?.active || this.jediStarfighter?.active);
+    const isAirMode = !!(this.assault?.active || this.nonnah?.active || this.sullust?.active || this.corellia?.active || this.kile2?.active || this.rogue?.active || this.jediStarfighter?.active);
     const maxHwAniso = Math.min(16, this.renderer.capabilities.getMaxAnisotropy?.() || 4);
     let targetPR = dpr;
     let allowBloom = true;
@@ -790,7 +798,7 @@ export class Game {
     syncSceneMaterialTier(this.scene, this.perfTier <= 0 ? 'mobile' : photoreal || pcMsaa ? 'quality' : 'standard');
 
     // Enable subtle selective HDR bloom even in Open World & Order 66 when in PC High or Ultra Quality mode
-    const inDedicatedBloomMode = !!(this.assault?.active || this.campaign?.active || this.nonnah?.active || this.sullust?.active || this.corellia?.active || this.kile2?.active || this.jediStarfighter?.active || this.republicCommando?.active || this.podrace?.active || this.coruscantCity?.active);
+    const inDedicatedBloomMode = !!(this.assault?.active || this.campaign?.active || this.nonnah?.active || this.sullust?.active || this.corellia?.active || this.kile2?.active || this.rogue?.active || this.jediStarfighter?.active || this.republicCommando?.active || this.podrace?.active || this.coruscantCity?.active);
     if (!inDedicatedBloomMode) {
       if (photoreal || pcMsaa) {
         this.cinematic.setBloom(true, this.order66?.active ? 0.32 : 0.22, 0.36, 1.12);
@@ -820,7 +828,7 @@ export class Game {
       this.coruscantCity?.active ||
       this.campaign?.active ||
       (this.assault?.active && (this.assault.mapId === 'coruscant' || this.assault.mapId === 'death_star' || this.assault.mapId === 'scarif' || this.assault.mapId === 'cloud_city' || this.assault.mapId === 'naboo' || this.assault.mapId === 'lucrehulk_dock' || this.assault.mapId === 'endor_executor')) ||
-      (!this.assault?.active && !this.nonnah?.active && !this.corellia?.active && !this.kile2?.active && !this.podrace?.active && !this.order66?.active && this.space?.group?.visible)
+      (!this.assault?.active && !this.nonnah?.active && !this.corellia?.active && !this.kile2?.active && !this.rogue?.active && !this.podrace?.active && !this.order66?.active && this.space?.group?.visible)
     );
     const wantFar =
       this.perfTier < 0
@@ -857,6 +865,7 @@ export class Game {
       this.mobileDrsHighSec = 0;
       this.pcDrsLowSec = 0;
       this.pcDrsHighSec = 0;
+      this.pcDrsCooldownT = 0;
       this.lowFpsSec = 0;
       this.highFpsSec = 0;
       return;
@@ -913,28 +922,36 @@ export class Game {
       }
     }
 
-    // Smooth PC Dynamic Resolution Guardrail (0.72..1.00) with unified base budget so render targets never cliff-drop
+    // Smooth PC Dynamic Resolution Guardrail (0.76..1.00) with cooldown so 4x MSAA FBO resizes never ping-pong
     if (!this.input.isMobile && (this.graphicsMode === 'pc' || this.perfTier === 3)) {
-      const basePcPr = this.computePcBasePixelRatio();
-      if (this.fps < 50 && this.pcDrsScale > 0.72) {
-        this.pcDrsLowSec += rawDt;
-        this.pcDrsHighSec = 0;
-        if (this.pcDrsLowSec >= 2.5) {
-          this.pcDrsLowSec = 0;
-          this.pcDrsScale = Math.max(0.72, +(this.pcDrsScale - 0.06).toFixed(2));
-          this.cinematic.setDynamicPixelRatio(basePcPr * this.pcDrsScale);
-        }
-      } else if (this.fps > 57 && this.pcDrsScale < 1.0) {
-        this.pcDrsHighSec += rawDt;
+      if (this.pcDrsCooldownT > 0) {
+        this.pcDrsCooldownT = Math.max(0, this.pcDrsCooldownT - rawDt);
         this.pcDrsLowSec = 0;
-        if (this.pcDrsHighSec >= 6.0) {
-          this.pcDrsHighSec = 0;
-          this.pcDrsScale = Math.min(1.0, +(this.pcDrsScale + 0.05).toFixed(2));
-          this.cinematic.setDynamicPixelRatio(basePcPr * this.pcDrsScale);
-        }
+        this.pcDrsHighSec = 0;
       } else {
-        this.pcDrsLowSec = Math.max(0, this.pcDrsLowSec - rawDt * 0.5);
-        this.pcDrsHighSec = Math.max(0, this.pcDrsHighSec - rawDt * 0.5);
+        const basePcPr = this.computePcBasePixelRatio();
+        if (this.fps < 44 && this.pcDrsScale > 0.76) {
+          this.pcDrsLowSec += rawDt;
+          this.pcDrsHighSec = 0;
+          if (this.pcDrsLowSec >= 3.5) {
+            this.pcDrsLowSec = 0;
+            this.pcDrsScale = Math.max(0.76, +(this.pcDrsScale - 0.08).toFixed(2));
+            this.pcDrsCooldownT = 8.0;
+            this.cinematic.setDynamicPixelRatio(basePcPr * this.pcDrsScale);
+          }
+        } else if (this.fps > 58 && this.pcDrsScale < 1.0) {
+          this.pcDrsHighSec += rawDt;
+          this.pcDrsLowSec = 0;
+          if (this.pcDrsHighSec >= 10.0) {
+            this.pcDrsHighSec = 0;
+            this.pcDrsScale = Math.min(1.0, +(this.pcDrsScale + 0.08).toFixed(2));
+            this.pcDrsCooldownT = 8.0;
+            this.cinematic.setDynamicPixelRatio(basePcPr * this.pcDrsScale);
+          }
+        } else {
+          this.pcDrsLowSec = Math.max(0, this.pcDrsLowSec - rawDt * 0.5);
+          this.pcDrsHighSec = Math.max(0, this.pcDrsHighSec - rawDt * 0.5);
+        }
       }
     }
 
@@ -1092,6 +1109,9 @@ export class Game {
         ]).then(() => this.kile2?.ensurePendingEnvAttached()),
       );
     }
+    if (this.rogue?.active) {
+      preloadTasks.push(this.rogue.ensureAssetsReady());
+    }
     if (this.nonnah?.active) {
       preloadTasks.push(
         Promise.all([
@@ -1137,6 +1157,7 @@ export class Game {
         !this.sullust?.active &&
         !this.corellia?.active &&
         !this.kile2?.active &&
+        !this.rogue?.active &&
         !this.jediStarfighter?.active &&
         !this.republicCommando?.active)
     ) {
@@ -1214,6 +1235,7 @@ export class Game {
       [this.nonnah?.group, !!this.nonnah?.active],
       [this.corellia?.group, !!this.corellia?.active],
       [this.kile2?.group, !!this.kile2?.active],
+      [this.rogue?.group, !!this.rogue?.active],
       [this.podrace?.group, !!this.podrace?.active],
       [this.coruscantCity?.group, !!this.coruscantCity?.active],
       [this.order66?.group, !!this.order66?.active],
@@ -1292,6 +1314,7 @@ export class Game {
     if (this.sullust?.active) this.sullust.exit();
     if (this.corellia?.active) this.corellia.exit();
     if (this.kile2?.active) this.kile2.exit();
+    if (this.rogue?.active) this.rogue.exit();
     if (this.jediStarfighter?.active) this.jediStarfighter.exit();
     if (this.republicCommando?.active) this.republicCommando.exit();
     if (this.podrace?.active) this.podrace.exit();
@@ -1319,6 +1342,7 @@ export class Game {
     if (this.sullust?.active) this.sullust.exit();
     if (this.corellia?.active) this.corellia.exit();
     if (this.kile2?.active) this.kile2.exit();
+    if (this.rogue?.active) this.rogue.exit();
     if (this.jediStarfighter?.active) this.jediStarfighter.exit();
     if (this.republicCommando?.active) this.republicCommando.exit();
     if (this.podrace?.active) this.podrace.exit();
@@ -1346,6 +1370,7 @@ export class Game {
     if (this.sullust?.active) this.sullust.exit();
     if (this.corellia?.active) this.corellia.exit();
     if (this.kile2?.active) this.kile2.exit();
+    if (this.rogue?.active) this.rogue.exit();
     if (this.jediStarfighter?.active) this.jediStarfighter.exit();
     if (this.republicCommando?.active) this.republicCommando.exit();
     if (this.podrace?.active) this.podrace.exit();
@@ -1380,6 +1405,7 @@ export class Game {
     if (this.sullust?.active) this.sullust.exit();
     if (this.corellia?.active) this.corellia.exit();
     if (this.kile2?.active) this.kile2.exit();
+    if (this.rogue?.active) this.rogue.exit();
     if (this.jediStarfighter?.active) this.jediStarfighter.exit();
     if (this.republicCommando?.active) this.republicCommando.exit();
     if (this.assault?.active) this.exitStarshipAssault(false);
@@ -1403,6 +1429,7 @@ export class Game {
     if (this.nonnah?.active) this.nonnah.exit();
     if (this.sullust?.active) this.sullust.exit();
     if (this.kile2?.active) this.kile2.exit();
+    if (this.rogue?.active) this.rogue.exit();
     if (this.jediStarfighter?.active) this.jediStarfighter.exit();
     if (this.republicCommando?.active) this.republicCommando.exit();
     if (this.assault?.active) this.exitStarshipAssault(false);
@@ -1443,12 +1470,38 @@ export class Game {
     this.research.log('kile2_start', { variant });
   }
 
+  startRogueMission(missionId: RogueMissionId, variant?: ShipVariant) {
+    if (this.order66?.active) this.order66.exit();
+    if (this.campaign?.active) this.campaign.exit();
+    if (this.nonnah?.active) this.nonnah.exit();
+    if (this.sullust?.active) this.sullust.exit();
+    if (this.corellia?.active) this.corellia.exit();
+    if (this.kile2?.active) this.kile2.exit();
+    if (this.jediStarfighter?.active) this.jediStarfighter.exit();
+    if (this.republicCommando?.active) this.republicCommando.exit();
+    if (this.assault?.active) this.exitStarshipAssault(false);
+    if (this.podrace?.active) this.podrace.exit();
+    if (this.coruscantCity?.active) this.coruscantCity.exit();
+    this.forceFoot();
+    this.scorch.clear();
+    this.debris.clear();
+    this.crashes.clear();
+    this.hud.toggleMap(false);
+    const spec = getRogueMissionSpec(missionId);
+    this.rogue.enter(missionId, variant ?? spec.defaultShip);
+    this.cinematic.setEnvPreset(spec.envPreset);
+    this.cinematic.setBloom(true, 0.24, 0.36, 1.36);
+    this.applyPerfTier();
+    this.research.log('rogue_start', { missionId, variant: variant ?? spec.defaultShip });
+  }
+
   startSullust(skipHangar = false, variant: ShipVariant = 'ywing') {
     if (this.order66?.active) this.order66.exit();
     if (this.campaign?.active) this.campaign.exit();
     if (this.nonnah?.active) this.nonnah.exit();
     if (this.corellia?.active) this.corellia.exit();
     if (this.kile2?.active) this.kile2.exit();
+    if (this.rogue?.active) this.rogue.exit();
     if (this.jediStarfighter?.active) this.jediStarfighter.exit();
     if (this.republicCommando?.active) this.republicCommando.exit();
     if (this.assault?.active) this.exitStarshipAssault(false);
@@ -1473,6 +1526,7 @@ export class Game {
     if (this.sullust?.active) this.sullust.exit();
     if (this.corellia?.active) this.corellia.exit();
     if (this.kile2?.active) this.kile2.exit();
+    if (this.rogue?.active) this.rogue.exit();
     if (this.republicCommando?.active) this.republicCommando.exit();
     if (this.assault?.active) this.exitStarshipAssault(false);
     if (this.podrace?.active) this.podrace.exit();
@@ -1496,6 +1550,7 @@ export class Game {
     if (this.sullust?.active) this.sullust.exit();
     if (this.corellia?.active) this.corellia.exit();
     if (this.kile2?.active) this.kile2.exit();
+    if (this.rogue?.active) this.rogue.exit();
     if (this.jediStarfighter?.active) this.jediStarfighter.exit();
     if (this.assault?.active) this.exitStarshipAssault(false);
     if (this.podrace?.active) this.podrace.exit();
@@ -1529,6 +1584,7 @@ export class Game {
     if (this.sullust?.active) this.sullust.exit();
     if (this.corellia?.active) this.corellia.exit();
     if (this.kile2?.active) this.kile2.exit();
+    if (this.rogue?.active) this.rogue.exit();
     if (this.jediStarfighter?.active) this.jediStarfighter.exit();
     if (this.republicCommando?.active) this.republicCommando.exit();
     if (this.assault?.active) this.exitStarshipAssault(false);
@@ -1554,6 +1610,7 @@ export class Game {
     if (this.sullust?.active) this.sullust.exit();
     if (this.corellia?.active) this.corellia.exit();
     if (this.kile2?.active) this.kile2.exit();
+    if (this.rogue?.active) this.rogue.exit();
     if (this.jediStarfighter?.active) this.jediStarfighter.exit();
     if (this.republicCommando?.active) this.republicCommando.exit();
     if (this.assault?.active) this.exitStarshipAssault(false);
@@ -1590,6 +1647,7 @@ export class Game {
     if (this.sullust?.active) this.sullust.exit();
     if (this.corellia?.active) this.corellia.exit();
     if (this.kile2?.active) this.kile2.exit();
+    if (this.rogue?.active) this.rogue.exit();
     if (this.jediStarfighter?.active) this.jediStarfighter.exit();
     if (this.republicCommando?.active) this.republicCommando.exit();
     if (this.podrace?.active) this.podrace.exit();
@@ -1651,6 +1709,7 @@ export class Game {
     if (this.sullust?.active) this.sullust.exit();
     if (this.corellia?.active) this.corellia.exit();
     if (this.kile2?.active) this.kile2.exit();
+    if (this.rogue?.active) this.rogue.exit();
     if (this.jediStarfighter?.active) this.jediStarfighter.exit();
     if (this.republicCommando?.active) {
       this.republicCommando.exit();
@@ -2281,6 +2340,9 @@ export class Game {
     if (this.kile2?.active) {
       return this.kile2.checkBoltHit(b, from, to);
     }
+    if (this.rogue?.active) {
+      return this.rogue.checkBoltHit(b, from, to);
+    }
     if (this.jediStarfighter?.active) {
       return this.jediStarfighter.checkBoltHit(b, from, to);
     }
@@ -2416,6 +2478,7 @@ export class Game {
     if (this.nonnah?.active) return this.nonnah.getEnemyTargets();
     if (this.corellia?.active) return this.corellia.getEnemyTargets();
     if (this.kile2?.active) return this.kile2.getEnemyTargets();
+    if (this.rogue?.active) return this.rogue.getEnemyTargets();
     if (this.campaign?.active) {
       const spaceTgts = this.campaign.getEnemyTargets();
       if (spaceTgts.length > 0) return spaceTgts;
@@ -2503,6 +2566,9 @@ export class Game {
     }
     if (this.kile2?.active) {
       return this.kile2.leadPoint(s.pos, s.forward, boltSpd)?.point ?? null;
+    }
+    if (this.rogue?.active) {
+      return this.rogue.leadPoint(s.pos, s.forward, boltSpd)?.point ?? null;
     }
     if (this.campaign?.active) {
       return this.campaign.leadPoint(s.pos, s.forward, boltSpd)?.point ?? null;
@@ -2661,13 +2727,13 @@ export class Game {
       if (inp.pressed('F9')) this.spawnNear('arc170');
 
       const canHideUiKeyJ = inp.pressed('KeyJ');
-      const allowPadHideUi = !this.republicCommando?.active && inp.padPressed(PAD.L3);
+      const allowPadHideUi = !this.republicCommando?.active && this.player.mode !== 'ship' && inp.padPressed(PAD.L3);
       if (!inp.isMobile && (canHideUiKeyJ || inp.pressed('F10') || allowPadHideUi)) {
         this.hud.toggleUiHidden();
       }
       const usingResolveHealH = this.player.mode === 'foot' && !this.player.dead && this.player.saberOn && this.player.canResolveHeal();
       if (inp.pressed('KeyH') && !usingResolveHealH) this.hud.toggleHelp();
-      if (!this.order66?.active && !this.campaign?.active && !this.assault?.active && !this.nonnah?.active && !this.sullust?.active && !this.corellia?.active && !this.kile2?.active && !this.jediStarfighter?.active && !this.republicCommando?.active && !this.podrace?.active && (inp.pressed('KeyM') || inp.padPressed(PAD.BACK))) {
+      if (!this.order66?.active && !this.campaign?.active && !this.assault?.active && !this.nonnah?.active && !this.sullust?.active && !this.corellia?.active && !this.kile2?.active && !this.rogue?.active && !this.jediStarfighter?.active && !this.republicCommando?.active && !this.podrace?.active && (inp.pressed('KeyM') || inp.padPressed(PAD.BACK))) {
         this.hud.toggleMap();
       }
       if (inp.pressed('KeyN')) {
@@ -2713,6 +2779,8 @@ export class Game {
               ? (this.corellia.completed ? 'victory' : 'assault_bespin')
               : this.kile2?.active
                 ? (this.kile2.completed ? 'victory' : 'assault_atmo')
+              : this.rogue?.active
+                ? (this.rogue.completed ? 'victory' : 'assault_gcw')
             : this.jediStarfighter?.active
               ? (this.jediStarfighter.completed ? 'victory' : 'squadron_geonosis')
               : this.assault?.active
@@ -2800,9 +2868,10 @@ export class Game {
         this.sullust?.active ||
         this.corellia?.active ||
         this.kile2?.active ||
+        this.rogue?.active ||
         this.jediStarfighter?.active
       );
-      const cadenced = !highSpeedAerial && this.perfTier <= 2;
+      const cadenced = !highSpeedAerial && (this.perfTier <= 2 || (this.perfTier === 3 && this.isInSphericalMode()));
       if (!cadenced || (this.renderFrameIdx & 1) === 0) {
         this.renderer.shadowMap.needsUpdate = true;
       }
@@ -2820,6 +2889,7 @@ export class Game {
         this.nonnah?.group,
         this.corellia?.group,
         this.kile2?.group,
+        this.rogue?.group,
         this.space?.group,
       ]) {
         if (grp && grp.visible) {
@@ -3314,6 +3384,7 @@ export class Game {
       this.nonnah?.isCutsceneActive() ||
       this.corellia?.isCutsceneActive() ||
       this.kile2?.isCutsceneActive() ||
+      this.rogue?.isCutsceneActive() ||
       this.sullust?.inHangar ||
       this.sullust?.isLaunchingFromHangar ||
       this.jediStarfighter?.inHangar ||
@@ -3366,6 +3437,8 @@ export class Game {
       this.corellia.update(dt);
     } else if (this.kile2?.active) {
       this.kile2.update(dt);
+    } else if (this.rogue?.active) {
+      this.rogue.update(dt);
     } else if (this.jediStarfighter?.active) {
       this.jediStarfighter.update(dt);
     } else if (this.podrace?.active) {
@@ -3397,12 +3470,12 @@ export class Game {
     this.crashes.update(dt);
     this.hyperspace.update(dt);
     this.scorch.update(dt);
-    if (!this.order66.active && !this.campaign.active && !this.assault.active && !this.nonnah.active && !this.sullust.active && !this.corellia.active && !this.kile2.active && !this.jediStarfighter.active && !this.republicCommando.active && !this.podrace.active) {
+    if (!this.order66.active && !this.campaign.active && !this.assault.active && !this.nonnah.active && !this.sullust.active && !this.corellia.active && !this.kile2.active && !this.rogue.active && !this.jediStarfighter.active && !this.republicCommando.active && !this.podrace.active) {
       this.collectShards();
       this.trackAreas();
     }
 
-    if (!this.order66.active && !this.campaign.active && !this.assault.active && !this.nonnah.active && !this.sullust.active && !this.corellia.active && !this.kile2.active && !this.jediStarfighter.active && !this.republicCommando.active && !this.podrace.active && p.mode === 'foot' && !p.dead) {
+    if (!this.order66.active && !this.campaign.active && !this.assault.active && !this.nonnah.active && !this.sullust.active && !this.corellia.active && !this.kile2.active && !this.rogue.active && !this.jediStarfighter.active && !this.republicCommando.active && !this.podrace.active && p.mode === 'foot' && !p.dead) {
       if (Math.hypot(p.pos.x - TEMPLE.x, p.pos.z - TEMPLE.z) < 160) p.respawnPoint.set(TEMPLE.x, 0, TEMPLE.z + 70);
       else if (Math.hypot(p.pos.x - SPAWNS.player.x, p.pos.z - SPAWNS.player.z) < 300) p.respawnPoint.set(SPAWNS.player.x, 0, SPAWNS.player.z);
     }
@@ -3575,6 +3648,7 @@ export class Game {
           this.nonnah?.isCutsceneActive() ||
           this.corellia?.isCutsceneActive() ||
           this.kile2?.isCutsceneActive() ||
+          this.rogue?.isCutsceneActive() ||
           this.campaign?.isCutsceneActive() ||
           this.sullust?.isLaunchingFromHangar ||
           this.jediStarfighter?.isLaunchingFromHangar
@@ -3648,7 +3722,7 @@ export class Game {
         av.updateGear(clothDt);
       }
     }
-    const inDedicatedMode = !!(this.assault?.active || this.campaign?.active || this.nonnah?.active || this.sullust?.active || this.corellia?.active || this.kile2?.active || this.jediStarfighter?.active || this.podrace?.active);
+    const inDedicatedMode = !!(this.assault?.active || this.campaign?.active || this.nonnah?.active || this.sullust?.active || this.corellia?.active || this.kile2?.active || this.rogue?.active || this.jediStarfighter?.active || this.podrace?.active);
     if (!inDedicatedMode && !this.order66?.active) {
       this.world.updateFX(this.time, dt);
     }

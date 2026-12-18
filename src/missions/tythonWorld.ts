@@ -15,6 +15,7 @@ import {
   protectCustomShaderMaterial,
   type FotgModelKey,
 } from '../entities/fotgModels';
+import { cloneOgModel, loadOgModel } from '../entities/openGalaxyModels';
 import { cloneEnvKit, preloadEnvKitsForMap, type EnvKitKey, type EnvSkinKey } from '../world/envPhotogrammetry';
 import { createAtAtRig, type AtAtRigController } from '../entities/vehicleRig';
 import { buildRogueLiteFighterMesh } from '../entities/shipMeshes';
@@ -103,6 +104,7 @@ import {
   buildTythonScrubBushes,
   buildTythonSphericalRivers,
   buildTythonSphericalSeaStacks,
+  buildTythonRedwoodGroves,
   buildTythonTrees,
   buildTythonWbwBanner,
   createAshlaSphereMesh,
@@ -178,6 +180,13 @@ export const TYTHON_SPACEPORT_SPECS: readonly {
   dir: s.dir.clone(),
   elev: s.elev,
 }));
+
+// Precomputed cosine bounds for sphereVertexColor POI tinting (eliminates Math.acos calls in hot loops)
+const BASE_TINT_MIN_DOT = Math.cos(76 / TYTHON_SPHERE_RADIUS);
+const SEE_TINT_MIN_DOT = Math.cos(280 / TYTHON_SPHERE_RADIUS);
+const SITH_TINT_MIN_DOT = Math.cos(210 / TYTHON_SPHERE_RADIUS);
+const MONO_TINT_MIN_DOT = Math.cos(260 / TYTHON_SPHERE_RADIUS);
+const CLIFF_TINT_MIN_DOT = Math.cos(160 / TYTHON_SPHERE_RADIUS);
 
 // Extra Planetary Exploration POIs
 export const TYTHON_VENATOR_WRECK_POS = surfacePos(TYTHON_SPHERE_BODY, POI_VENATOR_WRECK.dir);
@@ -2230,16 +2239,25 @@ export class TythonWorld {
   private towns: TythonTown[] = [];
   private spaceports: TythonSpaceport[] = [];
 
-  // Camera-centered high-detail curved inner terrain patch (720m x 720m, snaps at >= 56m arc threshold)
+  // Camera-centered high-detail curved inner terrain patch (720m x 720m, time-sliced snaps at >= 92m arc threshold)
   private innerTerrainMesh: THREE.Mesh | null = null;
-  private innerTerrainSegs = 84;
+  private innerTerrainSegs = 56;
   private innerTerrainSize = 720;
   private innerPatchBodyId: 'tython' | 'ashla' | null = null;
   private innerPatchDir = new THREE.Vector3(0, 1, 0);
   private innerPatchSnapped = false;
   private innerElevGrid: Float32Array | null = null;
-  private pendingFoliageSnap = false;
-  private pendingFoliageAlt = 0;
+  private innerStagePos: Float32Array | null = null;
+  private innerStageNrm: Float32Array | null = null;
+  private innerStageCol: Float32Array | null = null;
+  private innerStageAo: Float32Array | null = null;
+  private innerBuildActive = false;
+  private innerBuildRow = 0;
+  private innerBuildPhase: 0 | 1 = 0;
+  private innerBuildDir = new THREE.Vector3(0, 1, 0);
+  private innerBuildEast = new THREE.Vector3(1, 0, 0);
+  private innerBuildNorth = new THREE.Vector3(0, 0, -1);
+  private innerBuildAlt = 0;
   private podraceVisSynced: boolean | null = null;
   private sphericalFoliage: TythonSphericalFoliage | null = null;
   private foliageClearings: { dir: THREE.Vector3; radiusM: number }[] = [];
@@ -2556,8 +2574,9 @@ export class TythonWorld {
     this.discoveredPois.add('rebel_base');
     this.innerPatchSnapped = false;
     this.innerPatchBodyId = null;
-    this.pendingFoliageSnap = false;
-    this.pendingFoliageAlt = 0;
+    this.innerBuildActive = false;
+    this.innerBuildRow = 0;
+    this.innerBuildPhase = 0;
     this.podraceVisSynced = null;
 
     if (freeRoam) {
@@ -2960,16 +2979,34 @@ export class TythonWorld {
       out.setHex(0xb09f88).lerp(_tyFlashCol.setHex(0xdce4ee), smoothstep(96, 134, elev));
     }
 
-    const baseArc = greatCircleArcMeters(TYTHON_SPHERE_BODY, dir, POI_REBEL_BASE.dir);
-    if (baseArc < 76) out.lerp(_tyFlashCol.setHex(0xb2a896), (1 - smoothstep(24, 76, baseArc)) * 0.55);
-    const seeArc = greatCircleArcMeters(TYTHON_SPHERE_BODY, dir, POI_SEEING_STONE.dir);
-    if (seeArc < 280) out.lerp(_tyFlashCol.setHex(0xbeb29c), (1 - smoothstep(40, 280, seeArc)) * 0.72);
-    const sithArc = greatCircleArcMeters(TYTHON_SPHERE_BODY, dir, POI_SITH_TEMPLE.dir);
-    if (sithArc < 210) out.lerp(_tyFlashCol.setHex(0x504952), (1 - smoothstep(55, 210, sithArc)) * 0.82);
-    const monoArc = greatCircleArcMeters(TYTHON_SPHERE_BODY, dir, POI_MONOLITH.dir);
-    if (monoArc < 260) out.lerp(_tyFlashCol.setHex(0x463d4e), (1 - smoothstep(60, 260, monoArc)) * 0.78);
-    const cliffArc = greatCircleArcMeters(TYTHON_SPHERE_BODY, dir, POI_ATAT_CLIFF.dir);
-    if (cliffArc < 160) out.lerp(_tyFlashCol.setHex(0x82888e), (1 - smoothstep(45, 160, cliffArc)) * 0.68);
+    const dx = dir.x;
+    const dy = dir.y;
+    const dz = dir.z;
+    const baseDot = dx * POI_REBEL_BASE.dir.x + dy * POI_REBEL_BASE.dir.y + dz * POI_REBEL_BASE.dir.z;
+    if (baseDot > BASE_TINT_MIN_DOT) {
+      const baseArc = Math.sqrt(Math.max(0, 2 - 2 * baseDot)) * TYTHON_SPHERE_RADIUS;
+      out.lerp(_tyFlashCol.setHex(0xb2a896), (1 - smoothstep(24, 76, baseArc)) * 0.55);
+    }
+    const seeDot = dx * POI_SEEING_STONE.dir.x + dy * POI_SEEING_STONE.dir.y + dz * POI_SEEING_STONE.dir.z;
+    if (seeDot > SEE_TINT_MIN_DOT) {
+      const seeArc = Math.sqrt(Math.max(0, 2 - 2 * seeDot)) * TYTHON_SPHERE_RADIUS;
+      out.lerp(_tyFlashCol.setHex(0xbeb29c), (1 - smoothstep(40, 280, seeArc)) * 0.72);
+    }
+    const sithDot = dx * POI_SITH_TEMPLE.dir.x + dy * POI_SITH_TEMPLE.dir.y + dz * POI_SITH_TEMPLE.dir.z;
+    if (sithDot > SITH_TINT_MIN_DOT) {
+      const sithArc = Math.sqrt(Math.max(0, 2 - 2 * sithDot)) * TYTHON_SPHERE_RADIUS;
+      out.lerp(_tyFlashCol.setHex(0x504952), (1 - smoothstep(55, 210, sithArc)) * 0.82);
+    }
+    const monoDot = dx * POI_MONOLITH.dir.x + dy * POI_MONOLITH.dir.y + dz * POI_MONOLITH.dir.z;
+    if (monoDot > MONO_TINT_MIN_DOT) {
+      const monoArc = Math.sqrt(Math.max(0, 2 - 2 * monoDot)) * TYTHON_SPHERE_RADIUS;
+      out.lerp(_tyFlashCol.setHex(0x463d4e), (1 - smoothstep(60, 260, monoArc)) * 0.78);
+    }
+    const cliffDot = dx * POI_ATAT_CLIFF.dir.x + dy * POI_ATAT_CLIFF.dir.y + dz * POI_ATAT_CLIFF.dir.z;
+    if (cliffDot > CLIFF_TINT_MIN_DOT) {
+      const cliffArc = Math.sqrt(Math.max(0, 2 - 2 * cliffDot)) * TYTHON_SPHERE_RADIUS;
+      out.lerp(_tyFlashCol.setHex(0x82888e), (1 - smoothstep(45, 160, cliffArc)) * 0.68);
+    }
   }
 
   syncSunAfterVisuals(): void {
@@ -3024,7 +3061,7 @@ export class TythonWorld {
 
     // 2. Camera-Centered Curved High-Detail Surface Patch (desktop only; mobile uses sphere directly to avoid shader + mesh overhead)
     if (!isMobile) {
-      this.innerTerrainSegs = 84;
+      this.innerTerrainSegs = 56;
       this.innerTerrainSize = 720;
       const innerGeo = new THREE.PlaneGeometry(this.innerTerrainSize, this.innerTerrainSize, this.innerTerrainSegs, this.innerTerrainSegs);
       const innerCount = innerGeo.attributes.position.count;
@@ -3039,10 +3076,11 @@ export class TythonWorld {
       innerMat.polygonOffsetUnits = -2;
       upgradeTythonTerrainMaterial(innerMat, shared, false);
       this.innerTerrainMesh = new THREE.Mesh(innerGeo, innerMat);
-      this.innerTerrainMesh.renderOrder = 0;
+      this.innerTerrainMesh.renderOrder = -1;
       this.innerTerrainMesh.receiveShadow = true;
       this.innerTerrainMesh.frustumCulled = false;
       this.group.add(this.innerTerrainMesh);
+      this.ensureInnerStageBuffers(innerCount);
     } else {
       this.innerTerrainMesh = null;
     }
@@ -3078,7 +3116,7 @@ export class TythonWorld {
     }
 
     // 6. Organic multi-branch broadleaf & tiered conifer forests radially aligned across all 5 continents
-    const maxTrees = ultraLow ? 220 : isMobile ? 780 : 4800;
+    const maxTrees = ultraLow ? 220 : isMobile ? 780 : 3200;
     const treeHeights: number[] = [];
     const treeTransforms: THREE.Matrix4[] = [];
     const worldScrubTransforms: THREE.Matrix4[] = [];
@@ -3086,7 +3124,7 @@ export class TythonWorld {
     const tDir = new THREE.Vector3();
     const tPos = new THREE.Vector3();
 
-    // Bias ~45% of trees around major northern & temperate POIs so landing zones feel lush, ~55% globally across sphere
+    // Bias ~60% of trees around major northern & temperate POIs so landing zones feel lush, ~40% globally across sphere
     const biomeSeeds = [
       POI_REBEL_BASE.dir,
       POI_FIRST_TEMPLE.dir,
@@ -3109,7 +3147,7 @@ export class TythonWorld {
     const sN = new THREE.Vector3();
 
     for (let attempt = 0; attempt < maxTrees * 6 && treeTransforms.length < maxTrees; attempt++) {
-      if (attempt % 2 === 0) {
+      if (attempt % 5 < 3) {
         // Biased cluster around continent biomes
         const seed = biomeSeeds[attempt % biomeSeeds.length];
         surfaceBasis(seed, sE, sN);
@@ -3162,10 +3200,16 @@ export class TythonWorld {
       for (const o of buildTythonTrees(treeTransforms, treeHeights, shared, isMobile, this.rnd)) {
         this.group.add(o);
       }
+      if (!ultraLow) {
+        const redwoodXforms = treeTransforms.filter((_, idx) => idx % 3 === 0);
+        for (const o of buildTythonRedwoodGroves(redwoodXforms, isMobile)) {
+          this.group.add(o);
+        }
+      }
     }
 
     // 7. Planetary Botanical Scrub Bushes & Coastal Underwood across all continents
-    const maxScrub = ultraLow ? 100 : isMobile ? 450 : 2400;
+    const maxScrub = ultraLow ? 100 : isMobile ? 450 : 1400;
     for (let attempt = 0; attempt < maxScrub * 5 && worldScrubTransforms.length < maxScrub; attempt++) {
       if (attempt % 3 !== 0) {
         const seed = biomeSeeds[attempt % biomeSeeds.length];
@@ -3202,8 +3246,9 @@ export class TythonWorld {
       worldScrubTransforms.push(dummy.matrix.clone());
     }
     if (worldScrubTransforms.length > 0) {
-      const scrubIm = buildTythonScrubBushes(worldScrubTransforms, shared, isMobile, this.rnd);
-      if (scrubIm) this.group.add(scrubIm);
+      for (const o of buildTythonScrubBushes(worldScrubTransforms, shared, isMobile, this.rnd)) {
+        this.group.add(o);
+      }
     }
 
     // 8. Photogrammetry Rock Outcrops & Weathered Ruins along mountains, rivers & exploration POIs
@@ -3224,6 +3269,12 @@ export class TythonWorld {
       const skinKey: EnvSkinKey = useKitbash ? 'tatooine_sand' : 'tython_granite';
       const prop = cloneEnvKit(kitKey, skinKey, isMobile);
       if (!prop) continue;
+      prop.traverse((o) => {
+        if ((o as THREE.Mesh).isMesh) {
+          o.castShadow = false;
+          o.receiveShadow = true;
+        }
+      });
       const anchor = photoAnchors[i % photoAnchors.length];
       surfaceBasis(anchor, sE, sN);
       const a = this.rnd() * Math.PI * 2;
@@ -3357,6 +3408,34 @@ export class TythonWorld {
       });
       homeStd.position.set(9.5, 0, 5.5);
       homeG.add(homeStd);
+    }
+
+    // D1 Open-Galaxy Support Droids at Mace Sanctuary & Rebel Base Medbay
+    const isMobTython = this.game.input.isMobile;
+    if (!this.game.isUltraLowGraphics) {
+      const mountBaseDroid = (
+        ogKey: 'droid_fx7' | 'droid_21b' | 'droid_r4' | 'droid_ito' | 'droid_mk4' | 'droid_probe_og',
+        maxH: number,
+        lx: number,
+        ly: number,
+        lz: number,
+        yaw: number,
+      ) => {
+        void loadOgModel(ogKey, isMobTython).then((loaded) => {
+          if (!loaded || !baseG.parent) return;
+          const mdl = cloneOgModel(ogKey, maxH);
+          if (!mdl) return;
+          mdl.position.set(lx, ly, lz);
+          mdl.rotation.y = yaw;
+          baseG.add(mdl);
+        });
+      };
+      mountBaseDroid('droid_fx7', 1.85, -13.4, 0.0, 18.2, 0.4);
+      mountBaseDroid('droid_21b', 1.95, -15.6, 0.0, 19.8, -0.5);
+      mountBaseDroid('droid_r4', 1.15, 7.8, 0.0, -8.5, 2.2);
+      mountBaseDroid('droid_ito', 0.85, -11.2, 1.8, 12.6, 0.0);
+      mountBaseDroid('droid_mk4', 1.1, 14.5, 0.4, 15.2, -0.8);
+      mountBaseDroid('droid_probe_og', 2.1, -28.0, 2.2, -22.0, 1.1);
     }
 
     // 2. Growing Rebel Base Tiers (0..7) with landing pads, bunkers, radar dish, turrets & playable starfighters!
@@ -4208,8 +4287,9 @@ export class TythonWorld {
       }
     }
     if (this.visShared && scrubMatrices.length > 0) {
-      const scrubMesh = buildTythonScrubBushes(scrubMatrices, this.visShared, this.game.input.isMobile, this.rnd);
-      if (scrubMesh) g.add(scrubMesh);
+      for (const o of buildTythonScrubBushes(scrubMatrices, this.visShared, this.game.input.isMobile, this.rnd)) {
+        g.add(o);
+      }
     }
 
     // Shimmering translucent pale-cyan/ice-blue Force energy beam pillar rising straight into the clouds
@@ -6447,81 +6527,42 @@ export class TythonWorld {
     };
   }
 
-  private updateInnerTerrain(fp: THREE.Vector3): void {
-    const mesh = this.innerTerrainMesh;
-    if (!mesh) return;
-    const dom = resolveDominantSphericalBody(fp, TYTHON_SPHERICAL_BODIES, _domRes);
-    if (!dom || dom.alt > 165) {
-      mesh.visible = false;
-      this.sphericalFoliage?.updatePatch(TYTHON_SPHERE_BODY, this.innerPatchDir, this.foliageClearings, 999);
-      return;
+  private ensureInnerStageBuffers(vertCount: number): void {
+    if (!this.innerElevGrid || this.innerElevGrid.length !== vertCount) {
+      this.innerElevGrid = new Float32Array(vertCount);
+      this.innerStagePos = new Float32Array(vertCount * 3);
+      this.innerStageNrm = new Float32Array(vertCount * 3);
+      this.innerStageCol = new Float32Array(vertCount * 3);
+      this.innerStageAo = new Float32Array(vertCount);
     }
+  }
 
-    const body = dom.body;
-    // Only use high-detail curved surface patch on Tython (Ashla R=360m cube-sphere is already dense!)
-    if (body.id !== 'tython') {
-      mesh.visible = false;
-      this.sphericalFoliage?.updatePatch(body, dom.up, this.foliageClearings, dom.alt);
-      return;
-    }
-
-    mesh.visible = true;
-    if (this.pendingFoliageSnap) {
-      this.pendingFoliageSnap = false;
-      this.sphericalFoliage?.updatePatch(body, this.innerPatchDir, this.foliageClearings, this.pendingFoliageAlt);
-    }
-    const snapArcM = 56; // >= 30m coarse arc snap step (Rule 2!)
-    const movedArc = this.innerPatchSnapped && this.innerPatchBodyId === body.id
-      ? greatCircleArcMeters(body, dom.up, this.innerPatchDir)
-      : 1e9;
-    if (movedArc < snapArcM) return;
-
-    const firstSnap = !this.innerPatchSnapped;
-    this.innerPatchBodyId = body.id;
-    this.innerPatchDir.copy(dom.up);
-    this.innerPatchSnapped = true;
-
-    // Stagger foliage rebuild onto next frame after initial spawn so terrain + grass never spike together
-    if (firstSnap) {
-      this.sphericalFoliage?.updatePatch(body, this.innerPatchDir, this.foliageClearings, dom.alt);
-    } else {
-      this.pendingFoliageSnap = true;
-      this.pendingFoliageAlt = dom.alt;
-    }
-
-    const geo = mesh.geometry;
-    const pos = geo.attributes.position as THREE.BufferAttribute;
-    const nrm = geo.attributes.normal as THREE.BufferAttribute;
-    const cols = geo.attributes.color as THREE.BufferAttribute;
-    const aoAttr = geo.attributes.aAO as THREE.BufferAttribute;
-    const posArr = pos.array as Float32Array;
-    const nrmArr = nrm.array as Float32Array;
-    const colArr = cols.array as Float32Array;
-    const aoArr = aoAttr.array as Float32Array;
-    const half = this.innerTerrainSize * 0.5;
+  private runInnerTerrainRows(startRow: number, endRow: number): void {
     const segs = this.innerTerrainSegs;
-    const step = this.innerTerrainSize / segs;
     const n = segs + 1;
+    this.ensureInnerStageBuffers(n * n);
+    const body = TYTHON_SPHERE_BODY;
+    const half = this.innerTerrainSize * 0.5;
+    const step = this.innerTerrainSize / segs;
     const invR = 1 / body.radius;
-
-    surfaceBasis(this.innerPatchDir, _vEast, _vNorth);
+    const elevGrid = this.innerElevGrid!;
+    const posArr = this.innerStagePos!;
+    const colArr = this.innerStageCol!;
+    const dir = this.innerBuildDir;
+    const east = this.innerBuildEast;
+    const north = this.innerBuildNorth;
     const vDir = _v1;
     const tmpC = _tyTmpCol;
 
-    // 1. Place every curved patch vertex at center + dir * (surfaceRadiusAt(dir) + 0.06 - circular skirt)
-    if (!this.innerElevGrid || this.innerElevGrid.length !== n * n) {
-      this.innerElevGrid = new Float32Array(n * n);
-    }
-    const elevGrid = this.innerElevGrid;
-    for (let j = 0; j < n; j++) {
+    for (let j = startRow; j < endRow; j++) {
       const sOff = -half + j * step;
       for (let i = 0; i < n; i++) {
         const eOff = -half + i * step;
         const idx = j * n + i;
         vDir
-          .copy(this.innerPatchDir)
-          .addScaledVector(_vEast, eOff * invR)
-          .addScaledVector(_vNorth, -sOff * invR)
+          .copy(dir)
+          .addScaledVector(east, eOff * invR)
+          .addScaledVector(north, -sOff * invR)
           .normalize();
         const elev = tythonSphereElev(vDir);
         elevGrid[idx] = elev;
@@ -6539,9 +6580,28 @@ export class TythonWorld {
         colArr[o + 2] = tmpC.b;
       }
     }
+  }
 
-    // 2. Inline finite-difference radial normals & matched valley AO directly from elevGrid (zero computeVertexNormals() spike!)
+  private finishInnerTerrainNormalsAndCommit(): void {
+    const mesh = this.innerTerrainMesh;
+    if (!mesh) return;
+    const body = TYTHON_SPHERE_BODY;
+    const segs = this.innerTerrainSegs;
+    const n = segs + 1;
+    this.ensureInnerStageBuffers(n * n);
+    const half = this.innerTerrainSize * 0.5;
+    const step = this.innerTerrainSize / segs;
+    const invR = 1 / body.radius;
     const inv2Step = 0.5 / step;
+    const elevGrid = this.innerElevGrid!;
+    const nrmArr = this.innerStageNrm!;
+    const aoArr = this.innerStageAo!;
+    const dir = this.innerBuildDir;
+    const east = this.innerBuildEast;
+    const north = this.innerBuildNorth;
+    const vDir = _v1;
+
+    // Inline finite-difference radial normals & matched valley AO directly from elevGrid (zero computeVertexNormals() spike!)
     for (let j = 0; j < n; j++) {
       const jPrev = j > 0 ? j - 1 : j;
       const jNext = j < segs ? j + 1 : j;
@@ -6558,16 +6618,16 @@ export class TythonWorld {
         const eOff = -half + i * step;
 
         vDir
-          .copy(this.innerPatchDir)
-          .addScaledVector(_vEast, eOff * invR)
-          .addScaledVector(_vNorth, -sOff * invR)
+          .copy(dir)
+          .addScaledVector(east, eOff * invR)
+          .addScaledVector(north, -sOff * invR)
           .normalize();
         const dhE = (elevGrid[j * n + iNext] - elevGrid[j * n + iPrev]) * deScale;
         const dhS = (elevGrid[jNext * n + i] - elevGrid[jPrev * n + i]) * dsScale;
-        // South = -_vNorth, so radial normal = vDir - _vEast * dhE + _vNorth * dhS
-        const nx = vDir.x - _vEast.x * dhE + _vNorth.x * dhS;
-        const ny = vDir.y - _vEast.y * dhE + _vNorth.y * dhS;
-        const nz = vDir.z - _vEast.z * dhE + _vNorth.z * dhS;
+        // South = -north, so radial normal = vDir - east * dhE + north * dhS
+        const nx = vDir.x - east.x * dhE + north.x * dhS;
+        const ny = vDir.y - east.y * dhE + north.y * dhS;
+        const nz = vDir.z - east.z * dhE + north.z * dhS;
         const invL = 1 / Math.max(1e-6, Math.hypot(nx, ny, nz));
         const idx = j * n + i;
         const o = idx * 3;
@@ -6580,10 +6640,86 @@ export class TythonWorld {
         aoArr[idx] = clamp(1 - concave * 0.045, 0.42, 1.0);
       }
     }
+
+    const geo = mesh.geometry;
+    const pos = geo.attributes.position as THREE.BufferAttribute;
+    const nrm = geo.attributes.normal as THREE.BufferAttribute;
+    const cols = geo.attributes.color as THREE.BufferAttribute;
+    const aoAttr = geo.attributes.aAO as THREE.BufferAttribute;
+    (pos.array as Float32Array).set(this.innerStagePos!);
+    (nrm.array as Float32Array).set(nrmArr);
+    (cols.array as Float32Array).set(this.innerStageCol!);
+    (aoAttr.array as Float32Array).set(aoArr);
     pos.needsUpdate = true;
     nrm.needsUpdate = true;
     cols.needsUpdate = true;
     aoAttr.needsUpdate = true;
+  }
+
+  private updateInnerTerrain(fp: THREE.Vector3): void {
+    const mesh = this.innerTerrainMesh;
+    if (!mesh) return;
+    const dom = resolveDominantSphericalBody(fp, TYTHON_SPHERICAL_BODIES, _domRes);
+    if (!dom || dom.alt > 95) {
+      mesh.visible = false;
+      this.innerBuildActive = false;
+      this.sphericalFoliage?.beginPatch(TYTHON_SPHERE_BODY, this.innerPatchDir, this.foliageClearings, 999);
+      return;
+    }
+
+    const body = dom.body;
+    // Only use high-detail curved surface patch on Tython (Ashla R=360m cube-sphere is already dense!)
+    if (body.id !== 'tython') {
+      mesh.visible = false;
+      this.innerBuildActive = false;
+      this.sphericalFoliage?.beginPatch(body, dom.up, this.foliageClearings, dom.alt);
+      return;
+    }
+
+    mesh.visible = true;
+    this.sphericalFoliage?.stepPatch(380);
+
+    const n = this.innerTerrainSegs + 1;
+    if (this.innerBuildActive) {
+      if (this.innerBuildPhase === 0) {
+        const endRow = Math.min(n, this.innerBuildRow + 15);
+        this.runInnerTerrainRows(this.innerBuildRow, endRow);
+        this.innerBuildRow = endRow;
+        if (this.innerBuildRow >= n) this.innerBuildPhase = 1;
+        return;
+      }
+      this.finishInnerTerrainNormalsAndCommit();
+      this.innerBuildActive = false;
+      this.sphericalFoliage?.beginPatch(body, this.innerBuildDir, this.foliageClearings, this.innerBuildAlt, false);
+      return;
+    }
+
+    const snapArcM = 92; // >= 30m coarse arc snap step (Rule 2!)
+    const movedArc = this.innerPatchSnapped && this.innerPatchBodyId === body.id
+      ? greatCircleArcMeters(body, dom.up, this.innerPatchDir)
+      : 1e9;
+    if (movedArc < snapArcM) return;
+
+    const firstSnap = !this.innerPatchSnapped;
+    this.innerPatchBodyId = body.id;
+    this.innerPatchDir.copy(dom.up);
+    this.innerPatchSnapped = true;
+    this.innerBuildDir.copy(dom.up);
+    surfaceBasis(this.innerBuildDir, this.innerBuildEast, this.innerBuildNorth);
+    this.innerBuildAlt = dom.alt;
+
+    if (firstSnap || movedArc > 260) {
+      this.runInnerTerrainRows(0, n);
+      this.finishInnerTerrainNormalsAndCommit();
+      this.innerBuildActive = false;
+      this.sphericalFoliage?.beginPatch(body, this.innerBuildDir, this.foliageClearings, dom.alt, true);
+    } else {
+      this.innerBuildActive = true;
+      this.innerBuildPhase = 0;
+      this.innerBuildRow = Math.min(n, 15);
+      this.runInnerTerrainRows(0, this.innerBuildRow);
+      if (this.innerBuildRow >= n) this.innerBuildPhase = 1;
+    }
   }
 
   private updateOrbitalAscentAndCycle(dt: number): void {
