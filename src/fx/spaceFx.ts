@@ -225,14 +225,16 @@ export class HyperspaceTunnelFX {
     // Bright white-cyan radial glow texture shared by tunnel bore apex & reversion exit flash
     const c = document.createElement('canvas');
     c.width = c.height = 128;
-    const ctx = c.getContext('2d')!;
-    const g = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
-    g.addColorStop(0, 'rgba(255,255,255,1)');
-    g.addColorStop(0.32, 'rgba(195,246,255,0.96)');
-    g.addColorStop(0.66, 'rgba(72,188,255,0.48)');
-    g.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, 128, 128);
+    const ctx = c.getContext('2d');
+    if (ctx) {
+      const g = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
+      g.addColorStop(0, 'rgba(255,255,255,1)');
+      g.addColorStop(0.32, 'rgba(195,246,255,0.96)');
+      g.addColorStop(0.66, 'rgba(72,188,255,0.48)');
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 128, 128);
+    }
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
 

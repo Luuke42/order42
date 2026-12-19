@@ -93,13 +93,14 @@ export interface GroundEnemy {
 function makeHealthBar(color = '#ff4848', withPosture = false) {
   const c = document.createElement('canvas');
   c.width = 68; c.height = withPosture ? 16 : 10;
-  const ctx = c.getContext('2d')!;
+  const ctx = c.getContext('2d');
   const tex = new THREE.CanvasTexture(c);
   const spr = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: true, transparent: true, opacity: 0.90 }));
   spr.scale.set(0.76, withPosture ? 0.16 : 0.09, 1);
   spr.visible = false;
   let lastKey = '';
   const draw = (pct: number, posturePct = 1, broken = false) => {
+    if (!ctx) return;
     const q = Math.round(clamp(pct, 0, 1) * 50);
     const pq = withPosture ? Math.round(clamp(posturePct, 0, 1) * 50) : -1;
     const key = `${q}:${pq}:${broken ? 1 : 0}`;
@@ -312,53 +313,53 @@ function initRagdoll(
     }
 
     if (arc === 'overhead' || arc === 'dfa' || sy < -0.58) {
-      // Overhead cleave / DFA slam: crumple / slam face-down with NO upward pop!
+      // Overhead cleave / DFA slam: kneel & drop straight face-down with NO upward pop
       vel.set(sw.x * 0.55 + _d.x * 0.45, 0, sw.z * 0.55 + _d.z * 0.45);
-      if (vel.lengthSq() > 1e-4) vel.normalize().multiplyScalar(2.8 * mag);
-      vel.y = -2.8;
-      pitchV = 5.4 * mag;
-      targetPitch = Math.PI * 0.46;
-      rollV = -sx * 1.9;
-      yawV = sx * 2.1;
+      if (vel.lengthSq() > 1e-4) vel.normalize().multiplyScalar(2.1 * mag);
+      vel.y = -2.6;
+      pitchV = 4.6 * mag;
+      targetPitch = Math.PI * 0.48;
+      rollV = -sx * 1.1;
+      yawV = sx * 0.9;
     } else if (arc === 'uppercut' || sy > 0.52) {
-      // Rising uppercut: dramatic upward launch & backflip arc!
+      // Rising uppercut: controlled upward stagger knockback
       vel.set(sw.x * 0.45 + _d.x * 0.55, 0, sw.z * 0.45 + _d.z * 0.55);
-      if (vel.lengthSq() > 1e-4) vel.normalize().multiplyScalar(4.4 * mag);
-      vel.y = clamp(4.8 * mag, 3.8, 7.0);
-      pitchV = -6.8 * mag;
-      targetPitch = -Math.PI * 0.48;
-      rollV = -sx * 2.6;
-      yawV = sx * 3.8;
-    } else if (arc === 'lowsweep' || hitZone === 'legs') {
-      // Low sweep: legs swept out sideways from underneath!
-      vel.set(sw.x * 0.8 + _d.x * 0.2, 0, sw.z * 0.8 + _d.z * 0.2);
-      if (vel.lengthSq() > 1e-4) vel.normalize().multiplyScalar(5.0 * mag);
-      vel.y = 2.1 * mag;
-      pitchV = sz < 0 ? -3.6 : 3.6;
-      targetPitch = sz < 0 ? -Math.PI * 0.46 : Math.PI * 0.46;
-      rollV = -dirSign * (5.4 * mag);
-      yawV = dirSign * (4.8 * mag);
-    } else if (arc === 'thrust' || arc === 'riposte' || arc === 'heavenly_strike' || arc === 'dodge_counter' || arc === 'kick_cleave') {
-      // Piercing thrust / Riposte / Heavenly Strike / Kick: drives torso sharply backward & skids far!
-      const spd = (arc === 'heavenly_strike' || arc === 'riposte' ? 9.6 : arc === 'kick_cleave' ? 9.0 : 7.6) * mag;
-      vel.set(sw.x * 0.72 + _d.x * 0.28, 0, sw.z * 0.72 + _d.z * 0.28);
-      if (vel.lengthSq() > 1e-4) vel.normalize().multiplyScalar(spd);
-      vel.y = clamp(2.2 * mag, 1.5, 3.4);
+      if (vel.lengthSq() > 1e-4) vel.normalize().multiplyScalar(3.4 * mag);
+      vel.y = clamp(2.1 * mag, 1.4, 2.8);
       pitchV = -5.2 * mag;
       targetPitch = -Math.PI * 0.48;
-      rollV = -sx * 2.6;
-      yawV = sx * 3.0;
+      rollV = -sx * 1.4;
+      yawV = sx * 1.5;
+    } else if (arc === 'lowsweep' || hitZone === 'legs') {
+      // Low sweep: legs swept out sideways cleanly under gravity
+      vel.set(sw.x * 0.8 + _d.x * 0.2, 0, sw.z * 0.8 + _d.z * 0.2);
+      if (vel.lengthSq() > 1e-4) vel.normalize().multiplyScalar(3.4 * mag);
+      vel.y = 0.65 * mag;
+      pitchV = sz < 0 ? -3.4 : 3.4;
+      targetPitch = sz < 0 ? -Math.PI * 0.48 : Math.PI * 0.48;
+      rollV = -dirSign * (3.0 * mag);
+      yawV = dirSign * (1.8 * mag);
+    } else if (arc === 'thrust' || arc === 'riposte' || arc === 'heavenly_strike' || arc === 'dodge_counter' || arc === 'kick_cleave') {
+      // Piercing thrust / Riposte / Heavenly Strike: grounded heavy backward collapse (no moon bounce!)
+      const spd = (arc === 'heavenly_strike' || arc === 'riposte' ? 5.6 : arc === 'kick_cleave' ? 5.8 : 4.4) * mag;
+      vel.set(sw.x * 0.72 + _d.x * 0.28, 0, sw.z * 0.72 + _d.z * 0.28);
+      if (vel.lengthSq() > 1e-4) vel.normalize().multiplyScalar(spd);
+      vel.y = clamp(0.65 * mag, 0.35, 0.95);
+      pitchV = -4.2 * mag;
+      targetPitch = -Math.PI * 0.48;
+      rollV = -sx * 1.2;
+      yawV = sx * 1.1;
     } else {
-      // Horizontal / diagonal slash / reverse / flurry / whirlwind: spin & roll body along cut direction!
-      const spd = (hitInfo.heavy ? 7.4 : 5.6) * mag;
+      // Horizontal / diagonal slash: heavy knee-buckle slump & directional fall (no helicopter spin!)
+      const spd = (hitInfo.heavy ? 4.4 : 3.2) * mag;
       vel.set(sw.x * 0.76 + _d.x * 0.24, 0, sw.z * 0.76 + _d.z * 0.24);
       if (vel.lengthSq() > 1e-4) vel.normalize().multiplyScalar(spd);
-      vel.y = clamp(1.8 * mag, 1.2, 2.9);
+      vel.y = clamp(0.50 * mag, 0.25, 0.85);
       const backHit = sz > 0.32;
-      pitchV = backHit ? (4.2 * mag) : (-4.0 * mag);
-      targetPitch = backHit ? Math.PI * 0.46 : -Math.PI * 0.47;
-      rollV = -dirSign * clamp(3.0 + Math.abs(sx) * 2.8, 2.6, 6.0) * mag;
-      yawV = dirSign * clamp(4.2 + Math.abs(sx) * 3.4, 3.6, 7.6) * mag;
+      pitchV = backHit ? (3.8 * mag) : (-3.6 * mag);
+      targetPitch = backHit ? Math.PI * 0.48 : -Math.PI * 0.48;
+      rollV = -dirSign * clamp(1.4 + Math.abs(sx) * 1.4, 1.2, 2.8) * mag;
+      yawV = dirSign * clamp(1.5 + Math.abs(sx) * 1.4, 1.2, 2.9) * mag;
     }
 
     if (hitZone === 'head') {
@@ -433,9 +434,9 @@ function stepRagdoll(
         _rdBounceP.set(pos.x, g.h + 0.12, pos.z);
         game.fx.burst(_rdBounceP, 0xcabfa8, 14, 4.2, { life: 0.36, gravity: 7 });
       }
-      rd.vel.y = -rd.vel.y * 0.22;
-      rd.pitchV *= 0.52;
-      rd.rollV *= 0.52;
+      rd.vel.y = -rd.vel.y * 0.06;
+      rd.pitchV *= 0.45;
+      rd.rollV *= 0.45;
     } else {
       rd.vel.y = 0;
     }
@@ -472,44 +473,61 @@ function stepRagdoll(
   _rdFwd.crossVectors(_rdLeft, _rdUp).normalize();
   _basisM.makeBasis(_rdLeft, _rdUp, _rdFwd);
 
-  const tiltFrac = Math.min(1, Math.abs(rd.pitch) / (Math.PI * 0.45));
+  const tiltFrac = Math.min(1, Math.abs(rd.pitch) / (Math.PI * 0.46));
+  const buckle = rd.age < 0.24 ? Math.sin((rd.age / 0.24) * Math.PI * 0.5) * (1 - tiltFrac) : 0;
   av.root.position.copy(pos);
   av.root.quaternion.setFromRotationMatrix(_basisM);
-  av.body.position.set(0, 0.14 * tiltFrac, 0);
+  av.body.position.set(0, 0.08 * tiltFrac, 0);
   av.body.rotation.set(rd.pitch, 0, rd.roll);
   av.update(dt * 0.22);
+  if (buckle > 0.01) {
+    av.applyHipsVerticalOffset(-0.28 * buckle);
+  }
 
-  // Dynamic asymmetric ragdoll limb sprawl (head whip/flop, spine curl/arch, trailing arms, crooked knees)
-  const flop = Math.min(1, rd.age * 4.8);
-  const spinDrag = clamp(rd.yawV * 0.08, -0.42, 0.42);
+  // Dynamic asymmetric ragdoll limb sprawl laid flush against ground plane (never sticking straight up!)
+  const flop = Math.min(1, rd.age * 4.5);
+  const spinDrag = clamp(rd.yawV * 0.06, -0.28, 0.28);
   const faceDown = rd.pitch > 0.15;
-  const isUpper = rd.arc === 'uppercut';
-  const armHighL = (isUpper ? 1.32 : 0.90) - 0.18 * flop + spinDrag * 0.28;
-  const armHighR = (isUpper ? 1.28 : 0.96) - 0.15 * flop - spinDrag * 0.28;
-  av.reach('L', _vReachL.set(0.64 * flop + Math.max(0, rd.sweepLocalX) * 0.18, armHighL, (faceDown ? 0.34 : 0.22) * rd.dirSign - spinDrag), 0.88 * flop);
-  av.reach('R', _vReachR.set(-0.62 * flop + Math.min(0, rd.sweepLocalX) * 0.18, armHighR, (faceDown ? 0.30 : -0.24) * rd.dirSign + spinDrag), 0.88 * flop);
+  const gY = pos.y + 0.07;
+  _vReachL.set(0.58 * flop + Math.max(0, rd.sweepLocalX) * 0.16, 0.12 + (1 - tiltFrac) * 0.72, (faceDown ? 0.36 : 0.22) * rd.dirSign - spinDrag);
+  _vReachR.set(-0.56 * flop + Math.min(0, rd.sweepLocalX) * 0.16, 0.12 + (1 - tiltFrac) * 0.72, (faceDown ? 0.32 : -0.20) * rd.dirSign + spinDrag);
+  if (tiltFrac > 0.45) {
+    av.root.localToWorld(_vReachL);
+    av.root.localToWorld(_vReachR);
+    _vReachL.y = gY;
+    _vReachR.y = gY;
+    av.root.worldToLocal(_vReachL);
+    av.root.worldToLocal(_vReachR);
+  }
+  av.reach('L', _vReachL, 0.90 * flop);
+  av.reach('R', _vReachR, 0.90 * flop);
 
   // Spine curl (overhead/face-down) vs arch (uppercut/thrust) + cut-axis twist
-  const spinePitch = faceDown ? 0.28 * flop : isUpper ? -0.34 * flop : -0.20 * flop;
-  const spineYaw = clamp(rd.dirSign * 0.32 * flop + spinDrag * 0.55, -0.58, 0.58);
-  av.twist(spineYaw, spinePitch, rd.dirSign * 0.20 * flop);
+  const isUpper = rd.arc === 'uppercut';
+  const spinePitch = faceDown ? 0.20 * flop : isUpper ? -0.24 * flop : -0.14 * flop;
+  const spineYaw = clamp(rd.dirSign * 0.26 * flop + spinDrag * 0.4, -0.46, 0.46);
+  av.twist(spineYaw, spinePitch, rd.dirSign * 0.16 * flop);
 
   // Head whip from angular velocity then relaxed flop sideways
-  const headWhipYaw = clamp(rd.dirSign * 0.44 * flop - spinDrag * 0.75, -0.72, 0.72);
-  const headWhipPitch = faceDown ? -0.24 * flop : (rd.arc === 'thrust' && rd.age < 0.24 ? 0.38 : -0.28 * flop);
+  const headWhipYaw = clamp(rd.dirSign * 0.40 * flop - spinDrag * 0.55, -0.68, 0.68);
+  const headWhipPitch = faceDown ? -0.20 * flop : -0.22 * flop;
   av.look(headWhipYaw, headWhipPitch);
 
-  // Crooked relaxed knees (asymmetric bend so settled legs sprawl organically)
-  const kneeBiasL = rd.dirSign > 0 ? 0.26 : 0.12;
-  const kneeBiasR = rd.dirSign > 0 ? 0.10 : 0.28;
-  _footL.set(0.18 + kneeBiasL * 0.45 * flop, 0.14 + kneeBiasL * 0.4 * flop, (faceDown ? -0.24 : 0.20) * flop);
-  _footR.set(-0.18 - kneeBiasR * 0.45 * flop, 0.14 + kneeBiasR * 0.4 * flop, (faceDown ? -0.18 : 0.14) * flop);
+  // Crooked grounded knees splayed organically along floor plane (never rigid planks floating midair!)
+  const kneeBiasL = rd.dirSign > 0 ? 0.24 : 0.12;
+  const kneeBiasR = rd.dirSign > 0 ? 0.10 : 0.26;
+  _footL.set(0.20 + kneeBiasL * 0.38 * flop, 0.08, (faceDown ? -0.26 : 0.24) * flop);
+  _footR.set(-0.20 - kneeBiasR * 0.38 * flop, 0.08, (faceDown ? -0.20 : 0.16) * flop);
   av.root.localToWorld(_footL);
   av.root.localToWorld(_footR);
-  _kneeL.copy(_rdFwd).multiplyScalar(faceDown ? -0.4 : 0.85).addScaledVector(_rdLeft, 0.45).addScaledVector(_rdUp, 0.25).normalize();
-  _kneeR.copy(_rdFwd).multiplyScalar(faceDown ? -0.4 : 0.85).addScaledVector(_rdLeft, -0.45).addScaledVector(_rdUp, 0.25).normalize();
-  av.plantFoot('L', _footL, _kneeL, 0.65 * flop);
-  av.plantFoot('R', _footR, _kneeR, 0.65 * flop);
+  if (tiltFrac > 0.35) {
+    _footL.y = gY;
+    _footR.y = gY;
+  }
+  _kneeL.copy(_rdFwd).multiplyScalar(faceDown ? -0.4 : 0.85).addScaledVector(_rdLeft, 0.45).addScaledVector(_rdUp, 0.22).normalize();
+  _kneeR.copy(_rdFwd).multiplyScalar(faceDown ? -0.4 : 0.85).addScaledVector(_rdLeft, -0.45).addScaledVector(_rdUp, 0.22).normalize();
+  av.plantFoot('L', _footL, _kneeL, 0.72 * flop);
+  av.plantFoot('R', _footR, _kneeR, 0.72 * flop);
 }
 
 /**
@@ -890,6 +908,7 @@ export class Droid implements GroundEnemy {
     game.scene.add(this.avatar.root);
 
     this.rifle = buildBlasterRifle();
+    this.rifle.scale.setScalar(1.25);
     game.scene.add(this.rifle);
 
     this.pos.copy(patrol[0]);
@@ -1157,7 +1176,7 @@ export class Droid implements GroundEnemy {
 
     const toP = _d.copy(player.pos).sub(this.pos);
     const dist = toP.length();
-    const activeDist = game.isMobileGraphics ? (game.order66?.active ? 125 : 100) : (game.order66?.active ? 190 : 145);
+    const activeDist = game.isMobileGraphics ? (game.order66?.active ? 165 : 145) : (game.order66?.active ? 190 : 145);
     if (dist > activeDist) {
       av.setVisible(false);
       this.rifle.visible = false;
@@ -1303,8 +1322,9 @@ export class Droid implements GroundEnemy {
     av.root.position.copy(this.pos);
     av.root.rotation.set(0, this.yaw, 0);
 
-    // Distance skeletal LOD: throttle full bone/IK/gear evaluation to 30 Hz for distant unengaged troopers
-    const farLod = dist > (game.isMobileGraphics ? 36 : 58) && hrK < 0.01 && rk < 0.01;
+    // Distance skeletal LOD: keep full frame-rate animation nearby (avoid 15Hz stutter on 30 FPS small screens)
+    const lodDist = game.smallScreen ? 62 : game.isMobileGraphics ? 48 : 58;
+    const farLod = dist > lodDist && hrK < 0.01 && rk < 0.01;
     this.lodToggle = (this.lodToggle + 1) & 1;
     if (!farLod || this.lodToggle === 0) {
       const animDt = farLod ? dt * 2 : dt;
@@ -1345,13 +1365,13 @@ export class Droid implements GroundEnemy {
         if (engaged) {
           av.twist(0.22 - rk * 0.07, -rk * 0.14, 0);
           av.look(-0.18, 0);
-          const aimY = 1.31 - 0.36 * this.crouchBlend + rk * 0.05;
-          av.reach('R', _vReachR.set(-0.14, aimY, 0.24 - rk * 0.07), 0.95);
-          av.reach('L', _vReachL.set(-0.08, aimY + rk * 0.02, 0.50 - rk * 0.05), 0.92);
+          const aimY = 1.18 - 0.34 * this.crouchBlend + rk * 0.04;
+          av.reach('R', _vReachR.set(-0.18, aimY, 0.18 - rk * 0.06), 0.95);
+          av.reach('L', _vReachL.set(0.03, aimY - 0.03 + rk * 0.02, 0.42 - rk * 0.05), 0.92);
         } else {
-          const patY = 1.16 - 0.36 * this.crouchBlend;
-          av.reach('R', _vReachR.set(-0.16, patY, 0.24), 0.90);
-          av.reach('L', _vReachL.set(0.03, patY - 0.04, 0.45), 0.88);
+          const patY = 1.05 - 0.34 * this.crouchBlend;
+          av.reach('R', _vReachR.set(-0.18, patY, 0.18), 0.90);
+          av.reach('L', _vReachL.set(0.05, patY - 0.06, 0.38), 0.88);
         }
       }
       this.syncGearTransforms();
@@ -1716,8 +1736,13 @@ export class Duelist implements GroundEnemy {
     if (!this.alive) {
       if (this.dyingT > 0) {
         this.dyingT -= dt;
-        if (this.ragdoll) stepRagdoll(this.ragdoll, this.pos, this, av, game, dt);
-        else av.update(dt);
+        if (this.ragdoll) {
+          stepRagdoll(this.ragdoll, this.pos, this, av, game, dt);
+          av.arm.R[2].getWorldPosition(_handP);
+          av.root.worldToLocal(_handP);
+          av.saber.group.position.copy(_handP);
+          av.saber.group.visible = av.saber.extended > 0.08;
+        } else av.update(dt);
         av.saber.update(dt, av.saber.extended > 0, false);
         if (this.dyingT <= 0) {
           av.body.position.set(0, 0, 0);
@@ -1741,7 +1766,7 @@ export class Duelist implements GroundEnemy {
 
     const toP = _d.copy(player.pos).sub(this.pos); toP.y = 0;
     const dist = toP.length();
-    if (dist > (game.isMobileGraphics ? 105 : 150)) { av.root.visible = false; return; }
+    if (dist > (game.isMobileGraphics ? 140 : 150)) { av.root.visible = false; return; }
     av.root.visible = true;
 
     if (this.grabRig.active) {
@@ -1943,26 +1968,34 @@ export class Duelist implements GroundEnemy {
     const dFwd = dSpd > 0.2 ? (this.vel.x * dSinY + this.vel.z * dCosY) / dSpd : 1;
     const dRight = dSpd > 0.2 ? (this.vel.x * (-dCosY) + this.vel.z * dSinY) / dSpd : 0;
     av.locomotion(dSpd, true, false, 0, av.saber.on, this.blockT > 0, dFwd, dRight, dt, false);
-    // Apply Ghost of Tsushima full-body dip/spin, stagger slump & directional hit-react AFTER av.locomotion
-    av.body.position.set(0, this.hitReactBodyY * dHr - 0.24 * stagSlump - (pr?.bodyDip ?? 0) * 0.45, 0);
-    av.body.rotation.set(
-      this.hitReactPitch * 0.55 * dHr + 0.30 * stagSlump + (pr?.bodyLeanZ ?? 0) * 0.45,
-      pr?.bodySpinYaw ?? 0,
-      this.hitReactRoll * 0.65 * dHr + Math.sin(game.time * 5.2) * 0.05 * stagSlump + (pr?.bodyLeanX ?? 0) * 0.45,
-    );
+    // Ground Duelist cleanly through hips vertical drop + Two-Foot Grounding IK (NEVER sink boots via body.position.y!)
+    const duelistDrop = clamp(-0.22 * stagSlump - (pr?.bodyDip ?? 0) * 0.55 + this.hitReactBodyY * dHr, -0.34, 0.02);
+    av.body.position.set(0, 0, 0);
+    av.body.rotation.set(0, pr?.bodySpinYaw ?? 0, 0);
     av.update(dt);
+    if (Math.abs(duelistDrop) > 0.002) {
+      av.applyHipsVerticalOffset(duelistDrop);
+    }
+    const dPitch = this.hitReactPitch * 0.55 * dHr - 0.26 * stagSlump + (pr?.bodyLeanZ ?? 0) * 0.45;
+    const dRoll = this.hitReactRoll * 0.65 * dHr + Math.sin(game.time * 5.2) * 0.06 * stagSlump + (pr?.bodyLeanX ?? 0) * 0.45;
+    if (Math.abs(dPitch) + Math.abs(dRoll) > 0.002) {
+      av.twist(0, dPitch, dRoll);
+    }
     av.saber.unblockableGlow = this.swing?.unblockable ? 1 : 0;
     if (armed && pr) {
-      if (stagSlump > 0.1) {
-        _h.y -= 0.18 * stagSlump;
-        _a.set(-0.55, -0.62, 0.56).normalize();
+      if (stagSlump > 0.08) {
+        // Dramatic Guard-Break stagger: open chest, saber flung wide right & low!
+        _h.set(-0.46, Math.max(0.68, 0.92 + duelistDrop * 0.5), 0.12);
+        _a.set(-0.78, -0.42, 0.45).normalize();
+      } else {
+        _h.y = Math.max(0.46, _h.y + duelistDrop);
       }
       av.saber.pose(_h, _a);
-      poseAvatarToSaber(av, true, (this.swing ? twistYaw : pr.twistYaw) + this.hitReactYaw * dHr, (this.swing ? twistPitch : pr.twistPitch) + this.hitReactPitch * dHr + 0.18 * stagSlump, pr);
-      const lookYawTotal = (dHr > 0.02 ? this.hitReactHeadYaw * dHr : 0) + (pr.headCounterYaw ?? 0);
-      const lookPitchTotal = dHr > 0.02 ? this.hitReactHeadPitch * dHr : 0;
+      poseAvatarToSaber(av, stagSlump <= 0.12, (this.swing ? twistYaw : pr.twistYaw) + this.hitReactYaw * dHr, (this.swing ? twistPitch : pr.twistPitch) + this.hitReactPitch * dHr - 0.18 * stagSlump, pr);
+      const lookYawTotal = (dHr > 0.02 ? this.hitReactHeadYaw * dHr : 0) + (pr.headCounterYaw ?? 0) + 0.28 * stagSlump;
+      const lookPitchTotal = (dHr > 0.02 ? this.hitReactHeadPitch * dHr : 0) + 0.22 * stagSlump;
       if (Math.abs(lookYawTotal) > 0.01 || Math.abs(lookPitchTotal) > 0.01) {
-        av.look(clamp(lookYawTotal, -0.65, 0.65), lookPitchTotal);
+        av.look(clamp(lookYawTotal, -0.68, 0.68), lookPitchTotal);
       }
       if (dHr > 0.02) {
         av.twist(0, 0, this.hitReactRoll * 0.7 * dHr);
@@ -1970,6 +2003,15 @@ export class Duelist implements GroundEnemy {
     } else if (dHr > 0.02) {
       av.twist(this.hitReactYaw * dHr, this.hitReactPitch * dHr, this.hitReactRoll * dHr);
       av.look(this.hitReactHeadYaw * dHr, this.hitReactHeadPitch * dHr);
+    }
+    // Pin both Duelist boots cleanly to floor plane when planted
+    if (dSpd < 0.8) {
+      _footL.set(this.pos.x + 0.22 * dCosY + 0.14 * dSinY, g.h, this.pos.z - 0.22 * dSinY + 0.14 * dCosY);
+      _footR.set(this.pos.x - 0.22 * dCosY - 0.14 * dSinY, g.h, this.pos.z + 0.22 * dSinY - 0.14 * dCosY);
+      _kneeL.set(dSinY, 0.16, dCosY).normalize();
+      _kneeR.set(dSinY, 0.16, dCosY).normalize();
+      av.plantFoot('L', _footL, _kneeL, 0.92);
+      av.plantFoot('R', _footR, _kneeR, 0.92);
     }
     av.saber.update(dt, armed, active);
   }
@@ -2116,7 +2158,7 @@ export class AtStWalkerEnemy implements GroundEnemy {
     const dzP = tgtPos.z - this.pos.z;
     const distP = Math.hypot(dxP, dzP);
     if (this.game.isMobileGraphics) {
-      const showMob = distP <= 380;
+      const showMob = distP <= 520;
       this.group.visible = showMob;
       if (!showMob) {
         this.bar.spr.visible = false;
@@ -2452,16 +2494,16 @@ export class EnemyManager {
         } else if (e.kind === 'duelist') {
           e.setEnabled(duelistIdx++ < 2);
         } else if (e.kind === 'atst') {
-          e.setEnabled(walkerIdx++ < 1);
+          e.setEnabled(walkerIdx++ < 2);
         } else {
-          // Keep 4 Temple/Town Stormtroopers in Mobile mode instead of 14
-          e.setEnabled(droidIdx % 3 === 0 && droidIdx < 12);
+          // Keep 6 Temple/Town Stormtroopers in Mobile mode (balanced for 30 FPS small screens)
+          e.setEnabled(droidIdx % 2 === 0 && droidIdx < 12);
           droidIdx++;
         }
       }
       for (let i = 0; i < this.fighters.length; i++) {
         const f = this.fighters[i];
-        const en = !lite || i % 3 === 0; // 4 sky TIEs in Mobile mode vs 12 in Standard/Quality
+        const en = !lite || i % 2 === 0; // 6 sky TIEs in Mobile mode vs 12 in Standard/Quality
         f.enabled = en;
         f.group.visible = en && f.alive;
       }

@@ -245,6 +245,14 @@ const MUSIC_PLAYLISTS: Record<Exclude<MusicTrack, 'none' | 'silent'>, readonly C
   darth_jar_jar: [],
 };
 
+const BUNDLED_VOICE_CLIPS = new Set<string>([
+  'ackbar_nonnah_brief',
+  'ackbar_sullust_brief',
+  'ackbar_sullust_intro',
+  'ackbar_sullust_outro',
+  'ackbar_sullust_shield_down',
+]);
+
 export type VoiceClipKey =
   | 'ackbar_sullust_brief'
   | 'ackbar_sullust_intro'
@@ -547,6 +555,19 @@ export class Audio {
   private starClusterChimeAcc = 0;
   private starClusterChimeIdx = 0;
 
+  constructor() {
+    // Bind all prototype methods to this instance so detached references (e.g. callbacks/fallbacks)
+    // can never lose `this` and throw "Cannot read properties of undefined (reading 'ctx')".
+    const proto = Object.getPrototypeOf(this);
+    for (const key of Object.getOwnPropertyNames(proto)) {
+      if (key === 'constructor') continue;
+      const desc = Object.getOwnPropertyDescriptor(proto, key);
+      if (desc && typeof desc.value === 'function') {
+        (this as unknown as Record<string, unknown>)[key] = desc.value.bind(this);
+      }
+    }
+  }
+
   private makeCurve(drive: number, asym = 0): Float32Array<ArrayBuffer> {
     const n = 2048;
     const curve = new Float32Array(new ArrayBuffer(n * 4));
@@ -568,7 +589,12 @@ export class Audio {
     }
     const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     if (!AC) return;
-    this.ctx = new AC();
+    try {
+      this.ctx = new AC();
+    } catch {
+      this.ctx = null;
+      return;
+    }
     const c = this.ctx;
 
     // Pre-compute waveshaping curves (analog bus warmth, plasma overdrive, electric arc crunch)
@@ -1405,6 +1431,7 @@ export class Audio {
 
   /** Switch classical CC0/Public-Domain orchestral mood with automatic multi-track rotation and smooth crossfade. */
   setMusic(track: MusicTrack) {
+    if (!this) return;
     if (!this.musicOverride) {
       this.lastRequestedMusic = track;
     } else if (track !== this.musicOverride) {
@@ -1597,7 +1624,7 @@ export class Audio {
       return;
     }
 
-    if (this.missingVoiceClips.has(clip)) {
+    if (this.missingVoiceClips.has(clip) || !BUNDLED_VOICE_CLIPS.has(clip)) {
       this.playSpeechFallback(meta, token, finish);
       return;
     }
@@ -2803,7 +2830,7 @@ export class Audio {
 
   /** Crisp Rogue Squadron tactical console UI audio cues for menus, carousels & ship lock-in. */
   playUiSound(kind: 'move' | 'carousel' | 'select' | 'lock' | 'back'): void {
-    if (this.muted) return;
+    if (!this || this.muted) return;
     if (!this.ctx) this.init();
     if (!this.ctx || !this.gate(`ui_${kind}`, 0.035)) return;
     if (kind === 'carousel') {
@@ -4245,7 +4272,7 @@ export class Audio {
    * Modulates a persistent looping surf filter smoothly without discrete raindrop-like puffs.
    */
   waterSkim(intensity: number) {
-    if (!this.ctx || !this.surfGain || !this.surfFilter) return;
+    if (!this || !this.ctx || !this.surfGain || !this.surfFilter) return;
     const t = this.ctx.currentTime;
     const lvl = Math.max(0, Math.min(1, intensity));
     this.surfFilter.frequency.setTargetAtTime(220 + lvl * 380, t, 0.16);
@@ -4279,6 +4306,7 @@ export class Audio {
    * and applies subtle canopy muffling when flying in first-person cockpit view.
    */
   stormRain(intensity: number, muffled = false) {
+    if (!this) return;
     const lvl = Math.max(0, Math.min(1, intensity));
     this.rainTargetLvl = lvl;
     if (!this.ctx) return;
@@ -4370,6 +4398,7 @@ export class Audio {
    * Cleanly fades to 0 and disconnects when intensity <= 0.004.
    */
   sandstormWind(intensity: number, muffled = false) {
+    if (!this) return;
     const lvl = Math.max(0, Math.min(1, intensity));
     if (!this.ctx) return;
     const c = this.ctx;
@@ -4492,7 +4521,7 @@ export class Audio {
    * - Far strikes (>= 650 m) start at 0.195 s with warm air-absorption low-pass filtering.
    */
   thunderStrike(intensity = 0.82, strikeDist = 220) {
-    if (!this.ctx || !this.gate('thunderStrike', 0.32)) return;
+    if (!this || !this.ctx || !this.gate('thunderStrike', 0.32)) return;
     const c = this.ctx;
     const t = c.currentTime;
     const lvl = Math.max(0.15, Math.min(1.15, intensity));
@@ -4602,6 +4631,7 @@ export class Audio {
    * Returns a cancel function in case the player skips early.
    */
   battlefrontLoadSeq(): () => void {
+    if (!this) return () => {};
     this.init();
     if (!this.ctx || this.muted) return () => {};
     const c = this.ctx;
@@ -5008,7 +5038,7 @@ export class Audio {
    * (0 in zero-G orbital space so pitch stays purely speed/boost-driven).
    */
   shipEngine(on: boolean, speed: number, boosting: boolean, variant?: string, gravityClimb = 0) {
-    if (!this.ctx || !this.boostGain || !this.turbineGain) return;
+    if (!this || !this.ctx || !this.boostGain || !this.turbineGain) return;
     const spd = Math.max(0, speed);
     const normSpd = Math.min(1, spd / 215);
     const gClimb = Math.max(-1, Math.min(1, gravityClimb));

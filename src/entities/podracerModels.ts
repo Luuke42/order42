@@ -3,6 +3,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { assetUrl } from '../core/assetUrl';
 import {
   disposeObjectTree,
+  attachStarshipMetalShader,
   downscaleMobileTexture,
   isFotgUltraLowMode,
   protectCustomShaderObject,
@@ -75,7 +76,14 @@ function configurePbrObject(root: THREE.Object3D, isMobile: boolean, envIntensit
           t.needsUpdate = true;
         }
       }
-      std.envMapIntensity = envIntensity;
+      std.envMapIntensity = lowMem ? envIntensity : Math.max(envIntensity, 1.55);
+      if (!lowMem && !std.transparent) {
+        const em = std.emissive;
+        const isGlowMat = !!(em && em.r + em.g + em.b > 0.15);
+        if (!isGlowMat) {
+          attachStarshipMetalShader(std, 4.0, 'weathered');
+        }
+      }
       std.needsUpdate = true;
     }
   });

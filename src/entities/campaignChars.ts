@@ -1027,8 +1027,8 @@ export class InquisitorSkin {
     const swProf = resolveCharMartialSwing(this.stateT, state, opts, 1.08);
     const sw = swProf.sw;
     const atkSign = state === 'attack_left' ? 1 : state === 'attack_right' ? -1 : 0;
-    const atkDrop = swProf.isAtk ? -0.10 * swProf.drop : 0;
-    const atkZ = swProf.isAtk ? 0.09 * swProf.lunge : 0;
+    const atkDrop = swProf.isAtk ? -0.18 * swProf.drop : 0;
+    const atkZ = swProf.isAtk ? 0.14 * swProf.lunge : 0;
     const stride = Math.sin(this.phase) * w;
     const cosPh = Math.cos(this.phase);
     this.bodyPivot.rotation.x = lerp(this.bodyPivot.rotation.x, 0.05 * w + (swProf.isAtk ? 0.11 * swProf.lunge : 0) + hitPitch * 0.72, clamp(dt * 9, 0, 1));
@@ -1071,11 +1071,11 @@ export class InquisitorSkin {
       spinePitch = 0.14 + swProf.chest * 0.24;
       spineYaw = 0.18 * swProf.chest;
     } else if (state === 'attack_left' || state === 'attack_right') {
-      hipYaw = atkSign * 0.38 * swProf.hip;
-      hipRoll = atkSign * 0.08 * swProf.drop;
-      spinePitch = 0.10 * swProf.drop;
-      spineYaw = atkSign * 0.44 * swProf.chest;
-      spineRoll = atkSign * 0.12 * swProf.drop;
+      hipYaw = atkSign * 0.48 * swProf.hip;
+      hipRoll = atkSign * 0.10 * swProf.drop;
+      spinePitch = 0.14 * swProf.drop;
+      spineYaw = atkSign * 0.60 * swProf.chest;
+      spineRoll = atkSign * 0.14 * swProf.drop;
     } else if (state === 'parry') {
       const snap = smooth01(this.stateT / 0.14);
       hipYaw = 0.16 * snap;
@@ -1111,15 +1111,15 @@ export class InquisitorSkin {
     // Wide planted samurai lunge stance during strikes + natural ankle heel-strike roll during walk
     const lungeW = swProf.drop;
     const leadSign = state === 'attack_right' ? -1 : 1;
-    const lThighZ = stride * 0.44 + 0.06 + leadSign * 0.34 * lungeW;
-    const lShinZ = lThighZ - (liftL * 0.68 + 0.08 + lungeW * 0.44);
-    aimBoneBodyDir(this.lThigh, this.lKnee, this.bodyPivot, _poseDir.set(0.06 + lungeW * 0.15, -Math.sqrt(Math.max(0.25, 1 - lThighZ * lThighZ)), lThighZ), 1);
-    aimBoneBodyDir(this.lKnee, this.lAnkle, this.bodyPivot, _poseDir.set(0.04 + lungeW * 0.08, -0.92, clamp(lShinZ, -0.78, 0.32)), 1);
+    const lThighZ = stride * 0.44 + 0.06 + leadSign * 0.48 * lungeW;
+    const lShinZ = lThighZ - (liftL * 0.68 + 0.08 + lungeW * 0.54);
+    aimBoneBodyDir(this.lThigh, this.lKnee, this.bodyPivot, _poseDir.set(0.08 + lungeW * 0.20, -Math.sqrt(Math.max(0.22, 1 - lThighZ * lThighZ)), lThighZ), 1);
+    aimBoneBodyDir(this.lKnee, this.lAnkle, this.bodyPivot, _poseDir.set(0.06 + lungeW * 0.10, -0.90, clamp(lShinZ, -0.82, 0.34)), 1);
 
-    const rThighZ = -stride * 0.44 + 0.06 - leadSign * 0.34 * lungeW;
-    const rShinZ = rThighZ - (liftR * 0.68 + 0.08 + lungeW * 0.44);
-    aimBoneBodyDir(this.rThigh, this.rKnee, this.bodyPivot, _poseDir.set(-0.06 - lungeW * 0.15, -Math.sqrt(Math.max(0.25, 1 - rThighZ * rThighZ)), rThighZ), 1);
-    aimBoneBodyDir(this.rKnee, this.rAnkle, this.bodyPivot, _poseDir.set(-0.04 - lungeW * 0.08, -0.92, clamp(rShinZ, -0.78, 0.32)), 1);
+    const rThighZ = -stride * 0.44 + 0.06 - leadSign * 0.48 * lungeW;
+    const rShinZ = rThighZ - (liftR * 0.68 + 0.08 + lungeW * 0.54);
+    aimBoneBodyDir(this.rThigh, this.rKnee, this.bodyPivot, _poseDir.set(-0.08 - lungeW * 0.20, -Math.sqrt(Math.max(0.22, 1 - rThighZ * rThighZ)), rThighZ), 1);
+    aimBoneBodyDir(this.rKnee, this.rAnkle, this.bodyPivot, _poseDir.set(-0.06 - lungeW * 0.10, -0.90, clamp(rShinZ, -0.82, 0.34)), 1);
 
     const lAnkPitch = -Math.max(0, stride) * 0.22 * (1 - liftL * 0.4) + Math.max(0, -stride) * 0.32 * (0.35 + 0.65 * liftL);
     const rAnkPitch = -Math.max(0, -stride) * 0.22 * (1 - liftR * 0.4) + Math.max(0, stride) * 0.32 * (0.35 + 0.65 * liftR);
@@ -1141,14 +1141,14 @@ export class InquisitorSkin {
       rWristZ = 0.74;
       rWristRoll = sw * 0.32;
     } else if (state === 'attack_left') {
-      aimBoneBodyDir(this.rShoulder, this.rElbow, this.bodyPivot, _poseDir.set(-0.34 + sw * 0.82, -0.14, 0.76), 1);
-      aimBoneBodyDir(this.rElbow, this.rWrist, this.bodyPivot, _poseDir.set(sw * 0.92, 0.08 - sw * 0.06, 0.60), 1);
-      aimBoneBodyDir(this.lShoulder, this.lElbow, this.bodyPivot, _poseDir.set(0.46, -0.45, 0.75), 1);
-      aimBoneBodyDir(this.lElbow, this.lWrist, this.bodyPivot, _poseDir.set(0.10, 0.16, 0.97), 1);
-      rWristX = sw * 0.96;
-      rWristY = 0.06;
-      rWristZ = 0.52;
-      rWristRoll = sw * 0.48;
+      aimBoneBodyDir(this.rShoulder, this.rElbow, this.bodyPivot, _poseDir.set(-0.22 + sw * 0.72, 0.18 - sw * 0.32, 0.78), 1);
+      aimBoneBodyDir(this.rElbow, this.rWrist, this.bodyPivot, _poseDir.set(sw * 0.85, -0.18 - sw * 0.24, 0.65), 1);
+      aimBoneBodyDir(this.lShoulder, this.lElbow, this.bodyPivot, _poseDir.set(0.58, -0.28, -0.34), 1);
+      aimBoneBodyDir(this.lElbow, this.lWrist, this.bodyPivot, _poseDir.set(0.52, -0.12, -0.62), 1);
+      rWristX = sw * 0.94;
+      rWristY = -0.18 - sw * 0.22;
+      rWristZ = 0.56;
+      rWristRoll = sw * 0.52;
     } else if (state === 'attack_right') {
       aimBoneBodyDir(this.rShoulder, this.rElbow, this.bodyPivot, _poseDir.set(-0.14 - sw * 0.76, -0.12, 0.76), 1);
       aimBoneBodyDir(this.rElbow, this.rWrist, this.bodyPivot, _poseDir.set(-sw * 0.90, 0.10 + sw * 0.06, 0.62), 1);

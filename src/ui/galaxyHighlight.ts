@@ -30,6 +30,7 @@ export type GalaxyFocusId =
   | 'kamino'
   | 'death_star'
   | 'cloud_city'
+  | 'cloud_city_day'
   | 'naboo'
   | 'lucrehulk_dock'
   | 'endor_executor'
@@ -177,13 +178,24 @@ const NODES: Record<string, SectorNode> = {
   },
   cloud_city: {
     id: 'cloud_city',
-    label: 'BESPIN',
-    sub: 'CLOUD CITY / TIBANNA',
+    label: 'BESPIN (SUNSET)',
+    sub: 'CLOUD CITY / GOLDEN HOUR',
     x: 0.56,
     y: 0.77,
     r: 0.14,
     armAngle: -0.22,
-    color: '#ffb85c',
+    color: '#ffa84c',
+    planetAsset: 'assets/maps/cloud_city.jpg',
+  },
+  cloud_city_day: {
+    id: 'cloud_city_day',
+    label: 'BESPIN (DAY)',
+    sub: 'CLOUD CITY / SUNLIT DECK',
+    x: 0.585,
+    y: 0.745,
+    r: 0.12,
+    armAngle: -0.18,
+    color: '#ffe6a2',
     planetAsset: 'assets/maps/cloud_city.jpg',
   },
   sullust: {
@@ -294,7 +306,7 @@ const NODES: Record<string, SectorNode> = {
     r: 0.15,
     armAngle: 0.35,
     color: '#ffb048',
-    planetAsset: 'assets/og/planets/volcanic01_diff.jpg',
+    planetAsset: 'assets/maps/star_forge.jpg',
   },
   korriban_orbit: {
     id: 'korriban_orbit',
@@ -305,7 +317,7 @@ const NODES: Record<string, SectorNode> = {
     r: 0.14,
     armAngle: 0.55,
     color: '#ff6454',
-    planetAsset: 'assets/og/planets/korriban_diff.jpg',
+    planetAsset: 'assets/maps/korriban_orbit.jpg',
   },
   asteroid_cove: {
     id: 'asteroid_cove',
@@ -316,7 +328,7 @@ const NODES: Record<string, SectorNode> = {
     r: 0.14,
     armAngle: -0.25,
     color: '#8cc4ff',
-    planetAsset: 'assets/og/planets/moon01_diff.jpg',
+    planetAsset: 'assets/maps/asteroid_cove.jpg',
   },
   starkiller_base: {
     id: 'starkiller_base',
@@ -327,7 +339,7 @@ const NODES: Record<string, SectorNode> = {
     r: 0.15,
     armAngle: -0.52,
     color: '#ff7060',
-    planetAsset: 'assets/og/planets/snow01_diff.jpg',
+    planetAsset: 'assets/maps/starkiller_base.jpg',
   },
   supremacy_battle: {
     id: 'supremacy_battle',
@@ -338,7 +350,7 @@ const NODES: Record<string, SectorNode> = {
     r: 0.15,
     armAngle: -0.10,
     color: '#96c8ff',
-    planetAsset: 'assets/og/planets/gaseous02_diff.jpg',
+    planetAsset: 'assets/maps/supremacy_battle.jpg',
   },
   vong_coruscant: {
     id: 'vong_coruscant',
@@ -349,7 +361,7 @@ const NODES: Record<string, SectorNode> = {
     r: 0.15,
     armAngle: -0.35,
     color: '#ff9648',
-    planetAsset: 'assets/og/planets/coruscant_diff.jpg',
+    planetAsset: 'assets/maps/vong_coruscant.jpg',
   },
   vong_worldship: {
     id: 'vong_worldship',
@@ -360,11 +372,11 @@ const NODES: Record<string, SectorNode> = {
     r: 0.15,
     armAngle: 0.72,
     color: '#d47aff',
-    planetAsset: 'assets/og/planets/felucia_diff.jpg',
+    planetAsset: 'assets/maps/vong_worldship.jpg',
   },
 };
 
-const ASSAULT_IDS = ['coruscant', 'death_star', 'kamino', 'scarif', 'hoth', 'cloud_city', 'geonosis', 'naboo', 'lucrehulk_dock', 'endor_executor', 'star_forge', 'korriban_orbit', 'asteroid_cove', 'starkiller_base', 'supremacy_battle', 'vong_coruscant', 'vong_worldship'] as const;
+const ASSAULT_IDS = ['coruscant', 'death_star', 'kamino', 'scarif', 'hoth', 'cloud_city', 'cloud_city_day', 'geonosis', 'naboo', 'lucrehulk_dock', 'endor_executor', 'star_forge', 'korriban_orbit', 'asteroid_cove', 'starkiller_base', 'supremacy_battle', 'vong_coruscant', 'vong_worldship'] as const;
 
 function hexToRgba(hex: string, alpha: number): string {
   const n = parseInt(hex.replace('#', ''), 16);
@@ -375,7 +387,7 @@ function hexToRgba(hex: string, alpha: number): string {
 }
 
 export class GalaxyHighlighter {
-  private ctx: CanvasRenderingContext2D;
+  private ctx: CanvasRenderingContext2D | null;
   private raf = 0;
   private running = false;
   private focus: GalaxyFocusId = 'none';
@@ -386,7 +398,7 @@ export class GalaxyHighlighter {
   private prevMs = 0;
 
   constructor(private canvas: HTMLCanvasElement, private overlay: HTMLElement) {
-    this.ctx = canvas.getContext('2d')!;
+    this.ctx = canvas.getContext('2d');
     for (const k of Object.keys(NODES)) this.focusBlend[k] = 0;
     const resize = () => {
       const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
@@ -529,6 +541,7 @@ export class GalaxyHighlighter {
   }
 
   private draw(dt: number): void {
+    if (!this || !this.ctx) return;
     const ctx = this.ctx;
     const W = this.canvas.width;
     const H = this.canvas.height;

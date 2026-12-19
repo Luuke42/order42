@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { assetUrl } from '../core/assetUrl';
+import { runSerializedMobile } from './fotgModels';
 import {
   DEFAULT_SABER_CONFIG,
   getCrystalSpec,
@@ -20,6 +21,36 @@ const _vaapadCol = new THREE.Color(0xd846ff);
 
 let maceGlbTemplate: THREE.Group | null = null;
 let maceGlbPromise: Promise<THREE.Group | null> | null = null;
+let saberPartsTemplate: THREE.Group | null = null;
+let saberPartsPromise: Promise<THREE.Group | null> | null = null;
+let saberPartsMobileMode = false;
+
+/** Preload and cache high-detail Blender saber modular kit (`assets/saber/saber_parts.glb`). */
+export function loadSaberPartsKit(isMobile = false): Promise<THREE.Group | null> {
+  if (saberPartsTemplate) return Promise.resolve(saberPartsTemplate);
+  saberPartsMobileMode = saberPartsMobileMode || isMobile;
+  if (!saberPartsPromise) {
+    saberPartsPromise = runSerializedMobile(isMobile, () => {
+      const loader = new GLTFLoader();
+      return loader.loadAsync(assetUrl('assets/saber/saber_parts.glb'));
+    })
+      .then((gltf) => {
+        const root = new THREE.Group();
+        root.name = 'SaberPartsKitGLB';
+        gltf.scene.traverse((obj) => {
+          const m = obj as THREE.Mesh;
+          if (!m.isMesh) return;
+          m.castShadow = !saberPartsMobileMode;
+          m.receiveShadow = !saberPartsMobileMode;
+        });
+        root.add(gltf.scene);
+        saberPartsTemplate = root;
+        return root;
+      })
+      .catch(() => null);
+  }
+  return saberPartsPromise;
+}
 
 // ============================================================================
 // Procedural PBR Machined Hilt Textures & 4-Layer Volumetric Plasma Blade Cache
@@ -424,7 +455,10 @@ function disposeGroup(grp: THREE.Group) {
   grp.traverse((o) => {
     const m = o as THREE.Mesh;
     if (m.isMesh) {
-      m.geometry?.dispose();
+      // Never dispose shared BufferGeometry owned by cached Blender kit templates
+      if (!m.userData?.sharedKitGeo) {
+        m.geometry?.dispose();
+      }
       const mats = Array.isArray(m.material) ? m.material : [m.material];
       for (const mat of mats) mat?.dispose();
     }
@@ -482,6 +516,12 @@ export class Saber {
   private outerGlow2: THREE.Mesh;
   private throatFlare2: THREE.Mesh;
   private kyberVentMats: THREE.MeshStandardMaterial[] = [];
+  private chamberDoorL: THREE.Object3D | null = null;
+  private chamberDoorR: THREE.Object3D | null = null;
+  private chamberCrystal: THREE.Object3D | null = null;
+  private chamberOpenTarget = 0;
+  private chamberOpen = 0;
+  private useMobileMaterials = false;
   private vaapadArcs: { line: THREE.Line; pos: Float32Array; phase: number }[] = [];
   private vaapadArcMat: THREE.LineBasicMaterial;
   private flickerT = 0;
@@ -501,7 +541,7 @@ export class Saber {
   private history2: { h: THREE.Vector3; t: THREE.Vector3; age: number }[] = [];
   private history2Count = 0;
   private static TRAIL = 12;
-  private static TRAIL_MAX_AGE = 0.095;
+  private static TRAIL_MAX_AGE = 0.052;
 
   constructor(color: number, _withLight = false) {
     this.baseColorHex = color;
@@ -750,17 +790,18 @@ export class Saber {
     const token = ++this.configToken;
 
     const crystal = getCrystalSpec(cfg.crystalColor);
-    const finish = getMaterialFinishSpec(cfg.materialFinish);
+    const fin = getMaterialFinishSpec(cfg.materialFinish);
     this.setColor(crystal.hex);
     this.bladeUniforms.uCoreColor.value.setHex(crystal.coreHex);
     this.setWeaponForm(cfg.bladeConfig, true);
 
-    const polishedMetal = cfg.materialFinish === 'obsidian' ? 0.80 : Math.max(0.92, Math.min(0.96, finish.metalness));
-    const polishedRough = cfg.materialFinish === 'obsidian' ? 0.38 : Math.max(0.16, Math.min(0.32, finish.roughness));
-    this.staffSteelMat.color.setHex(finish.primaryHex);
+    const secFin = getMaterialFinishSpec(cfg.secondaryFinish ?? 'electrum_gold');
+    const polishedMetal = cfg.materialFinish === 'obsidian' ? 0.80 : Math.max(0.92, Math.min(0.96, fin.metalness));
+    const polishedRough = cfg.materialFinish === 'obsidian' ? 0.38 : Math.max(0.16, Math.min(0.32, fin.roughness));
+    this.staffSteelMat.color.setHex(fin.primaryHex);
     this.staffSteelMat.metalness = polishedMetal;
     this.staffSteelMat.roughness = polishedRough;
-    this.staffAccentMat.color.setHex(finish.accentHex);
+    this.staffAccentMat.color.setHex(secFin.primaryHex);
 
     // Clear previous Mace GLB clone if any
     while (this.maceHolder.children.length > 0) {
@@ -797,38 +838,133 @@ export class Saber {
     }
   }
 
+  public setMobileMaterials(isMobile: boolean): void {
+    this.useMobileMaterials = isMobile;
+  }
+
+  public setChamberOpen(amount: number): void {
+    this.chamberOpenTarget = Math.max(0, Math.min(1, amount));
+  }
+
+  private buildHiltMaterial(
+    finishId: SaberConfig['materialFinish'],
+    polish: SaberConfig['polish'],
+    pbrTex: HiltPbrTextures,
+    overrideHex?: number,
+    isGrip = false,
+  ): THREE.MeshStandardMaterial {
+    const fin = getMaterialFinishSpec(finishId);
+    const wearRoughBoost = polish === 2 ? 0.22 : polish === 1 ? 0.11 : 0.0;
+    const wearMetalDrop = polish === 2 ? 0.16 : polish === 1 ? 0.07 : 0.0;
+    const baseHex = overrideHex ?? fin.primaryHex;
+    const col = new THREE.Color(baseHex);
+    if (polish === 2) col.lerp(new THREE.Color(0x52463a), 0.24);
+    else if (polish === 1) col.lerp(new THREE.Color(0x6e6a64), 0.08);
+    const metalness = isGrip
+      ? Math.max(0.08, Math.min(0.65, fin.metalness * 0.42 - wearMetalDrop * 0.5))
+      : Math.max(0.18, Math.min(0.96, fin.metalness - wearMetalDrop));
+    const roughness = isGrip
+      ? Math.max(0.45, Math.min(0.92, fin.roughness + 0.34 + wearRoughBoost * 0.5))
+      : Math.max(0.12, Math.min(0.84, fin.roughness + wearRoughBoost));
+    const common = {
+      color: col,
+      metalness,
+      roughness,
+      bumpMap: isGrip ? pbrTex.knurlBump : pbrTex.brushedBump,
+      bumpScale: isGrip ? 0.0046 : polish === 2 ? 0.0036 : 0.0022,
+      roughnessMap: isGrip ? undefined : pbrTex.brushedRough,
+      envMapIntensity: polish === 0 ? 1.65 : polish === 1 ? 1.35 : 0.95,
+    };
+    if (!this.useMobileMaterials && polish < 2 && metalness > 0.35) {
+      return new THREE.MeshPhysicalMaterial({
+        ...common,
+        clearcoat: polish === 0 ? 0.28 : 0.10,
+        clearcoatRoughness: polish === 0 ? 0.14 : 0.30,
+      });
+    }
+    return new THREE.MeshStandardMaterial(common);
+  }
+
+  private tryBuildGlbKitHilt(cfg: SaberConfig, pbrTex: HiltPbrTextures, primary: THREE.MeshStandardMaterial, secondary: THREE.MeshStandardMaterial, gripMat: THREE.MeshStandardMaterial, darkMetal: THREE.MeshStandardMaterial, scorchMat: THREE.MeshStandardMaterial, kyberVentMat: THREE.MeshStandardMaterial): boolean {
+    if (!saberPartsTemplate) return false;
+    const needed = new Set<string>([
+      `Emitter_${cfg.emitter}`,
+      `Switch_${cfg.switchPart}`,
+      `Sleeve_${cfg.sleeve}`,
+      `Pommel_${cfg.pommel}`,
+      'ChamberCore',
+      'ChamberCrystal',
+      'ChamberDoorL',
+      'ChamberDoorR',
+    ]);
+    if (cfg.bladeConfig === 'crossguard') needed.add('CrossguardVents');
+    if (cfg.bladeConfig === 'staff') needed.add('StaffCoupler');
+
+    const mapMat = (origName: string): THREE.Material => {
+      const n = origName.toLowerCase();
+      if (n.includes('mat_kyber')) return kyberVentMat;
+      if (n.includes('mat_scorch')) return scorchMat;
+      if (n.includes('mat_darkmetal')) return darkMetal;
+      if (n.includes('mat_grip')) return gripMat;
+      if (n.includes('mat_secondary')) return secondary;
+      return primary;
+    };
+
+    let matched = 0;
+    const cloneGroup = new THREE.Group();
+    cloneGroup.name = 'SaberKitAssembly';
+    saberPartsTemplate.traverse((obj) => {
+      if (!needed.has(obj.name)) return;
+      const src = obj.clone(true);
+      src.traverse((child) => {
+        const m = child as THREE.Mesh;
+        if (!m.isMesh) return;
+        m.userData.sharedKitGeo = true;
+        m.castShadow = !this.useMobileMaterials;
+        m.receiveShadow = !this.useMobileMaterials;
+        const origMats = Array.isArray(m.material) ? m.material : [m.material];
+        const rebound = origMats.map((om) => mapMat((om as THREE.Material)?.name || ''));
+        m.material = rebound.length === 1 ? rebound[0] : rebound;
+      });
+      if (obj.name === 'ChamberDoorL') this.chamberDoorL = src;
+      else if (obj.name === 'ChamberDoorR') this.chamberDoorR = src;
+      else if (obj.name === 'ChamberCrystal') this.chamberCrystal = src;
+      cloneGroup.add(src);
+      matched++;
+    });
+
+    if (matched < 4) return false;
+    void pbrTex;
+    this.hiltRoot.add(cloneGroup);
+    return true;
+  }
+
   private rebuildProceduralHilt(cfg: SaberConfig): void {
     disposeGroup(this.hiltRoot);
     while (this.hiltRoot.children.length > 0) {
       this.hiltRoot.remove(this.hiltRoot.children[0]);
     }
     this.kyberVentMats = [];
+    this.chamberDoorL = null;
+    this.chamberDoorR = null;
+    this.chamberCrystal = null;
 
     const pbrTex = getHiltPbrTextures();
-    const fin = getMaterialFinishSpec(cfg.materialFinish);
-    const isMatte = cfg.materialFinish === 'obsidian';
-    const primary = new THREE.MeshStandardMaterial({
-      color: fin.primaryHex,
-      metalness: isMatte ? 0.80 : Math.max(0.92, Math.min(0.96, fin.metalness)),
-      roughness: isMatte ? 0.36 : Math.max(0.16, Math.min(0.32, fin.roughness)),
-      bumpMap: pbrTex.brushedBump,
-      bumpScale: 0.0024,
-      roughnessMap: pbrTex.brushedRough,
-      envMapIntensity: 1.55,
-    });
-    const accent = new THREE.MeshStandardMaterial({
-      color: fin.accentHex,
-      metalness: 0.94,
-      roughness: 0.22,
-      bumpMap: pbrTex.brushedBump,
-      bumpScale: 0.0020,
-      roughnessMap: pbrTex.brushedRough,
-      envMapIntensity: 1.55,
-    });
+    const polish = cfg.polish ?? 0;
+    const primary = this.buildHiltMaterial(cfg.materialFinish, polish, pbrTex);
+    const secondary = this.buildHiltMaterial(cfg.secondaryFinish ?? 'electrum_gold', polish, pbrTex);
+    const gripMat = this.buildHiltMaterial(
+      cfg.gripFinish ?? 'obsidian',
+      polish,
+      pbrTex,
+      cfg.sleeve === 'leather_wrap' && (cfg.gripFinish ?? 'obsidian') === 'obsidian' ? 0x3d281a : undefined,
+      true,
+    );
+    const accent = secondary;
     const darkMetal = new THREE.MeshStandardMaterial({
       color: 0x1b1f28,
       metalness: 0.84,
-      roughness: 0.34,
+      roughness: polish === 2 ? 0.50 : polish === 1 ? 0.40 : 0.32,
       bumpMap: pbrTex.brushedBump,
       bumpScale: 0.0022,
       envMapIntensity: 1.35,
@@ -841,22 +977,23 @@ export class Saber {
       bumpScale: 0.0026,
       envMapIntensity: 1.25,
     });
-    const gripMat = new THREE.MeshStandardMaterial({
-      color: cfg.sleeve === 'leather_wrap' ? 0x3b2618 : 0x161920,
-      metalness: cfg.sleeve === 'leather_wrap' ? 0.10 : 0.14,
-      roughness: 0.86,
-      bumpMap: pbrTex.knurlBump,
-      bumpScale: cfg.sleeve === 'leather_wrap' ? 0.0024 : 0.0052,
-    });
     const crystalHex = getCrystalSpec(cfg.crystalColor).hex;
     const kyberVentMat = new THREE.MeshStandardMaterial({
       color: crystalHex,
       emissive: crystalHex,
-      emissiveIntensity: 1.45,
-      roughness: 0.2,
-      metalness: 0.1,
+      emissiveIntensity: 1.55,
+      roughness: 0.16,
+      metalness: 0.12,
     });
     this.kyberVentMats.push(kyberVentMat);
+
+    // Prefer high-detail Blender saber modular kit GLB when loaded
+    if (
+      cfg.hiltStyle !== 'mace_windu' &&
+      this.tryBuildGlbKitHilt(cfg, pbrTex, primary, secondary, gripMat, darkMetal, scorchMat, kyberVentMat)
+    ) {
+      return;
+    }
 
     // 1) Core body shaft (Pommel at y = -0.23, Emitter tip at y = +0.070)
     const coreRadius = cfg.hiltStyle === 'whills_ancient' ? 0.0235 : cfg.hiltStyle === 'jedi_temple' ? 0.0205 : 0.022;
@@ -1123,7 +1260,21 @@ export class Saber {
     this.bladeUniforms.uIntensity.value = Math.max(this.ext, this.ext2);
     for (const vm of this.kyberVentMats) {
       vm.emissive.copy(_tmpCol);
-      vm.emissiveIntensity = 0.65 + this.ext * 1.65 + Math.sin(this.shaderTime * 14) * 0.15;
+      vm.emissiveIntensity = 0.72 + this.ext * 1.65 + this.chamberOpen * 1.15 + Math.sin(this.shaderTime * 14) * 0.15;
+    }
+    this.chamberOpen += (this.chamberOpenTarget - this.chamberOpen) * (1 - Math.exp(-10 * dt));
+    if (this.chamberDoorL) {
+      this.chamberDoorL.position.x = this.chamberOpen * 0.034;
+      this.chamberDoorL.rotation.z = -this.chamberOpen * 0.18;
+    }
+    if (this.chamberDoorR) {
+      this.chamberDoorR.position.x = -this.chamberOpen * 0.034;
+      this.chamberDoorR.rotation.z = this.chamberOpen * 0.18;
+    }
+    if (this.chamberCrystal) {
+      this.chamberCrystal.rotation.y += dt * (0.85 + this.chamberOpen * 1.4);
+      const cs = 1 + Math.sin(this.shaderTime * 3.5) * 0.04;
+      this.chamberCrystal.scale.setScalar(cs);
     }
     ((this.trailMesh.material as THREE.ShaderMaterial).uniforms.color.value as THREE.Color).copy(_tmpCol);
     this.lightColor.copy(_tmpCol);

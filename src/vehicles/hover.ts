@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import type { Game } from '../game';
 import { PAD, type InputLike } from '../core/input';
 import { clamp, damp, lerp } from '../core/math';
-import { addInkOutline, toonMat } from '../core/toon';
 import type { Avatar } from '../entities/avatar';
 import { Surface, WATER_LEVEL } from '../world/terrain';
 import {
@@ -1078,14 +1077,19 @@ export class SpeederBike extends HoverBase {
   constructor(game: Game, x = 0, z = 0, yaw = 0, name = 'Speeder Bike') {
     super(game, SPEEDER_CFG, name);
 
-    const ivoryM = toonMat(0xf3efe4);
-    const crimsonM = toonMat(0xc92626);
-    const charcoalM = toonMat(0x1d222b);
-    const slateM = toonMat(0x4d5766);
-    const saddleM = toonMat(0x2b2527);
-    const cyanCoilM = toonMat(0x52ecff, { emissive: 0x16b8ff, emissiveIntensity: 1.25 });
-    this.nozzleGlowMat = toonMat(0x6cf4ff, { emissive: 0x22d4ff, emissiveIntensity: 1.4 });
-    this.brakeLightMat = toonMat(0x881414, { emissive: 0x990c0c, emissiveIntensity: 0.5 });
+    const isMobBike = game.isMobileGraphics;
+    const ivoryM = isMobBike
+      ? new THREE.MeshStandardMaterial({ color: 0xf3efe4, roughness: 0.24, metalness: 0.14 })
+      : new THREE.MeshPhysicalMaterial({ color: 0xf3efe4, roughness: 0.16, metalness: 0.18, clearcoat: 1.0, clearcoatRoughness: 0.12, envMapIntensity: 1.45 });
+    const crimsonM = isMobBike
+      ? new THREE.MeshStandardMaterial({ color: 0xc92626, roughness: 0.24, metalness: 0.18 })
+      : new THREE.MeshPhysicalMaterial({ color: 0xc92626, roughness: 0.16, metalness: 0.22, clearcoat: 1.0, clearcoatRoughness: 0.12, envMapIntensity: 1.45 });
+    const charcoalM = applyPbrSurface(new THREE.MeshStandardMaterial({ color: 0x1d222b, roughness: 0.42, metalness: 0.72 }), 'imperialDarkSteel', { repeatX: 2, repeatY: 2 });
+    const slateM = applyPbrSurface(new THREE.MeshStandardMaterial({ color: 0x4d5766, roughness: 0.36, metalness: 0.78 }), 'imperialDarkSteel', { repeatX: 2, repeatY: 2 });
+    const saddleM = applyPbrSurface(new THREE.MeshStandardMaterial({ color: 0x2b2527, roughness: 0.78, metalness: 0.08 }), 'leatherWrap', { repeatX: 2, repeatY: 2 });
+    const cyanCoilM = new THREE.MeshStandardMaterial({ color: 0x52ecff, roughness: 0.18, metalness: 0.2, emissive: 0x16b8ff, emissiveIntensity: 1.65 });
+    this.nozzleGlowMat = new THREE.MeshStandardMaterial({ color: 0x6cf4ff, roughness: 0.18, metalness: 0.2, emissive: 0x22d4ff, emissiveIntensity: 1.85 });
+    this.brakeLightMat = new THREE.MeshStandardMaterial({ color: 0x881414, roughness: 0.22, metalness: 0.15, emissive: 0x990c0c, emissiveIntensity: 0.65 });
 
     this.plumeOuterMat = new THREE.MeshBasicMaterial({
       color: 0x1fd8ff,
@@ -1106,7 +1110,6 @@ export class SpeederBike extends HoverBase {
     // ---- Central structural spine & repulsor belly (~3.8 m total: z = -1.62 .. +2.20) ----
     const spine = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.22, 2.38), charcoalM);
     spine.position.set(0, -0.02, -0.15);
-    addInkOutline(spine, 1.04);
 
     const bellySkid = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.08, 1.85), slateM);
     bellySkid.position.set(0, -0.17, -0.08);
@@ -1118,7 +1121,6 @@ export class SpeederBike extends HoverBase {
     const mainCowl = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.25, 1.24), ivoryM);
     mainCowl.position.set(0, 0.16, 0.44);
     mainCowl.rotation.x = 0.12;
-    addInkOutline(mainCowl, 1.038);
 
     const dorsalStripe = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.035, 1.22), crimsonM);
     dorsalStripe.position.set(0, 0.282, 0.44);
@@ -1127,7 +1129,6 @@ export class SpeederBike extends HoverBase {
     const noseWedge = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.16, 0.62), ivoryM);
     noseWedge.position.set(0, 0.07, 1.18);
     noseWedge.rotation.x = 0.19;
-    addInkOutline(noseWedge, 1.04);
 
     const noseStripe = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.03, 0.58), crimsonM);
     noseStripe.position.set(0, 0.148, 1.18);
@@ -1146,7 +1147,6 @@ export class SpeederBike extends HoverBase {
     const tailCowl = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.24, 0.84), ivoryM);
     tailCowl.position.set(0, 0.16, -1.16);
     tailCowl.rotation.x = -0.1;
-    addInkOutline(tailCowl, 1.038);
 
     const tailStripe = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.035, 0.8), crimsonM);
     tailStripe.position.set(0, 0.278, -1.16);
@@ -1155,7 +1155,6 @@ export class SpeederBike extends HoverBase {
     const dorsalFin = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.22, 0.54), crimsonM);
     dorsalFin.position.set(0, 0.36, -1.28);
     dorsalFin.rotation.x = -0.22;
-    addInkOutline(dorsalFin, 1.05);
 
     const brakeBar = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.055, 0.05), this.brakeLightMat);
     brakeBar.position.set(0, 0.22, -1.58);
@@ -1200,7 +1199,6 @@ export class SpeederBike extends HoverBase {
       const boomShield = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.09, 0.88), ivoryM);
       boomShield.position.set(side * 0.27, 0.075, 1.46);
       boomShield.rotation.set(0.05, side * 0.055, 0);
-      addInkOutline(boomShield, 1.045);
 
       // Forward outrigger steering vane pivot at nose tip (z = +2.02 .. +2.22)
       const vanePivot = new THREE.Group();
@@ -1209,7 +1207,6 @@ export class SpeederBike extends HoverBase {
       const vaneMain = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.26, 0.36), ivoryM);
       vaneMain.position.set(0, 0.03, 0.02);
       vaneMain.rotation.z = side * -0.24;
-      addInkOutline(vaneMain, 1.05);
 
       const vaneAccent = new THREE.Mesh(new THREE.BoxGeometry(0.046, 0.09, 0.32), crimsonM);
       vaneAccent.position.set(side * 0.02, 0.11, 0.04);
@@ -1225,7 +1222,6 @@ export class SpeederBike extends HoverBase {
       // Side thruster pods, louvered vents & flaring airbrake flaps
       const sidePod = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.2, 0.86), ivoryM);
       sidePod.position.set(side * 0.31, 0.05, -0.84);
-      addInkOutline(sidePod, 1.04);
 
       const intakeThroat = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 0.12), charcoalM);
       intakeThroat.position.set(side * 0.32, 0.05, -0.4);
@@ -1315,7 +1311,6 @@ export class SpeederBike extends HoverBase {
       charcoalM,
     );
     nozzleShroud.position.set(0, 0.08, -1.52);
-    addInkOutline(nozzleShroud, 1.05);
 
     const nozzleRing = new THREE.Mesh(
       new THREE.CylinderGeometry(0.14, 0.16, 0.14, 10).rotateX(Math.PI / 2),
@@ -2025,22 +2020,47 @@ export class Podracer extends HoverBase {
 
     // Realistic weathered PBR materials (brushed titanium, sand-abraded racing enamel, exposed oily mechanical steel)
     const { map: hullMap, bump: hullBump } = getPodWeatheredTextures();
-    const paintBlueM = new THREE.MeshStandardMaterial({
-      color: 0x2b5d9e,
-      map: hullMap,
-      bumpMap: hullBump,
-      bumpScale: 0.018,
-      roughness: 0.42,
-      metalness: 0.56,
-    });
-    const paintAmberM = new THREE.MeshStandardMaterial({
-      color: 0xd48b28,
-      map: hullMap,
-      bumpMap: hullBump,
-      bumpScale: 0.016,
-      roughness: 0.44,
-      metalness: 0.52,
-    });
+    const isPodMob = game.isMobileGraphics;
+    const paintBlueM = isPodMob
+      ? new THREE.MeshStandardMaterial({
+          color: 0x2b5d9e,
+          map: hullMap,
+          bumpMap: hullBump,
+          bumpScale: 0.018,
+          roughness: 0.42,
+          metalness: 0.56,
+        })
+      : new THREE.MeshPhysicalMaterial({
+          color: 0x2b5d9e,
+          map: hullMap,
+          bumpMap: hullBump,
+          bumpScale: 0.018,
+          roughness: 0.32,
+          metalness: 0.56,
+          clearcoat: 0.85,
+          clearcoatRoughness: 0.16,
+          envMapIntensity: 1.45,
+        });
+    const paintAmberM = isPodMob
+      ? new THREE.MeshStandardMaterial({
+          color: 0xd48b28,
+          map: hullMap,
+          bumpMap: hullBump,
+          bumpScale: 0.016,
+          roughness: 0.44,
+          metalness: 0.52,
+        })
+      : new THREE.MeshPhysicalMaterial({
+          color: 0xd48b28,
+          map: hullMap,
+          bumpMap: hullBump,
+          bumpScale: 0.016,
+          roughness: 0.34,
+          metalness: 0.52,
+          clearcoat: 0.85,
+          clearcoatRoughness: 0.16,
+          envMapIntensity: 1.45,
+        });
     this.paintPrimaryM = paintBlueM;
     this.paintSecondaryM = paintAmberM;
     const brushedSteelM = new THREE.MeshStandardMaterial({

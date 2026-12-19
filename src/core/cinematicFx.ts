@@ -22,6 +22,7 @@ export type EnvPreset =
   | 'scarif'
   | 'kamino'
   | 'cloud_city'
+  | 'cloud_city_day'
   | 'geonosis'
   | 'naboo'
   | 'lucrehulk_dock'
@@ -703,9 +704,11 @@ export class CinematicFX {
   private pcLastCalls = 0;
   private pcLastTriangles = 0;
   private pmrem: THREE.PMREMGenerator | null = null;
-  private envCacheStd: Partial<Record<EnvPreset, THREE.Texture>> = {};
-  private envCacheHi: Partial<Record<EnvPreset, THREE.Texture>> = {};
+  private envCacheStd: Partial<Record<EnvPreset, THREE.WebGLRenderTarget>> = {};
+  private envCacheHi: Partial<Record<EnvPreset, THREE.WebGLRenderTarget>> = {};
+  private envCacheStdOrder: EnvPreset[] = [];
   private currentPreset: EnvPreset = 'default';
+  private compactEnv = false;
   bloomEnabled = false;
   private bloomStrength = 0.48;
   private bloomRadius = 0.38;
@@ -724,9 +727,10 @@ export class CinematicFX {
     private isMobile: boolean,
   ) {
     // Allocate render targets, PMREM cubemaps, and post-processing passes lazily only when enabled by quality tier.
-    this.pixelRatio = Math.min(window.devicePixelRatio || 1, isMobile ? 0.85 : 1.25);
+    this.pixelRatio = Math.min(window.devicePixelRatio || 1, isMobile ? 1.05 : 1.25);
     this.allowBloom = !isMobile;
-    this.envEnabled = !isMobile;
+    this.envEnabled = true;
+    this.compactEnv = isMobile;
     this.currentPreset = 'default';
   }
 
@@ -831,6 +835,7 @@ export class CinematicFX {
       this.envCacheStd[k]?.dispose();
       delete this.envCacheStd[k];
     }
+    this.envCacheStdOrder.length = 0;
     for (const k of Object.keys(this.envCacheHi) as EnvPreset[]) {
       this.envCacheHi[k]?.dispose();
       delete this.envCacheHi[k];
@@ -840,6 +845,21 @@ export class CinematicFX {
       this.pmrem = null;
     }
     this.scene.environment = null;
+  }
+
+  private evictMobileEnvCache(maxEntries: number): void {
+    while (this.envCacheStdOrder.length > maxEntries) {
+      const oldest = this.envCacheStdOrder.shift()!;
+      if (oldest === this.currentPreset) {
+        this.envCacheStdOrder.push(oldest);
+        break;
+      }
+      const oldRt = this.envCacheStd[oldest];
+      if (oldRt) {
+        oldRt.dispose();
+        delete this.envCacheStd[oldest];
+      }
+    }
   }
 
   get lastSceneCalls(): number {
@@ -1060,25 +1080,41 @@ export class CinematicFX {
       this.scene.environment = null;
       return;
     }
-    const useHi = this.photorealEnabled || this.pcMsaaEnabled;
+    const useCompact = this.isMobile || this.compactEnv;
+    const useHi = !useCompact && (this.photorealEnabled || this.pcMsaaEnabled);
     const cache = useHi ? this.envCacheHi : this.envCacheStd;
-    let tex = cache[this.currentPreset];
-    if (!tex) {
-      tex = this.buildEnvMap(this.currentPreset, useHi);
-      cache[this.currentPreset] = tex;
+    let rt = cache[this.currentPreset];
+    if (!rt) {
+      const built = this.buildEnvMap(this.currentPreset, useHi, useCompact);
+      if (built) {
+        cache[this.currentPreset] = built;
+        rt = built;
+      }
     }
-    this.scene.environment = tex;
+    if (useCompact && !useHi) {
+      // Keep at most 2 compact PMREM envMaps in VRAM on mobile/small screens and free any hi-res targets.
+      const idx = this.envCacheStdOrder.indexOf(this.currentPreset);
+      if (idx >= 0) this.envCacheStdOrder.splice(idx, 1);
+      if (rt) this.envCacheStdOrder.push(this.currentPreset);
+      this.evictMobileEnvCache(2);
+      for (const k of Object.keys(this.envCacheHi) as EnvPreset[]) {
+        this.envCacheHi[k]?.dispose();
+        delete this.envCacheHi[k];
+      }
+    }
+    this.scene.environment = rt ? rt.texture : null;
   }
 
-  private buildEnvMap(preset: EnvPreset, hiRes: boolean): THREE.Texture {
+  private buildEnvMap(preset: EnvPreset, hiRes: boolean, compactMobile = false): THREE.WebGLRenderTarget | null {
     const c = document.createElement('canvas');
-    const w = hiRes ? 1024 : 512;
-    const h = hiRes ? 512 : 256;
+    const w = hiRes ? 1024 : compactMobile ? 256 : 512;
+    const h = hiRes ? 512 : compactMobile ? 128 : 256;
     const sx = w / 512;
     const sy = h / 256;
     c.width = w;
     c.height = h;
-    const g = c.getContext('2d')!;
+    const g = c.getContext('2d');
+    if (!g) return null;
     const grad = g.createLinearGradient(0, 0, 0, h);
 
     if (preset === 'hangar') {
@@ -1112,8 +1148,9 @@ export class CinematicFX {
       g.fillStyle = grad;
       g.fillRect(0, 0, w, h);
       g.fillStyle = 'rgba(236,242,250,0.42)';
-      for (let x = 0; x < w; x += Math.round(24 * sx)) {
-        g.fillRect(x, Math.round(128 * sy), Math.round(17 * sx), Math.round(118 * sy));
+      const dsStep = Math.max(4, Math.round(24 * sx));
+      for (let x = 0; x < w; x += dsStep) {
+        g.fillRect(x, Math.round(128 * sy), Math.max(2, Math.round(17 * sx)), Math.round(118 * sy));
       }
       this.drawHotSpot(g, 392 * sx, 62 * sy, 58 * sx, 'rgba(255,255,255,1)', 'rgba(210,222,238,0)');
       this.drawHotSpot(g, 136 * sx, 74 * sy, 74 * sx, 'rgba(182,206,236,0.46)', 'rgba(64,86,118,0)');
@@ -1283,6 +1320,22 @@ export class CinematicFX {
       this.drawHotSpot(g, 128 * sx, 76 * sy, 82 * sx, 'rgba(205,240,255,0.96)', 'rgba(54,122,184,0)');
       this.drawHotSpot(g, 396 * sx, 88 * sy, 66 * sx, 'rgba(162,218,255,0.82)', 'rgba(38,88,140,0)');
       this.drawHotSpot(g, 256 * sx, 142 * sy, 120 * sx, 'rgba(140,224,248,0.44)', 'rgba(24,68,98,0)');
+    } else if (preset === 'cloud_city_day') {
+      // Bright sunlit daytime Bespin IBL: pale sky-cream zenith + luminous warm ivory horizon + soft golden cloud bounce
+      grad.addColorStop(0.0, '#8aa4b8');
+      grad.addColorStop(0.26, '#d4d0be');
+      grad.addColorStop(0.45, '#fff3d2');
+      grad.addColorStop(0.55, '#f6e1ad');
+      grad.addColorStop(0.75, '#cfa368');
+      grad.addColorStop(0.92, '#8b6342');
+      grad.addColorStop(1.0, '#5a3d2a');
+      g.fillStyle = grad;
+      g.fillRect(0, 0, w, h);
+      this.drawHotSpot(g, 196 * sx, 68 * sy, 108 * sx, 'rgba(255,255,248,1)', 'rgba(255,232,174,0)');
+      if (hiRes) {
+        this.drawHotSpot(g, 196 * sx, 68 * sy, 34 * sx, 'rgba(255,255,255,1)', 'rgba(255,246,214,0)');
+      }
+      this.drawHotSpot(g, 256 * sx, 168 * sy, 150 * sx, 'rgba(255,238,194,0.68)', 'rgba(208,162,104,0)');
     } else if (preset === 'cloud_city') {
       // EA Battlefront Bespin dual-tone IBL: cool stratospheric steel-blue zenith + blazing golden sunset horizon + warm sienna cloud bounce
       grad.addColorStop(0.0, '#4a6892');
@@ -1392,7 +1445,7 @@ export class CinematicFX {
 
     // Convert 8-bit sRGB canvas into a clean 32-bit Float linear HDR equirectangular DataTexture on WebGL2 PC GPUs
     // using perceptual luminance + balanced 3.4x softbox HDR headroom (silky-smooth metallic sheen with zero Monte-Carlo stippling!)
-    if (!this.isMobile && this.renderer.capabilities.isWebGL2) {
+    if (!compactMobile && !this.isMobile && this.renderer.capabilities.isWebGL2) {
       const src = g.getImageData(0, 0, w, h).data;
       const hdr = new Float32Array(w * h * 4);
       // Flip rows vertically in CPU buffer (canvas y=0 top -> equirectangular row h-1 top) so flipY=false matches CanvasTexture orientation 1:1
@@ -1422,15 +1475,25 @@ export class CinematicFX {
       hdrEq.needsUpdate = true;
       const rt = this.ensurePmrem().fromEquirectangular(hdrEq);
       hdrEq.dispose();
-      return rt.texture;
+      c.width = 0;
+      c.height = 0;
+      return rt;
     }
 
-    const eq = new THREE.CanvasTexture(c);
-    eq.mapping = THREE.EquirectangularReflectionMapping;
-    eq.colorSpace = THREE.SRGBColorSpace;
-    const rt = this.ensurePmrem().fromEquirectangular(eq);
-    eq.dispose();
-    return rt.texture;
+    try {
+      const eq = new THREE.CanvasTexture(c);
+      eq.mapping = THREE.EquirectangularReflectionMapping;
+      eq.colorSpace = THREE.SRGBColorSpace;
+      const rt = this.ensurePmrem().fromEquirectangular(eq);
+      eq.dispose();
+      c.width = 0;
+      c.height = 0;
+      return rt;
+    } catch {
+      c.width = 0;
+      c.height = 0;
+      return null;
+    }
   }
 
   private drawHotSpot(g: CanvasRenderingContext2D, x: number, y: number, r: number, inner: string, outer: string) {
@@ -1460,20 +1523,34 @@ export class CinematicFX {
     return this.pixelRatio;
   }
 
-  setQuality(pixelRatio: number, allowBloom: boolean, photoreal = false, envEnabled = true, pcMsaa = false) {
-    const maxCap = photoreal || pcMsaa ? 1.5 : Math.max(1, window.devicePixelRatio || 1);
+  setQuality(
+    pixelRatio: number,
+    allowBloom: boolean,
+    photoreal = false,
+    envEnabled = true,
+    pcMsaa = false,
+    compactEnv = this.isMobile,
+  ) {
+    const maxCap = photoreal || pcMsaa ? 1.5 : Math.max(1.35, window.devicePixelRatio || 1);
     const clamped = Math.max(0.48, Math.min(maxCap, pixelRatio));
     const wantPcMsaa = pcMsaa && !photoreal && this.renderer.capabilities.isWebGL2;
+    const nextCompactEnv = this.isMobile || compactEnv;
+    const compactChanged = nextCompactEnv !== this.compactEnv;
     const modeChanged =
       photoreal !== this.photorealEnabled ||
       wantPcMsaa !== this.pcMsaaEnabled ||
       envEnabled !== this.envEnabled ||
-      allowBloom !== this.allowBloom;
+      allowBloom !== this.allowBloom ||
+      compactChanged;
 
     this.allowBloom = allowBloom;
     this.photorealEnabled = photoreal;
     this.pcMsaaEnabled = wantPcMsaa;
     this.envEnabled = envEnabled;
+    this.compactEnv = nextCompactEnv;
+    if (compactChanged) {
+      this.disposeEnvMaps();
+    }
 
     if (wantPcMsaa) {
       this.disposeComposerAndBloom();

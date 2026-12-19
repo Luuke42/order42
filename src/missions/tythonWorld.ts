@@ -1166,7 +1166,8 @@ class TythonGroundUnit implements TythonAgent {
     }
 
     alignGroupToSphere(this.group, TYTHON_SPHERE_CENTER, this.pos, this.yaw);
-    if (distSq <= 95 * 95 || ((this.poseFrameToggle++ & 1) === 0)) {
+    const fullPoseDistSq = this.game.smallScreen ? 115 * 115 : 95 * 95;
+    if (distSq <= fullPoseDistSq || ((this.poseFrameToggle++ & 1) === 0)) {
       let attackPhase: 'windup' | 'strike' | 'recover' | null = null;
       let attackProgress = 0;
       if (this.attackState === 'windup') {
@@ -2809,8 +2810,8 @@ export class TythonWorld {
       if (monoBlend > 0.5) sun.color.setHex(0xd488a8);
       else if (stormAmt > 0.45) sun.color.setHex(0x9ab4d4);
       else sun.color.copy(_tySunCol);
-      const baseInt = lerp(0.42, 1.88, Math.max(dayAmt, spaceBlend * 0.95));
-      sun.intensity = lerp(lerp(baseInt, 0.98, stormAmt), 1.08, monoBlend) + flash * 1.5;
+      const baseInt = lerp(0.45, 2.22, Math.max(dayAmt, spaceBlend * 0.95));
+      sun.intensity = lerp(lerp(baseInt, 1.08, stormAmt), 1.18, monoBlend) + flash * 1.5;
     }
     if (hemi) {
       if (monoBlend > 0.5) hemi.color.setHex(0x924c88);
@@ -2819,8 +2820,8 @@ export class TythonWorld {
         _tyTmpCol.setHex(0x8cc8ff);
         hemi.color.setHex(0x3a527a).lerp(_tyTmpCol, dayAmt);
       }
-      hemi.groundColor.setHex(monoBlend > 0.5 ? 0x241020 : spaceBlend > 0.5 ? 0x161c28 : 0x2a3524);
-      hemi.intensity = lerp(lerp(lerp(0.38, 0.68, dayAmt), 0.52, stormAmt), 0.62, monoBlend) * (1 - spaceBlend * 0.45);
+      hemi.groundColor.setHex(monoBlend > 0.5 ? 0x241020 : spaceBlend > 0.5 ? 0x161c28 : 0x2c3a26);
+      hemi.intensity = lerp(lerp(lerp(0.42, 0.72, dayAmt), 0.54, stormAmt), 0.64, monoBlend) * (1 - spaceBlend * 0.45);
     }
     this.syncSkyVisuals(
       _tySkyCol,
@@ -2888,9 +2889,7 @@ export class TythonWorld {
     this.buildTiePatrols();
     this.buildPodraceCircuit();
     this.buildAtAtBossArena();
-    if (!ultraLow) {
-      this.buildWildlife();
-    }
+    this.buildWildlife();
     this.buildSphericalObstacles();
     this.initPoiRegistry();
   }
@@ -3045,9 +3044,9 @@ export class TythonWorld {
     // True 3D spherical tri-planar photogrammetry PBR + fwidth orbital AA
     upgradeTythonTerrainMaterial(terrainMat, shared, isMobile);
 
-    // 1. Unified 6-Face Cube-Sphere Planet Tython (R = 2600m, 96x96 desktop / 48x48 mobile / 28x28 ultra-low)
+    // 1. Unified 6-Face Cube-Sphere Planet Tython (R = 2600m, 96x96 desktop / 52x52 mobile / 44x44 lite-PBR)
     const ultraLow = this.game.isUltraLowGraphics;
-    const faceSegs = ultraLow ? 28 : isMobile ? 48 : 96;
+    const faceSegs = ultraLow ? 44 : isMobile ? 52 : 96;
     const sphereGeo = buildCubeSphereGeometry(TYTHON_SPHERE_RADIUS, faceSegs, tythonSphereElev, {
       computeValleyAO: true,
       colorFn: (dir, elev, out) => this.sphereVertexColor(dir, elev, out),
@@ -3092,31 +3091,31 @@ export class TythonWorld {
     }));
     this.foliageClearings.push({ dir: TYTHON_MONOLITH_APPROACH_DIR, radiusM: 34 });
 
-    if (!ultraLow) {
-      // 3. Spherical Cloud Deck (R = 2860m) + Rayleigh/Mie Atmospheric Scattering Shell (R = 3220m)
-      this.cloudDeckSphere = createTythonSphericalCloudDeck(shared, isMobile);
-      this.atmosphereShell = createTythonAtmosphereShell(shared, isMobile);
-      this.group.add(this.cloudDeckSphere, this.atmosphereShell);
+    // 3. Spherical Cloud Deck (R = 2860m) + Rayleigh/Mie Atmospheric Scattering Shell (R = 3220m)
+    // Lightweight single-sphere shaders & GPU-instanced foliage stay active even in Lite PBR so Tython remains lush on phones.
+    const mobVisuals = isMobile || ultraLow;
+    this.cloudDeckSphere = createTythonSphericalCloudDeck(shared, mobVisuals);
+    this.atmosphereShell = createTythonAtmosphereShell(shared, mobVisuals);
+    this.group.add(this.cloudDeckSphere, this.atmosphereShell);
 
-      // 4. Radially aligned spherical patch grass tufts, coastal ferns & wildflowers (updates on >= 30m snap)
-      this.sphericalFoliage = createSphericalTythonFoliage(shared, isMobile, this.rnd);
-      this.group.add(this.sphericalFoliage.group);
+    // 4. Radially aligned spherical patch grass tufts, coastal ferns & wildflowers (updates on >= 30m snap)
+    this.sphericalFoliage = createSphericalTythonFoliage(shared, mobVisuals, this.rnd);
+    this.group.add(this.sphericalFoliage.group);
 
-      // 5. Radially aligned basalt sea stacks along coastal bays across continents
-      const seaStackCoasts = [
-        POI_REBEL_BASE.dir,
-        POI_ATAT_CLIFF.dir,
-        POI_LIGHTHOUSE.dir,
-        POI_TOWNS[0].dir,
-        POI_TOWNS[3].dir,
-      ];
-      for (const o of buildTythonSphericalSeaStacks(seaStackCoasts, isMobile, this.rnd)) {
-        this.group.add(o);
-      }
+    // 5. Radially aligned basalt sea stacks along coastal bays across continents
+    const seaStackCoasts = [
+      POI_REBEL_BASE.dir,
+      POI_ATAT_CLIFF.dir,
+      POI_LIGHTHOUSE.dir,
+      POI_TOWNS[0].dir,
+      POI_TOWNS[3].dir,
+    ];
+    for (const o of buildTythonSphericalSeaStacks(seaStackCoasts, mobVisuals, this.rnd)) {
+      this.group.add(o);
     }
 
     // 6. Organic multi-branch broadleaf & tiered conifer forests radially aligned across all 5 continents
-    const maxTrees = ultraLow ? 220 : isMobile ? 780 : 3200;
+    const maxTrees = ultraLow ? 540 : isMobile ? 900 : 3200;
     const treeHeights: number[] = [];
     const treeTransforms: THREE.Matrix4[] = [];
     const worldScrubTransforms: THREE.Matrix4[] = [];
@@ -3209,7 +3208,7 @@ export class TythonWorld {
     }
 
     // 7. Planetary Botanical Scrub Bushes & Coastal Underwood across all continents
-    const maxScrub = ultraLow ? 100 : isMobile ? 450 : 1400;
+    const maxScrub = ultraLow ? 280 : isMobile ? 520 : 1400;
     for (let attempt = 0; attempt < maxScrub * 5 && worldScrubTransforms.length < maxScrub; attempt++) {
       if (attempt % 3 !== 0) {
         const seed = biomeSeeds[attempt % biomeSeeds.length];
@@ -3298,7 +3297,7 @@ export class TythonWorld {
 
   private buildAnimatedWater(isMobile: boolean): void {
     // True 3D Spherical Ocean Cube-Sphere (R = 2600.0m) with radial Gerstner swells, Beer-Lambert depth & shore foam!
-    const segs = this.game.isUltraLowGraphics ? 20 : isMobile ? 32 : 56;
+    const segs = this.game.isUltraLowGraphics ? 28 : isMobile ? 36 : 56;
     const oceanGeo = buildCubeSphereGeometry(TYTHON_SPHERE_RADIUS, segs, () => 0, {
       groundElevFn: tythonSphereElev,
     });
@@ -3347,8 +3346,11 @@ export class TythonWorld {
       // Leave front doorway clear on +X/+Z side
       const pil = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.38, 4.4, 8), timberMat);
       pil.position.set(Math.cos(a) * 6.8, 2.4, Math.sin(a) * 6.8);
+      pil.castShadow = true;
+      pil.receiveShadow = true;
       const pilBase = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.52, 0.45, 8), darkStoneMat);
       pilBase.position.set(Math.cos(a) * 6.8, 0.65, Math.sin(a) * 6.8);
+      pilBase.receiveShadow = true;
       homeG.add(pil, pilBase);
     }
     // Curved rear weathered stone wall arc
@@ -3359,8 +3361,12 @@ export class TythonWorld {
       rearWallMat,
     );
     rearWall.position.y = 2.3;
+    rearWall.castShadow = true;
+    rearWall.receiveShadow = true;
     const roof = new THREE.Mesh(new THREE.ConeGeometry(9.4, 3.2, 12), timberMat);
     roof.position.y = 5.9;
+    roof.castShadow = true;
+    roof.receiveShadow = true;
     const roofCap = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 1.1, 0.65, 12), darkStoneMat);
     roofCap.position.y = 7.45;
     homeG.add(rearWall, roof, roofCap);
@@ -3368,6 +3374,8 @@ export class TythonWorld {
     // Physical Fallen-Order 3D Lightsaber Workbench inside Mace's Home!
     const benchBase = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.05, 1.15), metalMat);
     benchBase.position.set(0, 1.0, 0);
+    benchBase.castShadow = true;
+    benchBase.receiveShadow = true;
     const benchTop = new THREE.Mesh(new THREE.BoxGeometry(2.75, 0.14, 1.28), padMat);
     benchTop.position.set(0, 1.56, 0);
     const holoRing = new THREE.Mesh(new THREE.RingGeometry(0.45, 0.58, 24).rotateX(-Math.PI * 0.5), cyanGlow);
@@ -4236,7 +4244,7 @@ export class TythonWorld {
       slab.lookAt(0, h * 0.45, 0);
       // Tilt inward cleanly like the Mandalorian Tython Seeing Stone crown
       slab.rotateX(0.24 + (i % 3) * 0.05);
-      slab.castShadow = !this.game.input.isMobile;
+      slab.castShadow = true;
       slab.receiveShadow = true;
       g.add(slab);
     }

@@ -24,6 +24,7 @@ export type BattlefrontDestId =
   | 'malastare'
   | 'naboo'
   | 'cloud_city'
+  | 'cloud_city_day'
   | 'lucrehulk_dock'
   | 'endor_executor'
   | 'star_forge'
@@ -69,16 +70,17 @@ const PLANET_REL_PATHS: Record<BattlefrontDestId, string> = {
   tatooine: 'assets/maps/tatooine.jpg',
   malastare: 'assets/maps/malastare.jpg',
   cloud_city: 'assets/maps/cloud_city.jpg',
+  cloud_city_day: 'assets/maps/cloud_city.jpg',
   naboo: 'assets/maps/naboo.jpg',
   lucrehulk_dock: 'assets/cards/map_lucrehulk_dock.jpg',
   endor_executor: 'assets/cards/map_endor_executor.jpg',
-  star_forge: 'assets/og/planets/volcanic01_diff.jpg',
-  korriban_orbit: 'assets/og/planets/korriban_diff.jpg',
-  asteroid_cove: 'assets/og/planets/moon01_diff.jpg',
-  starkiller_base: 'assets/og/planets/snow01_diff.jpg',
-  supremacy_battle: 'assets/og/planets/gaseous02_diff.jpg',
-  vong_coruscant: 'assets/og/planets/coruscant_diff.jpg',
-  vong_worldship: 'assets/og/planets/felucia_diff.jpg',
+  star_forge: 'assets/maps/star_forge.jpg',
+  korriban_orbit: 'assets/maps/korriban_orbit.jpg',
+  asteroid_cove: 'assets/maps/asteroid_cove.jpg',
+  starkiller_base: 'assets/maps/starkiller_base.jpg',
+  supremacy_battle: 'assets/maps/supremacy_battle.jpg',
+  vong_coruscant: 'assets/maps/vong_coruscant.jpg',
+  vong_worldship: 'assets/maps/vong_worldship.jpg',
 };
 
 export function getGalaxyImageUrl(): string {
@@ -263,14 +265,27 @@ const DESTS: Record<BattlefrontDestId, DestSpec> = {
     id: 'cloud_city',
     planet: 'BESPIN',
     region: 'OUTER RIM / GREATER JAVIN',
-    location: 'CLOUD CITY / TIBANNA PLATFORMS',
+    location: 'CLOUD CITY / TIBANNA PLATFORMS (SUNSET)',
     coords: 'GRID K-18 / GAS GIANT STRATOSPHERE',
     gx: 0.56,
     gy: 0.77,
     px: -0.06,
     py: 0.04,
-    accent: '#ffb85c',
+    accent: '#ffa84c',
     planetHue: ['#4a2018', '#c86428', '#ffd47e'],
+  },
+  cloud_city_day: {
+    id: 'cloud_city_day',
+    planet: 'BESPIN',
+    region: 'OUTER RIM / GREATER JAVIN',
+    location: 'CLOUD CITY / HIGH NOON DECK',
+    coords: 'GRID K-18 / DAYLIGHT GAS GIANT',
+    gx: 0.57,
+    gy: 0.75,
+    px: -0.04,
+    py: 0.05,
+    accent: '#ffe6a2',
+    planetHue: ['#8a7a62', '#dfcaa0', '#fff7df'],
   },
   sullust: {
     id: 'sullust',
@@ -499,7 +514,7 @@ function easeOutCubic(t: number): number {
 export class BattlefrontLoader {
   private wrap: HTMLDivElement;
   private canvas: HTMLCanvasElement;
-  private ctx: CanvasRenderingContext2D;
+  private ctx: CanvasRenderingContext2D | null;
   private raf = 0;
   private active = false;
   private galaxyImg: HTMLImageElement;
@@ -514,7 +529,7 @@ export class BattlefrontLoader {
     this.canvas.style.cssText = 'display:block;width:100%;height:100%;';
     this.wrap.appendChild(this.canvas);
     document.body.appendChild(this.wrap);
-    this.ctx = this.canvas.getContext('2d')!;
+    this.ctx = this.canvas.getContext('2d');
 
     this.galaxyImg = new Image();
     this.ensureImagesLoaded();
@@ -638,7 +653,7 @@ export class BattlefrontLoader {
           initialized = true;
           onReadyMidway();
         }
-        cancelAudio = audio.battlefrontLoadSeq();
+        cancelAudio = audio && typeof audio.battlefrontLoadSeq === 'function' ? audio.battlefrontLoadSeq() : () => {};
         prevMs = performance.now();
         let padReleasedSinceStart = false;
         const tick = () => {
@@ -672,6 +687,7 @@ export class BattlefrontLoader {
   }
 
   private drawFrame(spec: DestSpec, t: number, total: number): void {
+    if (!this || !this.ctx || !spec) return;
     const ctx = this.ctx;
     const W = this.canvas.width;
     const H = this.canvas.height;
@@ -964,7 +980,7 @@ export class BattlefrontLoader {
         ctx.fill();
         ctx.stroke();
       }
-    } else if (spec.id === 'cloud_city') {
+    } else if (spec.id === 'cloud_city' || spec.id === 'cloud_city_day') {
       // Cloud City saucer & vertical unipod stalk + 6 surrounding Tibanna gas platform clusters
       ctx.beginPath();
       ctx.ellipse(0, -S * 0.44, S * 0.46, S * 0.12, 0, 0, Math.PI * 2);

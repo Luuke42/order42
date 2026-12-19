@@ -3068,7 +3068,8 @@ export class Ship {
         if (this.occupied) {
           this.game.input.rumble(175, 0.38, 0.54);
           this.game.hud.flare('#42dcff', 0.36, 0.5, 0.5, 0.34);
-          (extA.ionCannonFire ?? extA.shieldSurge)?.();
+          if (extA.ionCannonFire) extA.ionCannonFire();
+          else extA.shieldSurge?.();
         }
         this.triggerAuraRing(0x42dcff);
         break;
@@ -4123,8 +4124,13 @@ export class Ship {
           sfoilsClose?: () => void;
           sfoilToggle?: () => void;
         };
-        if (want > 0.5) (fAudio.sfoilsOpen ?? fAudio.sfoilToggle)?.();
-        else (fAudio.sfoilsClose ?? fAudio.sfoilToggle)?.();
+        if (want > 0.5) {
+          if (fAudio.sfoilsOpen) fAudio.sfoilsOpen();
+          else fAudio.sfoilToggle?.();
+        } else {
+          if (fAudio.sfoilsClose) fAudio.sfoilsClose();
+          else fAudio.sfoilToggle?.();
+        }
       }
       this.sfoilOpen = dt > 0 ? damp(this.sfoilOpen, want, 5.2, dt) : want;
       this.applyFoils();

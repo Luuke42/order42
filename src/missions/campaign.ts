@@ -263,13 +263,15 @@ function makeSoftGlowTex(innerRgba: string, midRgba: string, outerRgba: string):
   const c = document.createElement('canvas');
   c.width = 128;
   c.height = 128;
-  const ctx = c.getContext('2d')!;
-  const g = ctx.createRadialGradient(64, 64, 2, 64, 64, 64);
-  g.addColorStop(0, innerRgba);
-  g.addColorStop(0.45, midRgba);
-  g.addColorStop(1, outerRgba);
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, 128, 128);
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    const g = ctx.createRadialGradient(64, 64, 2, 64, 64, 64);
+    g.addColorStop(0, innerRgba);
+    g.addColorStop(0.45, midRgba);
+    g.addColorStop(1, outerRgba);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 128, 128);
+  }
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
@@ -279,26 +281,28 @@ function makeCoruscantDeckTex(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = 256;
   c.height = 256;
-  const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#1f2632';
-  ctx.fillRect(0, 0, 256, 256);
-  ctx.strokeStyle = '#131820';
-  ctx.lineWidth = 3;
-  for (let i = 0; i <= 256; i += 64) {
-    ctx.beginPath();
-    ctx.moveTo(i, 0);
-    ctx.lineTo(i, 256);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(0, i);
-    ctx.lineTo(256, i);
-    ctx.stroke();
-  }
-  ctx.fillStyle = 'rgba(130, 165, 205, 0.14)';
-  for (let y = 8; y < 256; y += 64) {
-    for (let x = 8; x < 256; x += 64) {
-      ctx.fillRect(x, y, 48, 3);
-      ctx.fillRect(x, y + 44, 48, 2);
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#1f2632';
+    ctx.fillRect(0, 0, 256, 256);
+    ctx.strokeStyle = '#131820';
+    ctx.lineWidth = 3;
+    for (let i = 0; i <= 256; i += 64) {
+      ctx.beginPath();
+      ctx.moveTo(i, 0);
+      ctx.lineTo(i, 256);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(0, i);
+      ctx.lineTo(256, i);
+      ctx.stroke();
+    }
+    ctx.fillStyle = 'rgba(130, 165, 205, 0.14)';
+    for (let y = 8; y < 256; y += 64) {
+      for (let x = 8; x < 256; x += 64) {
+        ctx.fillRect(x, y, 48, 3);
+        ctx.fillRect(x, y + 44, 48, 2);
+      }
     }
   }
   const tex = new THREE.CanvasTexture(c);
@@ -314,25 +318,27 @@ function makeCoruscantFacadeTex(): { map: THREE.CanvasTexture; emissive: THREE.C
   const ec = document.createElement('canvas');
   mc.width = ec.width = 128;
   mc.height = ec.height = 256;
-  const mctx = mc.getContext('2d')!;
-  const ectx = ec.getContext('2d')!;
-  mctx.fillStyle = '#141926';
-  mctx.fillRect(0, 0, 128, 256);
-  ectx.fillStyle = '#000000';
-  ectx.fillRect(0, 0, 128, 256);
-  const rnd = mulberry32(1313);
-  for (let y = 6; y < 250; y += 10) {
-    mctx.fillStyle = '#1e2536';
-    mctx.fillRect(0, y - 2, 128, 2);
-    for (let x = 8; x < 120; x += 12) {
-      const lit = rnd();
-      if (lit > 0.38) {
-        const warm = lit > 0.72;
-        const col = warm ? '#ffad58' : '#7ae2ff';
-        mctx.fillStyle = col;
-        ectx.fillStyle = col;
-        mctx.fillRect(x, y, 7, 5);
-        ectx.fillRect(x, y, 7, 5);
+  const mctx = mc.getContext('2d');
+  const ectx = ec.getContext('2d');
+  if (mctx && ectx) {
+    mctx.fillStyle = '#141926';
+    mctx.fillRect(0, 0, 128, 256);
+    ectx.fillStyle = '#000000';
+    ectx.fillRect(0, 0, 128, 256);
+    const rnd = mulberry32(1313);
+    for (let y = 6; y < 250; y += 10) {
+      mctx.fillStyle = '#1e2536';
+      mctx.fillRect(0, y - 2, 128, 2);
+      for (let x = 8; x < 120; x += 12) {
+        const lit = rnd();
+        if (lit > 0.38) {
+          const warm = lit > 0.72;
+          const col = warm ? '#ffad58' : '#7ae2ff';
+          mctx.fillStyle = col;
+          ectx.fillStyle = col;
+          mctx.fillRect(x, y, 7, 5);
+          ectx.fillRect(x, y, 7, 5);
+        }
       }
     }
   }
@@ -351,23 +357,25 @@ function makeIceMoonTex(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = 256;
   c.height = 256;
-  const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#a8d4ee';
-  ctx.fillRect(0, 0, 256, 256);
-  const rnd = mulberry32(7731);
-  for (let i = 0; i < 65; i++) {
-    ctx.strokeStyle = i % 3 === 0 ? 'rgba(32, 72, 114, 0.45)' : 'rgba(220, 246, 255, 0.38)';
-    ctx.lineWidth = 1 + rnd() * 2.5;
-    ctx.beginPath();
-    let px = rnd() * 256;
-    let py = rnd() * 256;
-    ctx.moveTo(px, py);
-    for (let s = 0; s < 4; s++) {
-      px += (rnd() - 0.5) * 70;
-      py += (rnd() - 0.5) * 70;
-      ctx.lineTo(px, py);
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#a8d4ee';
+    ctx.fillRect(0, 0, 256, 256);
+    const rnd = mulberry32(7731);
+    for (let i = 0; i < 65; i++) {
+      ctx.strokeStyle = i % 3 === 0 ? 'rgba(32, 72, 114, 0.45)' : 'rgba(220, 246, 255, 0.38)';
+      ctx.lineWidth = 1 + rnd() * 2.5;
+      ctx.beginPath();
+      let px = rnd() * 256;
+      let py = rnd() * 256;
+      ctx.moveTo(px, py);
+      for (let s = 0; s < 4; s++) {
+        px += (rnd() - 0.5) * 70;
+        py += (rnd() - 0.5) * 70;
+        ctx.lineTo(px, py);
+      }
+      ctx.stroke();
     }
-    ctx.stroke();
   }
   const tex = new THREE.CanvasTexture(c);
   tex.wrapS = THREE.RepeatWrapping;
@@ -381,19 +389,21 @@ function makeObsidianStoneTex(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = 256;
   c.height = 256;
-  const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#151922';
-  ctx.fillRect(0, 0, 256, 256);
-  const rnd = mulberry32(9904);
-  for (let i = 0; i < 90; i++) {
-    ctx.strokeStyle = i % 4 === 0 ? 'rgba(104, 188, 232, 0.28)' : 'rgba(38, 46, 62, 0.55)';
-    ctx.lineWidth = 1 + rnd() * 2.2;
-    ctx.beginPath();
-    const x0 = rnd() * 256;
-    const y0 = rnd() * 256;
-    ctx.moveTo(x0, y0);
-    ctx.lineTo(x0 + (rnd() - 0.5) * 64, y0 + (rnd() - 0.5) * 64);
-    ctx.stroke();
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#151922';
+    ctx.fillRect(0, 0, 256, 256);
+    const rnd = mulberry32(9904);
+    for (let i = 0; i < 90; i++) {
+      ctx.strokeStyle = i % 4 === 0 ? 'rgba(104, 188, 232, 0.28)' : 'rgba(38, 46, 62, 0.55)';
+      ctx.lineWidth = 1 + rnd() * 2.2;
+      ctx.beginPath();
+      const x0 = rnd() * 256;
+      const y0 = rnd() * 256;
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x0 + (rnd() - 0.5) * 64, y0 + (rnd() - 0.5) * 64);
+      ctx.stroke();
+    }
   }
   const tex = new THREE.CanvasTexture(c);
   tex.wrapS = THREE.RepeatWrapping;

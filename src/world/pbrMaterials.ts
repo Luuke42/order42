@@ -3,7 +3,7 @@ import * as THREE from 'three';
 /**
  * Shared globally-cached procedural PBR texture & material library.
  * - Zero external network fetches; deterministic seeded synthesis.
- * - Auto-tiered by device class (desktop: 512px albedo+normal+roughness, mobile: 256px, ultralow: 128px albedo-only).
+ * - Auto-tiered by device class (desktop: 512px albedo+normal+roughness, mobile/ultralow: 256px albedo+normal).
  * - Textures are tagged `userData.sharedPbrSingleton = true` so per-mesh disposal never evicts shared maps.
  */
 
@@ -65,9 +65,8 @@ export function getPbrQualityTier(): PbrQualityTier {
   return 'desktop';
 }
 
-function tierSize(tier: PbrQualityTier, isMandala = false): number {
-  if (tier === 'ultralow') return isMandala ? 256 : 128;
-  if (tier === 'mobile') return 256;
+function tierSize(tier: PbrQualityTier, _isMandala = false): number {
+  if (tier === 'ultralow' || tier === 'mobile') return 256;
   return 512;
 }
 
@@ -1185,21 +1184,22 @@ function paintPreset(preset: PbrSurfacePreset, size: number): {
 
 export function getPbrMapSet(preset: PbrSurfacePreset, repeatX = 1, repeatY = 1): PbrMapSet {
   const tier = getPbrQualityTier();
-  const baseKey = `${preset}:${tier}`;
+  // Share the 256px albedo + normal singleton cache between mobile and ultralow so mode switches never duplicate VRAM.
+  const cacheTier: PbrQualityTier = tier === 'desktop' ? 'desktop' : 'mobile';
+  const baseKey = `${preset}:${cacheTier}`;
   let base = _baseMapCache.get(baseKey);
   if (!base) {
     const isMandala = preset === 'forceMandalaPaving';
-    const size = tierSize(tier, isMandala);
-    const aniso = tier === 'ultralow' ? 1 : tier === 'mobile' ? 2 : 4;
+    const size = tierSize(cacheTier, isMandala);
+    const aniso = cacheTier === 'desktop' ? 8 : 4;
     const { aCanvas, heightBuf, roughBuf, normalStrength } = paintPreset(preset, size);
 
     const map = new THREE.CanvasTexture(aCanvas);
     markSingletonTex(map, true, aniso);
 
-    const normalMap =
-      tier === 'ultralow' ? null : buildNormalTextureFromHeight(heightBuf, size, normalStrength, aniso);
+    const normalMap = buildNormalTextureFromHeight(heightBuf, size, normalStrength, aniso);
     const roughnessMap =
-      tier === 'desktop' ? buildRoughTextureFromBuffer(roughBuf, size, aniso) : null;
+      cacheTier === 'desktop' ? buildRoughTextureFromBuffer(roughBuf, size, aniso) : null;
 
     base = { map, normalMap, roughnessMap };
     _baseMapCache.set(baseKey, base);

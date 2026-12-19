@@ -4,6 +4,7 @@ import type { Game } from '../game';
 import { PAD } from '../core/input';
 import { clamp, damp, distPointSeg3, lerp, mulberry32 } from '../core/math';
 import {
+  attachStarshipMetalShader,
   cloneFotgModel,
   loadCoruscantBuildingTemplates,
   loadFotgModel,
@@ -1151,7 +1152,29 @@ function createGasFlareMaterial(): THREE.ShaderMaterial {
  * - 'koro2': Zam Wesell's emerald-and-copper crescent-mandible Koro-2 Exodrive assassin speeder
  * - 'csf_patrol': Coruscant Security crimson-and-slate armored police speeder with flashing red/blue strobe lightbar
  */
-export function buildAirspeederMesh(kind: AirspeederId): {
+function enhanceSpeederGlbPbr(root: THREE.Object3D, isMobile: boolean): void {
+  if (isMobile) return;
+  root.traverse((obj) => {
+    const m = obj as THREE.Mesh;
+    if (!m.isMesh) return;
+    const mats = Array.isArray(m.material) ? m.material : [m.material];
+    for (let i = 0; i < mats.length; i++) {
+      const sm = mats[i] as THREE.MeshStandardMaterial;
+      if (!sm || !sm.isMeshStandardMaterial) continue;
+      const nm = `${sm.name || ''} ${m.name || ''}`;
+      if (sm.transparent || /glass|canopy|wind/i.test(nm)) {
+        sm.roughness = 0.06;
+        sm.envMapIntensity = 1.85;
+      } else if (!(sm.emissive && sm.emissive.r + sm.emissive.g + sm.emissive.b > 0.2)) {
+        sm.envMapIntensity = 1.65;
+        attachStarshipMetalShader(sm, 4.5, 'anodized');
+      }
+      sm.needsUpdate = true;
+    }
+  });
+}
+
+export function buildAirspeederMesh(kind: AirspeederId, isMobile = false): {
   root: THREE.Group;
   thrusters: THREE.Mesh[];
   strobeL?: THREE.Mesh;
@@ -1159,30 +1182,53 @@ export function buildAirspeederMesh(kind: AirspeederId): {
 } {
   const root = new THREE.Group();
   const thrusters: THREE.Mesh[] = [];
+  const makeBodyMat = (params: THREE.MeshStandardMaterialParameters, surface: Parameters<typeof applyPbrSurface>[1], clearcoat = 1.0, clearcoatRough = 0.12) => {
+    const base = isMobile
+      ? new THREE.MeshStandardMaterial(params)
+      : new THREE.MeshPhysicalMaterial({
+          ...params,
+          clearcoat,
+          clearcoatRoughness: clearcoatRough,
+          envMapIntensity: 1.55,
+        });
+    return applyPbrSurface(base, surface, { repeatX: 2, repeatY: 2 });
+  };
 
   const darkMetal = applyPbrSurface(
-    new THREE.MeshStandardMaterial({ color: 0x2a3240, metalness: 0.48, roughness: 0.36 }),
+    new THREE.MeshStandardMaterial({ color: 0x2a3240, metalness: isMobile ? 0.48 : 0.78, roughness: isMobile ? 0.36 : 0.28, envMapIntensity: isMobile ? 1.0 : 1.4 }),
     'imperialDarkSteel',
     { repeatX: 2, repeatY: 2 },
   );
   const chromeMat = applyPbrSurface(
     new THREE.MeshStandardMaterial({
       color: 0xe4eef8,
-      metalness: 0.62,
-      roughness: 0.18,
+      metalness: isMobile ? 0.62 : 0.92,
+      roughness: isMobile ? 0.18 : 0.12,
       emissive: new THREE.Color(0x182434),
-      emissiveIntensity: 0.35,
+      emissiveIntensity: 0.20,
+      envMapIntensity: isMobile ? 1.0 : 1.85,
     }),
     'imperialSteel',
     { repeatX: 2, repeatY: 2 },
   );
-  const glassMat = new THREE.MeshStandardMaterial({
-    color: 0x98e2ff,
-    metalness: 0.18,
-    roughness: 0.10,
-    transparent: true,
-    opacity: 0.56,
-  });
+  const glassMat = isMobile
+    ? new THREE.MeshStandardMaterial({
+        color: 0x98e2ff,
+        metalness: 0.18,
+        roughness: 0.10,
+        transparent: true,
+        opacity: 0.56,
+      })
+    : new THREE.MeshPhysicalMaterial({
+        color: 0x98e2ff,
+        metalness: 0.12,
+        roughness: 0.05,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.04,
+        envMapIntensity: 1.9,
+        transparent: true,
+        opacity: 0.52,
+      });
 
   const addAfterburner = (x: number, y: number, z: number, r: number, coreHex: number, plumeHex: number) => {
     // Chrome nozzle housing
@@ -1235,6 +1281,7 @@ export function buildAirspeederMesh(kind: AirspeederId): {
     if (xj6Glb) {
       xj6Glb.scale.setScalar(1.22);
       xj6Glb.position.set(0, -0.58, 0);
+      enhanceSpeederGlbPbr(xj6Glb, isMobile);
       root.add(xj6Glb);
 
       // Seated Anakin & Obi-Wan pilots inside the open cockpit tub behind the translucent windscreen
@@ -1261,21 +1308,21 @@ export function buildAirspeederMesh(kind: AirspeederId): {
       return { root, thrusters };
     }
 
-    const yellowMat = applyPbrSurface(
-      new THREE.MeshStandardMaterial({
+    const yellowMat = makeBodyMat(
+      {
         color: 0xffc21e,
-        metalness: 0.28,
-        roughness: 0.24,
+        metalness: 0.32,
+        roughness: isMobile ? 0.24 : 0.16,
         emissive: new THREE.Color(0x3a2400),
-        emissiveIntensity: 0.28,
-      }),
+        emissiveIntensity: 0.22,
+      },
       'republicArmor',
-      { repeatX: 2, repeatY: 2 },
     );
-    const maroonMat = applyPbrSurface(
-      new THREE.MeshStandardMaterial({ color: 0x761e24, metalness: 0.22, roughness: 0.55 }),
+    const maroonMat = makeBodyMat(
+      { color: 0x761e24, metalness: 0.26, roughness: isMobile ? 0.55 : 0.36 },
       'republicArmor',
-      { repeatX: 2, repeatY: 2 },
+      0.55,
+      0.24,
     );
 
     // Sculpted sports-car rear deck & curved side fenders
@@ -1379,33 +1426,34 @@ export function buildAirspeederMesh(kind: AirspeederId): {
     if (koroGlb) {
       koroGlb.scale.setScalar(0.92);
       koroGlb.position.set(0, -0.56, 0);
+      enhanceSpeederGlbPbr(koroGlb, isMobile);
       root.add(koroGlb);
       for (const s of [-1, 1]) {
         addAfterburner(s * 0.60, -0.06, -4.16, 0.24, 0x98ffb4, 0x3eff78);
       }
       return { root, thrusters };
     }
-    const greenMat = applyPbrSurface(
-      new THREE.MeshStandardMaterial({
+    const greenMat = makeBodyMat(
+      {
         color: 0x5ea66a,
         metalness: 0.34,
-        roughness: 0.26,
+        roughness: isMobile ? 0.26 : 0.18,
         emissive: new THREE.Color(0x102a16),
-        emissiveIntensity: 0.30,
-      }),
-      'republicArmor',
-      { repeatX: 2, repeatY: 2 },
-    );
-    const bronzeMat = applyPbrSurface(
-      new THREE.MeshStandardMaterial({
-        color: 0xd0924c,
-        metalness: 0.42,
-        roughness: 0.28,
-        emissive: new THREE.Color(0x281606),
         emissiveIntensity: 0.22,
-      }),
+      },
+      'republicArmor',
+    );
+    const bronzeMat = makeBodyMat(
+      {
+        color: 0xd0924c,
+        metalness: isMobile ? 0.42 : 0.72,
+        roughness: isMobile ? 0.28 : 0.22,
+        emissive: new THREE.Color(0x281606),
+        emissiveIntensity: 0.18,
+      },
       'agedBronze',
-      { repeatX: 2, repeatY: 2 },
+      0.85,
+      0.16,
     );
 
     const hull = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.90, 3.9, 14).rotateX(Math.PI / 2), greenMat);
@@ -1495,16 +1543,16 @@ export function buildAirspeederMesh(kind: AirspeederId): {
           }
         }
       });
+      enhanceSpeederGlbPbr(csfGlb, isMobile);
       root.add(csfGlb);
 
-      const crimsonTrim = applyPbrSurface(
-        new THREE.MeshStandardMaterial({
+      const crimsonTrim = makeBodyMat(
+        {
           color: 0xc8242e,
           metalness: 0.38,
-          roughness: 0.28,
-        }),
+          roughness: isMobile ? 0.28 : 0.18,
+        },
         'republicArmor',
-        { repeatX: 2, repeatY: 2 },
       );
       const lightBarBase = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.10, 0.34), crimsonTrim);
       lightBarBase.position.set(0, 0.82, -0.78);
@@ -1529,21 +1577,21 @@ export function buildAirspeederMesh(kind: AirspeederId): {
       return { root, thrusters, strobeL, strobeR };
     }
 
-    const crimsonMat = applyPbrSurface(
-      new THREE.MeshStandardMaterial({
+    const crimsonMat = makeBodyMat(
+      {
         color: 0xd42a34,
-        metalness: 0.34,
-        roughness: 0.26,
+        metalness: 0.38,
+        roughness: isMobile ? 0.26 : 0.16,
         emissive: new THREE.Color(0x2c0608),
-        emissiveIntensity: 0.28,
-      }),
+        emissiveIntensity: 0.20,
+      },
       'republicArmor',
-      { repeatX: 2, repeatY: 2 },
     );
-    const slateMat = applyPbrSurface(
-      new THREE.MeshStandardMaterial({ color: 0x3c4a5e, metalness: 0.42, roughness: 0.30 }),
+    const slateMat = makeBodyMat(
+      { color: 0x3c4a5e, metalness: isMobile ? 0.42 : 0.68, roughness: isMobile ? 0.30 : 0.22 },
       'imperialSteel',
-      { repeatX: 2, repeatY: 2 },
+      0.85,
+      0.16,
     );
 
     const body = new THREE.Mesh(new THREE.BoxGeometry(2.22, 0.74, 4.75), slateMat);
@@ -2073,7 +2121,7 @@ export class CoruscantSpeederMode {
 
   private rebuildPlayerSpeederMesh(): void {
     this.playerGroup.clear();
-    const builtSpeeder = buildAirspeederMesh(this.speederId);
+    const builtSpeeder = buildAirspeederMesh(this.speederId, this.game.input.isMobile);
     protectCustomShaderObject(builtSpeeder.root);
     this.playerGroup.add(builtSpeeder.root);
     this.playerThrusters = builtSpeeder.thrusters;
@@ -2083,7 +2131,7 @@ export class CoruscantSpeederMode {
 
   private rebuildZamSpeederMesh(): void {
     this.zamGroup.clear();
-    const builtZam = buildAirspeederMesh('koro2');
+    const builtZam = buildAirspeederMesh('koro2', this.game.input.isMobile);
     protectCustomShaderObject(builtZam.root);
     builtZam.root.scale.setScalar(1.26);
     this.zamGroup.add(builtZam.root);
@@ -2097,7 +2145,7 @@ export class CoruscantSpeederMode {
         const oldRoot = pg.group.children[0];
         pg.group.remove(oldRoot);
       }
-      const built = buildAirspeederMesh('laat_guard');
+      const built = buildAirspeederMesh('laat_guard', this.game.input.isMobile);
       built.root.scale.setScalar(1.46);
       protectCustomShaderObject(built.root);
       pg.group.add(built.root);
@@ -2954,7 +3002,7 @@ export class CoruscantSpeederMode {
 
     for (let i = 0; i < count; i++) {
       const grp = new THREE.Group();
-      const built = buildAirspeederMesh('laat_guard');
+      const built = buildAirspeederMesh('laat_guard', this.game.input.isMobile);
       // Full heroic 14.5 m Coruscant Guard patrol gunships cruising the avenues (0.58 * 1.46 = 0.85x canon 17 m)
       built.root.scale.setScalar(1.46);
       protectCustomShaderObject(built.root);
@@ -4036,7 +4084,7 @@ export class CoruscantSpeederMode {
       this.firePlayerBlasters(fwd, right);
     }
 
-    (this.game.audio.shipEngine as (on: boolean, spd: number, boost: boolean, variant?: string) => void)(
+    this.game.audio?.shipEngine(
       true,
       this.speed,
       this.boosting,

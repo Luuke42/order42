@@ -590,6 +590,27 @@ export class CloneTrooperSkin {
     av.leg.R[2].getWorldPosition(_vB);
     av.root.worldToLocal(_vB);
     blendFootAnkle(this.footR, this.footRRestBodyQuat, _vB, _qBody);
+
+    // Anti-sink sole clamp: keep both armored boots flush on av.root floor plane
+    if (this.hips) {
+      this.group.updateMatrixWorld(true);
+      const baseFootOff = 0.055;
+      let worstSink = 0;
+      if (this.footL) {
+        this.footL.getWorldPosition(_vFrom);
+        av.root.worldToLocal(_vFrom);
+        if (_vFrom.y - baseFootOff < worstSink) worstSink = _vFrom.y - baseFootOff;
+      }
+      if (this.footR) {
+        this.footR.getWorldPosition(_vTo);
+        av.root.worldToLocal(_vTo);
+        if (_vTo.y - baseFootOff < worstSink) worstSink = _vTo.y - baseFootOff;
+      }
+      if (worstSink < -0.002) {
+        this.hips.position.y += Math.min(0.42, -worstSink) / this.hipsParentWorldScale;
+        this.group.updateMatrixWorld(true);
+      }
+    }
   }
 
   /** Apply a clean standing two-handed Republic guard patrol stance in character world space for hangar deck sentries. */

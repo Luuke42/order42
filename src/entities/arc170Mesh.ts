@@ -1,6 +1,19 @@
 import * as THREE from 'three';
-import { addInkOutline, toonMat } from '../core/toon';
 import type { BuiltShipMesh, FoilPivot } from './shipMeshes';
+
+function addInkOutline(_obj: THREE.Object3D, _scale = 1.03): void {
+  // Outlines disabled on photorealistic Republic PBR hulls
+}
+
+function pbrStd(colorHex: number, opts?: THREE.MeshStandardMaterialParameters): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({
+    color: colorHex,
+    roughness: 0.48,
+    metalness: 0.28,
+    envMapIntensity: 1.35,
+    ...opts,
+  });
+}
 
 // ---------------------------------------------------------------------------
 // Cached Procedural Republic Panel-Line, Nacelle & Heat-Sink CanvasTextures
@@ -356,26 +369,24 @@ export function buildArc170Mesh(): BuiltShipMesh {
   const nacelleTex = getNacelleTexture();
   const radiatorTex = getRadiatorGridTexture();
 
-  // Cel-shaded Republic military palette
-  const ivoryPlated = toonMat(0xffffff);
-  ivoryPlated.map = hullTex;
-  const ivory = toonMat(0xebe6dc);
-  const panelLight = toonMat(0xd4cfc4);
-  const crimson = toonMat(0xb82428);
-  const crimsonDark = toonMat(0x8c1b20);
-  const slatePlated = toonMat(0xffffff);
-  slatePlated.map = nacelleTex;
-  const slate = toonMat(0x5b6472);
-  const gunmetal = toonMat(0x363d48);
-  const dark = toonMat(0x1f242d);
-  const chrome = new THREE.MeshStandardMaterial({ color: 0xd0dae6, roughness: 0.22, metalness: 0.78 });
-  const helmetM = toonMat(0xf4f6f9);
-  const cloneSuit = toonMat(0xd6d2c8);
-  const droidDomeM = new THREE.MeshStandardMaterial({ color: 0xe6edf5, roughness: 0.24, metalness: 0.62 });
-  const droidBlueM = toonMat(0x225cc4);
+  // Photorealistic Episode III Republic military PBR palette
+  const ivoryPlated = pbrStd(0xffffff, { map: hullTex, roughness: 0.56, metalness: 0.22 });
+  const ivory = pbrStd(0xc9c4ba, { roughness: 0.56, metalness: 0.22 });
+  const panelLight = pbrStd(0xb4afa5, { roughness: 0.58, metalness: 0.24 });
+  const crimson = pbrStd(0x732325, { roughness: 0.54, metalness: 0.20 });
+  const crimsonDark = pbrStd(0x521719, { roughness: 0.58, metalness: 0.22 });
+  const slatePlated = pbrStd(0xffffff, { map: nacelleTex, roughness: 0.36, metalness: 0.78 });
+  const slate = pbrStd(0x545d6a, { roughness: 0.38, metalness: 0.74 });
+  const gunmetal = pbrStd(0x3a414c, { roughness: 0.32, metalness: 0.84 });
+  const dark = pbrStd(0x21262f, { roughness: 0.36, metalness: 0.78 });
+  const chrome = new THREE.MeshStandardMaterial({ color: 0xd0dae6, roughness: 0.20, metalness: 0.86, envMapIntensity: 1.6 });
+  const helmetM = pbrStd(0xe2e0da, { roughness: 0.34, metalness: 0.14 });
+  const cloneSuit = pbrStd(0xc6c2b8, { roughness: 0.54, metalness: 0.16 });
+  const droidDomeM = new THREE.MeshStandardMaterial({ color: 0xe6edf5, roughness: 0.22, metalness: 0.68 });
+  const droidBlueM = pbrStd(0x225cc4, { roughness: 0.38, metalness: 0.35 });
   const visorM = new THREE.MeshStandardMaterial({ color: 0x090f17, roughness: 0.08, metalness: 0.92 });
-  const hudCyanM = toonMat(0x123244, { emissive: 0x38e4ff, emissiveIntensity: 1.15 });
-  const hudAmberM = toonMat(0x3a2410, { emissive: 0xffa638, emissiveIntensity: 1.0 });
+  const hudCyanM = pbrStd(0x123244, { emissive: 0x38e4ff, emissiveIntensity: 1.15, roughness: 0.24 });
+  const hudAmberM = pbrStd(0x3a2410, { emissive: 0xffa638, emissiveIntensity: 1.0, roughness: 0.24 });
   const radiatorMat = new THREE.MeshStandardMaterial({
     map: radiatorTex,
     emissive: new THREE.Color(0xff7c24),

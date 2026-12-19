@@ -6,7 +6,7 @@ import type { ShipVariant } from '../vehicles/ship';
 import type { BuiltShipMesh, FoilPivot } from './shipMeshes';
 import { buildStaticHangarCloneGuard } from './cloneTrooper';
 import { withGlbCacheBust } from '../core/assetUrl';
-import { applyPbrSurface, setPbrQualityTier } from '../world/pbrMaterials';
+import { applyPbrSurface, getPbrQualityTier, setPbrQualityTier } from '../world/pbrMaterials';
 import {
   OG_SHIP_GLB_SCALE,
   OG_SHIP_HIT_RADIUS,
@@ -306,16 +306,37 @@ export function stripSecondaryPbrMapsOnMobile(sm: THREE.MeshStandardMaterial, ag
     if (tex) disposeTextureCompletely(tex);
     return null;
   };
+  if (sm.normalMap) {
+    downscaleMobileTexture(sm.normalMap, 256);
+  }
   if (aggressive) {
-    sm.normalMap = disposeField(sm.normalMap);
-    sm.roughnessMap = disposeField(sm.roughnessMap);
-    sm.metalnessMap = disposeField(sm.metalnessMap);
+    const hadRoughMap = Boolean(sm.roughnessMap);
+    const hadMetalMap = Boolean(sm.metalnessMap);
+    const sharedOrm = sm.roughnessMap !== null && sm.roughnessMap === sm.metalnessMap;
+    if (sharedOrm) {
+      sm.roughnessMap = disposeField(sm.roughnessMap);
+      sm.metalnessMap = null;
+    } else {
+      sm.roughnessMap = disposeField(sm.roughnessMap);
+      sm.metalnessMap = disposeField(sm.metalnessMap);
+    }
     sm.aoMap = disposeField(sm.aoMap);
     sm.bumpMap = disposeField(sm.bumpMap);
+    // Preserve natural PBR scalar response after stripping glTF metallicRoughnessTexture (which defaults scalars to 1.0).
+    if (hadRoughMap) {
+      if (sm.roughness >= 0.92) sm.roughness = 0.56;
+      else if (sm.roughness <= 0.05) sm.roughness = 0.35;
+    }
+    if (hadMetalMap) {
+      if (sm.metalness >= 0.92) sm.metalness = 0.34;
+    }
   } else {
-    sm.roughnessMap = disposeField(sm.roughnessMap);
-    sm.metalnessMap = disposeField(sm.metalnessMap);
+    if (sm.roughnessMap) downscaleMobileTexture(sm.roughnessMap, 256);
+    if (sm.metalnessMap) downscaleMobileTexture(sm.metalnessMap, 256);
     sm.aoMap = disposeField(sm.aoMap);
+    if (sm.normalMap && sm.bumpMap) {
+      sm.bumpMap = disposeField(sm.bumpMap);
+    }
   }
 }
 
@@ -535,6 +556,7 @@ let _aztecDetailTex: THREE.DataTexture | null = null;
 let _brushedMetalTex: THREE.DataTexture | null = null;
 const _aztecDetailStrength = { value: 0.0 };
 const _shipMetalStrength = { value: 1.0 };
+let _emergencyPhongFallback = false;
 const _origMeshMaterials = new WeakMap<THREE.Mesh, THREE.Material | THREE.Material[]>();
 const _mobilePhongMap = new WeakMap<THREE.MeshStandardMaterial, THREE.MeshPhongMaterial>();
 const _phongToStdMap = new WeakMap<THREE.MeshPhongMaterial, THREE.MeshStandardMaterial>();
@@ -1902,7 +1924,7 @@ function getOrCreateMobilePhong(sm: THREE.MeshStandardMaterial): THREE.MeshPhong
 
 /**
  * Switch scene & cached FotG materials between:
- * - 'mobile': Fast Blinn-Phong specular shading (gleaming solar canopy & hull highlights at ~10% of GGX PBR cost on Galaxy A16)
+ * - 'mobile': Lightweight PBR MeshStandardMaterial with metallic sheen & compact IBL reflections (optional Phong only if emergency fallback is enabled)
  * - 'standard': Clean PBR MeshStandardMaterial
  * - 'quality': Battlefront 2015 Photorealistic PBR + Tiled Aztec Hull Micro-Detail & Beveled Seam Normals
  */
@@ -1910,8 +1932,9 @@ export function syncSceneMaterialTier(
   sceneRoot: THREE.Object3D | null | undefined,
   tier: 'mobile' | 'standard' | 'quality',
 ): void {
+  const useEmergencyPhong = tier === 'mobile' && _emergencyPhongFallback;
   _aztecDetailStrength.value = tier === 'quality' ? 1.0 : 0.0;
-  _shipMetalStrength.value = tier === 'mobile' ? 0.0 : 1.0;
+  _shipMetalStrength.value = useEmergencyPhong ? 0.0 : 1.0;
 
   const resolveCanonical = (mt: THREE.Material): THREE.Material => {
     const std = _phongToStdMap.get(mt as THREE.MeshPhongMaterial);
@@ -1941,7 +1964,7 @@ export function syncSceneMaterialTier(
         _origMeshMaterials.set(m, orig);
       }
 
-      if (tier === 'mobile') {
+      if (useEmergencyPhong) {
         if (Array.isArray(orig)) {
           m.material = orig.map((mt) => (isMaterialTierEligible(mt) ? getOrCreateMobilePhong(mt) : mt));
         } else if (isMaterialTierEligible(orig)) {
@@ -1985,7 +2008,7 @@ export function downscaleMobileTexture(tex: THREE.Texture | null | undefined, ma
     tex.image = c;
     tex.generateMipmaps = true;
     tex.minFilter = THREE.LinearMipmapLinearFilter;
-    tex.anisotropy = _ultraLowMode ? 1 : 2;
+    tex.anisotropy = 4;
     tex.needsUpdate = true;
   } catch {}
 }
@@ -4671,13 +4694,31 @@ function attachAWingExternalCanopy(root: THREE.Group): void {
  * -90 deg around X from their FreeSpace 2 POF vertical (+Y) bind pose to a natural horizontal aft (-Z) aim!
  */
 function splitArc170TailTurret(root: THREE.Group): void {
+  // Multi-material GLBs split `hull` into a Group with `hull_1` / `hull_2` child meshes;
+  // always pick the largest `hull` / `hull_*` mesh so pilot/glass primitives are never mistaken for the hull.
   let hullMesh: THREE.Mesh | null = null;
+  let hullVertCount = 0;
   root.traverse((o) => {
-    if (!hullMesh && (o as THREE.Mesh).isMesh && o.name === 'hull') hullMesh = o as THREE.Mesh;
+    const m = o as THREE.Mesh;
+    if (!m.isMesh) return;
+    if (m.name === 'hull' || m.name.startsWith('hull_')) {
+      const cnt = (m.geometry?.getAttribute('position') as THREE.BufferAttribute | undefined)?.count ?? 0;
+      if (cnt > hullVertCount) {
+        hullVertCount = cnt;
+        hullMesh = m;
+      }
+    }
   });
   if (!hullMesh) {
+    let bestCnt = 0;
     root.traverse((o) => {
-      if (!hullMesh && (o as THREE.Mesh).isMesh) hullMesh = o as THREE.Mesh;
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      const cnt = (m.geometry?.getAttribute('position') as THREE.BufferAttribute | undefined)?.count ?? 0;
+      if (cnt > bestCnt) {
+        bestCnt = cnt;
+        hullMesh = m;
+      }
     });
   }
   if (!hullMesh) return;
@@ -5565,6 +5606,7 @@ export async function loadFotgModel(
   isMobileDevice = false,
   baseUrlOverride?: string,
 ): Promise<THREE.Group | null> {
+  if (!MODEL_FILES[key]) return null;
   if (cache[key]) return cache[key]!.clone(true);
   if (modelPending[key]) {
     const res = await modelPending[key];
@@ -5718,7 +5760,7 @@ export async function loadFotgModel(
                     applyPbrSurface(
                       sm,
                       ds2Role === 'trench' || ds2Role === 'skeleton' ? 'imperialDarkSteel' : 'imperialSteel',
-                      { repeatX: 4, repeatY: 4, normalScale: 0.4 },
+                      { repeatX: 4, repeatY: 4, normalScale: 0.72 },
                     );
                   }
                 } else {
@@ -5727,10 +5769,11 @@ export async function loadFotgModel(
                   sm.depthWrite = true;
                   sm.roughness = 0.72;
                   sm.metalness = 0.24;
-                  sm.envMapIntensity = 0.55;
+                  sm.envMapIntensity = 0.78;
                   if (lowMem) {
-                    downscaleMobileTexture(sm.map, ultraLow ? 256 : 512);
-                    downscaleMobileTexture(sm.emissiveMap, ultraLow ? 128 : 256);
+                    downscaleMobileTexture(sm.map, 512);
+                    downscaleMobileTexture(sm.emissiveMap, 256);
+                    downscaleMobileTexture(sm.normalMap, 256);
                     stripSecondaryPbrMapsOnMobile(sm, ultraLow);
                   }
                   if (sm.transparent || sm.alphaTest > 0) {
@@ -5757,16 +5800,6 @@ export async function loadFotgModel(
                   if (lowMem) downscaleMobileTexture(sm.map, 256);
                 }
               } else {
-                if (ultraLow) {
-                  downscaleMobileTexture(sm.map, isCap ? 256 : 192);
-                  downscaleMobileTexture(sm.emissiveMap, 128);
-                  stripSecondaryPbrMapsOnMobile(sm, true);
-                } else if (lowMem) {
-                  downscaleMobileTexture(sm.map, isCap ? 512 : 384);
-                  downscaleMobileTexture(sm.emissiveMap, 256);
-                  downscaleMobileTexture(sm.normalMap, 256);
-                  stripSecondaryPbrMapsOnMobile(sm, false);
-                }
                 const isJediCraft =
                   key === 'delta7' ||
                   key === 'delta7_yellow' ||
@@ -5779,8 +5812,26 @@ export async function loadFotgModel(
                   key === 'eta2_mustafar' ||
                   key === 'eta2_utapau' ||
                   key === 'eta2_yoda';
-                const isAlloyCraft =
+                const isHeroOrCap =
+                  isCap ||
+                  isJediCraft ||
+                  key === 'yt1300' ||
+                  key === 'firespray' ||
+                  key === 'firespray_jango' ||
+                  key === 'ravenclaw' ||
+                  key === 'n1' ||
+                  key === 'starfighter' ||
+                  key === 'xwing_t70' ||
                   key === 'arc170' ||
+                  key === 'atat' ||
+                  key === 'atst';
+                if (lowMem) {
+                  downscaleMobileTexture(sm.map, isHeroOrCap ? 512 : 384);
+                  downscaleMobileTexture(sm.emissiveMap, isHeroOrCap ? 256 : 192);
+                  downscaleMobileTexture(sm.normalMap, 256);
+                  stripSecondaryPbrMapsOnMobile(sm, ultraLow);
+                }
+                const isAlloyCraft =
                   key === 'v19' ||
                   key === 'laat' ||
                   key === 'xj6' ||
@@ -5803,13 +5854,14 @@ export async function loadFotgModel(
                   key === 'cis_shuttle' ||
                   isWalker ||
                   key === 'probe';
+                const isArc170Pbr = key === 'arc170';
                 const shipProfile: ShipMetalProfile =
-                  key === 'n1' ? 'chrome' : isJediCraft ? 'jedi_pbr' : isAlloyCraft ? 'alloy' : isAnodizedCraft ? 'anodized' : 'weathered';
+                  key === 'n1' ? 'chrome' : isJediCraft || isArc170Pbr ? 'jedi_pbr' : isAlloyCraft ? 'alloy' : isAnodizedCraft ? 'anodized' : 'weathered';
 
                 const matNameLower = (sm.name || '').toLowerCase();
                 const isGlassMat = sm.transparent || matNameLower.includes('glass') || matNameLower.includes('canopy');
                 if (isGlassMat) {
-                  if (isJediCraft && !ultraLow) {
+                  if (isJediCraft || isArc170Pbr) {
                     enhanceExteriorCanopyGlassMaterial(sm);
                   } else {
                     sm.roughness = Math.min(sm.roughness ?? 0.12, 0.07);
@@ -5817,11 +5869,11 @@ export async function loadFotgModel(
                     sm.envMapIntensity = 2.45;
                   }
                 } else {
-                  sm.envMapIntensity = isCap ? 1.18 : isJediCraft ? 2.05 : shipProfile === 'weathered' ? 1.06 : shipProfile === 'anodized' ? 1.28 : 1.55;
-                  if (sm.normalMap && !ultraLow) {
-                    const nBoost = isCap ? 1.45 : shipProfile === 'weathered' ? 1.26 : isJediCraft ? 1.28 : 1.08;
+                  sm.envMapIntensity = isCap ? 1.24 : isJediCraft ? 2.05 : isArc170Pbr ? 1.65 : shipProfile === 'weathered' ? 1.12 : shipProfile === 'anodized' ? 1.32 : 1.58;
+                  if (sm.normalMap) {
+                    const nBoost = isCap ? 1.45 : shipProfile === 'weathered' ? 1.26 : isJediCraft || isArc170Pbr ? 1.28 : 1.08;
                     sm.normalScale.set(nBoost, nBoost);
-                  } else if (!lowMem && !isJediCraft && sm.map && !sm.bumpMap) {
+                  } else if (!lowMem && !isJediCraft && !isArc170Pbr && sm.map && !sm.bumpMap) {
                     sm.bumpMap = sm.map;
                     sm.bumpScale = 0.016;
                   }
@@ -5876,10 +5928,8 @@ export async function loadFotgModel(
                 if (isCap && key !== 'executor') {
                   const capTileScale = 11.5 / maxSpan;
                   _capAztecScaleMap.set(sm, capTileScale);
-                  if (!lowMem) {
-                    attachAztecDetailShader(sm, capTileScale);
-                  }
-                } else if (!isCap && !lowMem && !isGlassMat) {
+                  attachAztecDetailShader(sm, capTileScale);
+                } else if (!isCap && !isGlassMat) {
                   const shipGrainScale = (isWalker ? 16.0 : 11.0) / maxSpan;
                   attachStarshipMetalShader(sm, shipGrainScale, matNameLower.includes('r2') ? 'alloy' : shipProfile);
                 }
@@ -5919,10 +5969,10 @@ export async function loadFotgModel(
           attachExecutorHullShader(cityMat, 'cityscape');
           attachExecutorHullShader(trenchMat, 'trench');
         } else {
-          applyPbrSurface(armorMat, 'imperialSteel', { repeatX: 4, repeatY: 8, normalScale: 0.4 });
-          applyPbrSurface(trimMat, 'imperialDarkSteel', { repeatX: 4, repeatY: 8, normalScale: 0.4 });
-          applyPbrSurface(cityMat, 'cityTowerSteel', { repeatX: 6, repeatY: 12, normalScale: 0.4 });
-          applyPbrSurface(trenchMat, 'imperialDarkSteel', { repeatX: 4, repeatY: 8, normalScale: 0.4 });
+          applyPbrSurface(armorMat, 'imperialSteel', { repeatX: 4, repeatY: 8, normalScale: 0.72 });
+          applyPbrSurface(trimMat, 'imperialDarkSteel', { repeatX: 4, repeatY: 8, normalScale: 0.72 });
+          applyPbrSurface(cityMat, 'cityTowerSteel', { repeatX: 6, repeatY: 12, normalScale: 0.72 });
+          applyPbrSurface(trenchMat, 'imperialDarkSteel', { repeatX: 4, repeatY: 8, normalScale: 0.72 });
         }
 
         let hasAaaExecutor = false;
@@ -6024,6 +6074,7 @@ const MAP_PRELOAD_STANDARD: Record<string, readonly FotgModelKey[]> = {
   hoth: ['executor', 'gozanti', 'sentinel_shuttle'],
   bespin: ['gozanti', 'sentinel_shuttle'],
   cloud_city: ['gozanti', 'sentinel_shuttle'],
+  cloud_city_day: ['gozanti', 'sentinel_shuttle'],
   sullust: ['executor', 'gozanti', 'sentinel_shuttle'],
   scarif: ['gozanti', 'sentinel_shuttle'],
   death_star: ['gozanti', 'sentinel_shuttle'],
@@ -6031,6 +6082,7 @@ const MAP_PRELOAD_STANDARD: Record<string, readonly FotgModelKey[]> = {
   corellia: ['atpt', 'isd'],
   kile2: ['atpt', 'sentinel_shuttle', 'gozanti'],
   tython: ['venator_republic', 'venator', 'isd', 'arquitens', 'cr90', 'gozanti', 'homeone', 'nebulonb', 'sentinel_shuttle', 'atpt', 'laat'],
+  rogue: ['starfighter', 'ywing', 'awing', 'bwing', 'tie_fighter', 'tie_interceptor', 'tie_bomber'],
   tatooine_podrace: ['t16_skyhopper'],
 };
 
@@ -6044,6 +6096,7 @@ const MAP_PRELOAD_MOBILE: Record<string, readonly FotgModelKey[]> = {
   hoth: ['snowspeeder', 'tie_fighter', 'atat', 'atst', 'isd', 'executor', 'gozanti'],
   bespin: ['cloud_car', 'starfighter', 'tie_fighter', 'isd', 'homeone', 'gozanti'],
   cloud_city: ['cloud_car', 'starfighter', 'tie_fighter', 'isd', 'homeone', 'gozanti'],
+  cloud_city_day: ['cloud_car', 'starfighter', 'tie_fighter', 'isd', 'homeone', 'gozanti'],
   sullust: ['starfighter', 'tie_fighter', 'isd', 'executor', 'gozanti', 'sentinel_shuttle'],
   scarif: ['starfighter', 'tie_fighter', 'isd', 'shield_gate', 'mc40', 'gozanti'],
   death_star: ['starfighter', 'tie_fighter', 'isd', 'homeone', 'gozanti'],
@@ -6051,6 +6104,7 @@ const MAP_PRELOAD_MOBILE: Record<string, readonly FotgModelKey[]> = {
   corellia: ['starfighter', 'tie_fighter', 'atpt', 'isd'],
   kile2: ['starfighter', 'tie_fighter', 'atpt', 'sentinel_shuttle', 'gozanti'],
   tython: ['starfighter', 'eta2_mace', 'venator_republic', 'gozanti', 'sentinel_shuttle', 'atpt', 'arquitens', 'isd', 'laat'],
+  rogue: ['starfighter', 'tie_fighter', 'tie_interceptor', 'tie_bomber'],
   tatooine_podrace: ['t16_skyhopper'],
 };
 
@@ -6064,6 +6118,7 @@ const MAP_PRELOAD_ULTRA_LOW: Record<string, readonly FotgModelKey[]> = {
   hoth: ['snowspeeder', 'tie_fighter', 'atat', 'isd', 'executor'],
   bespin: ['starfighter', 'tie_fighter', 'isd', 'homeone'],
   cloud_city: ['starfighter', 'tie_fighter', 'isd', 'homeone'],
+  cloud_city_day: ['starfighter', 'tie_fighter', 'isd', 'homeone'],
   sullust: ['starfighter', 'tie_fighter', 'isd', 'executor'],
   scarif: ['starfighter', 'tie_fighter', 'isd', 'shield_gate'],
   death_star: ['starfighter', 'tie_fighter', 'isd', 'homeone'],
@@ -6071,6 +6126,7 @@ const MAP_PRELOAD_ULTRA_LOW: Record<string, readonly FotgModelKey[]> = {
   corellia: ['starfighter', 'tie_fighter', 'isd'],
   kile2: ['starfighter', 'tie_fighter', 'atpt'],
   tython: ['starfighter', 'eta2_mace', 'venator', 'isd'],
+  rogue: ['starfighter', 'tie_fighter', 'tie_interceptor'],
   tatooine_podrace: ['t16_skyhopper'],
 };
 
@@ -6125,8 +6181,7 @@ export async function loadFotgAssets(
         .loadAsync(`${baseUrl}bp_coruscant.webp`)
         .then((t) => {
           t.colorSpace = THREE.SRGBColorSpace;
-          if (_ultraLowMode) downscaleMobileTexture(t, 256);
-          else if (isMobileDevice) downscaleMobileTexture(t, 512);
+          if (_ultraLowMode || isMobileDevice) downscaleMobileTexture(t, 512);
           else t.anisotropy = 4;
           coruscantTex = t;
         })
@@ -6380,12 +6435,13 @@ export async function loadFotgHangarAsset(
                     sm.envMapIntensity = 1.25;
                   }
                   if (lowMem) {
-                    downscaleMobileTexture(sm.map, _ultraLowMode ? 256 : 512);
-                    downscaleMobileTexture(sm.emissiveMap, 128);
+                    downscaleMobileTexture(sm.map, 512);
+                    downscaleMobileTexture(sm.emissiveMap, 256);
+                    downscaleMobileTexture(sm.normalMap, 256);
                     stripSecondaryPbrMapsOnMobile(sm, _ultraLowMode);
                     for (const tex of [sm.map, sm.normalMap, sm.emissiveMap]) {
                       if (tex) {
-                        tex.anisotropy = _ultraLowMode ? 1 : 2;
+                        tex.anisotropy = 4;
                         tex.needsUpdate = true;
                       }
                     }
@@ -6475,8 +6531,9 @@ export function loadFotgAnimatedModel(
               const sm = mat as THREE.MeshStandardMaterial;
               if (!sm || !sm.isMeshStandardMaterial) continue;
               if (lowMem) {
-                downscaleMobileTexture(sm.map, _ultraLowMode ? 256 : 512);
-                downscaleMobileTexture(sm.emissiveMap, _ultraLowMode ? 128 : 256);
+                downscaleMobileTexture(sm.map, 512);
+                downscaleMobileTexture(sm.emissiveMap, 256);
+                downscaleMobileTexture(sm.normalMap, 256);
                 stripSecondaryPbrMapsOnMobile(sm, _ultraLowMode);
               }
               sm.envMapIntensity = 1.12;
@@ -8158,7 +8215,8 @@ export async function loadFotgCockpit(variant: ShipVariant): Promise<THREE.Group
   let pending = cockpitPending[variant];
   if (!pending) {
     const ultraLow = _ultraLowMode;
-    pending = runSerializedMobile(ultraLow, () => {
+    const lowMemCockpit = ultraLow || getPbrQualityTier() !== 'desktop';
+    pending = runSerializedMobile(lowMemCockpit, () => {
       const loader = new GLTFLoader();
       return loader
         .loadAsync(withGlbCacheBust(`${fotgBaseUrl}cockpits/${file}`))
@@ -8179,10 +8237,11 @@ export async function loadFotgCockpit(variant: ShipVariant): Promise<THREE.Group
                 if ((mat as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
                   const sm = mat as THREE.MeshStandardMaterial;
                   const ckName = (sm.name || '').toLowerCase();
-                  if (ultraLow) {
-                    downscaleMobileTexture(sm.map, 256);
-                    downscaleMobileTexture(sm.emissiveMap, 128);
-                    stripSecondaryPbrMapsOnMobile(sm, true);
+                  if (lowMemCockpit) {
+                    downscaleMobileTexture(sm.map, 512);
+                    downscaleMobileTexture(sm.emissiveMap, 256);
+                    downscaleMobileTexture(sm.normalMap, 256);
+                    stripSecondaryPbrMapsOnMobile(sm, ultraLow);
                   }
                   sm.envMapIntensity = isJediCockpit ? 2.0 : 1.65;
                   if (ckName.includes('hud')) {
@@ -8191,7 +8250,7 @@ export async function loadFotgCockpit(variant: ShipVariant): Promise<THREE.Group
                     sm.depthWrite = false;
                   } else if (sm.transparent || ckName.includes('glass')) {
                     enhanceGlbCockpitGlassMaterial(sm, cockpitCanopyStyle);
-                  } else if (!ultraLow) {
+                  } else {
                     if (sm.normalMap) sm.normalScale.set(isJediCockpit ? 1.25 : 1.08, isJediCockpit ? 1.25 : 1.08);
                     attachStarshipMetalShader(sm, 4.2, cockpitProfile, cockpitCanopyStyle);
                   }
@@ -10220,6 +10279,12 @@ export async function loadCoruscantBuildingTemplates(isMobile = false): Promise<
                 downscaleMobileTexture(sm.normalMap, 256);
                 downscaleMobileTexture(sm.roughnessMap, 256);
                 downscaleMobileTexture(sm.metalnessMap, 256);
+                for (const tex of [sm.map, sm.normalMap, sm.roughnessMap, sm.metalnessMap, sm.emissiveMap]) {
+                  if (tex) {
+                    tex.anisotropy = 4;
+                    tex.needsUpdate = true;
+                  }
+                }
               } else {
                 for (const tex of [sm.map, sm.normalMap, sm.roughnessMap, sm.metalnessMap, sm.emissiveMap]) {
                   if (tex) {

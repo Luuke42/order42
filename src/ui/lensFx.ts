@@ -27,7 +27,7 @@ interface LensFlare {
  */
 export class LensFX {
   private canvas: HTMLCanvasElement;
-  private ctx: CanvasRenderingContext2D;
+  private ctx: CanvasRenderingContext2D | null;
   private drops: RainDrop[] = [];
   private flares: LensFlare[] = [];
   private rainBlend = 0;
@@ -43,7 +43,7 @@ export class LensFX {
     this.canvas.id = 'lensFx';
     this.canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:0;';
     parent.insertBefore(this.canvas, parent.firstChild);
-    this.ctx = this.canvas.getContext('2d')!;
+    this.ctx = this.canvas.getContext('2d');
     this.resize();
     window.addEventListener('resize', () => this.resize());
 
@@ -94,6 +94,7 @@ export class LensFX {
   }
 
   update(dt: number) {
+    if (!this || !this.ctx) return;
     const g = this.game;
     const ctx = this.ctx;
     const w = this.w, h = this.h;

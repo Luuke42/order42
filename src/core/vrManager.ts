@@ -433,25 +433,27 @@ export class VRManager {
     const cv = document.createElement('canvas');
     cv.width = size;
     cv.height = size;
-    const ctx = cv.getContext('2d')!;
+    const ctx = cv.getContext('2d');
     const c = size * 0.5;
-    ctx.strokeStyle = '#6cf4ff';
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.arc(c, c, 34, -0.55, 0.55);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(c, c, 34, Math.PI - 0.55, Math.PI + 0.55);
-    ctx.stroke();
-    ctx.fillStyle = '#d8fcff';
-    ctx.beginPath();
-    ctx.arc(c, c, 3.2, 0, Math.PI * 2);
-    ctx.fill();
-    for (const s of [-1, 1]) {
+    if (ctx) {
+      ctx.strokeStyle = '#6cf4ff';
+      ctx.lineWidth = 3;
       ctx.beginPath();
-      ctx.moveTo(c + s * 16, c);
-      ctx.lineTo(c + s * 28, c);
+      ctx.arc(c, c, 34, -0.55, 0.55);
       ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(c, c, 34, Math.PI - 0.55, Math.PI + 0.55);
+      ctx.stroke();
+      ctx.fillStyle = '#d8fcff';
+      ctx.beginPath();
+      ctx.arc(c, c, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+      for (const s of [-1, 1]) {
+        ctx.beginPath();
+        ctx.moveTo(c + s * 16, c);
+        ctx.lineTo(c + s * 28, c);
+        ctx.stroke();
+      }
     }
     const tex = new THREE.CanvasTexture(cv);
     tex.colorSpace = THREE.SRGBColorSpace;
@@ -477,20 +479,22 @@ export class VRManager {
     const cv = document.createElement('canvas');
     cv.width = size;
     cv.height = size;
-    const ctx = cv.getContext('2d')!;
+    const ctx = cv.getContext('2d');
     const c = size * 0.5;
-    ctx.strokeStyle = '#ff6438';
-    ctx.lineWidth = 3.2;
-    ctx.beginPath();
-    ctx.moveTo(c, c - 26);
-    ctx.lineTo(c + 26, c);
-    ctx.lineTo(c, c + 26);
-    ctx.lineTo(c - 26, c);
-    ctx.closePath();
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(c, c, 10, 0, Math.PI * 2);
-    ctx.stroke();
+    if (ctx) {
+      ctx.strokeStyle = '#ff6438';
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.moveTo(c, c - 26);
+      ctx.lineTo(c + 26, c);
+      ctx.lineTo(c, c + 26);
+      ctx.lineTo(c - 26, c);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(c, c, 10, 0, Math.PI * 2);
+      ctx.stroke();
+    }
     const tex = new THREE.CanvasTexture(cv);
     tex.colorSpace = THREE.SRGBColorSpace;
     const mat = new THREE.MeshBasicMaterial({

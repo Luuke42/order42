@@ -77,22 +77,24 @@ export class ScorchMarks {
   private buildCharTexture(): THREE.CanvasTexture {
     const c = document.createElement('canvas');
     c.width = 64; c.height = 128;
-    const g = c.getContext('2d')!;
-    g.clearRect(0, 0, 64, 128);
-    // Elongated soft charred plasma gouge
-    g.save();
-    g.translate(32, 64);
-    g.scale(0.52, 1.0);
-    const grad = g.createRadialGradient(0, 0, 4, 0, 0, 56);
-    grad.addColorStop(0, 'rgba(18, 12, 14, 0.95)');
-    grad.addColorStop(0.45, 'rgba(26, 18, 18, 0.72)');
-    grad.addColorStop(0.80, 'rgba(20, 16, 18, 0.24)');
-    grad.addColorStop(1, 'rgba(12, 10, 12, 0)');
-    g.fillStyle = grad;
-    g.beginPath();
-    g.arc(0, 0, 56, 0, Math.PI * 2);
-    g.fill();
-    g.restore();
+    const g = c.getContext('2d');
+    if (g) {
+      g.clearRect(0, 0, 64, 128);
+      // Elongated soft charred plasma gouge
+      g.save();
+      g.translate(32, 64);
+      g.scale(0.52, 1.0);
+      const grad = g.createRadialGradient(0, 0, 4, 0, 0, 56);
+      grad.addColorStop(0, 'rgba(18, 12, 14, 0.95)');
+      grad.addColorStop(0.45, 'rgba(26, 18, 18, 0.72)');
+      grad.addColorStop(0.80, 'rgba(20, 16, 18, 0.24)');
+      grad.addColorStop(1, 'rgba(12, 10, 12, 0)');
+      g.fillStyle = grad;
+      g.beginPath();
+      g.arc(0, 0, 56, 0, Math.PI * 2);
+      g.fill();
+      g.restore();
+    }
     const tex = new THREE.CanvasTexture(c);
     tex.needsUpdate = true;
     return tex;
@@ -101,22 +103,24 @@ export class ScorchMarks {
   private buildGlowTexture(): THREE.CanvasTexture {
     const c = document.createElement('canvas');
     c.width = 64; c.height = 128;
-    const g = c.getContext('2d')!;
-    g.clearRect(0, 0, 64, 128);
-    // Narrow incandescent molten core slit along local +Y
-    g.save();
-    g.translate(32, 64);
-    g.scale(0.32, 1.0);
-    const outer = g.createRadialGradient(0, 0, 2, 0, 0, 54);
-    outer.addColorStop(0, 'rgba(255, 255, 245, 1.0)');
-    outer.addColorStop(0.25, 'rgba(255, 195, 90, 0.92)');
-    outer.addColorStop(0.62, 'rgba(255, 92, 20, 0.45)');
-    outer.addColorStop(1, 'rgba(255, 40, 0, 0)');
-    g.fillStyle = outer;
-    g.beginPath();
-    g.arc(0, 0, 54, 0, Math.PI * 2);
-    g.fill();
-    g.restore();
+    const g = c.getContext('2d');
+    if (g) {
+      g.clearRect(0, 0, 64, 128);
+      // Narrow incandescent molten core slit along local +Y
+      g.save();
+      g.translate(32, 64);
+      g.scale(0.32, 1.0);
+      const outer = g.createRadialGradient(0, 0, 2, 0, 0, 54);
+      outer.addColorStop(0, 'rgba(255, 255, 245, 1.0)');
+      outer.addColorStop(0.25, 'rgba(255, 195, 90, 0.92)');
+      outer.addColorStop(0.62, 'rgba(255, 92, 20, 0.45)');
+      outer.addColorStop(1, 'rgba(255, 40, 0, 0)');
+      g.fillStyle = outer;
+      g.beginPath();
+      g.arc(0, 0, 54, 0, Math.PI * 2);
+      g.fill();
+      g.restore();
+    }
     const tex = new THREE.CanvasTexture(c);
     tex.needsUpdate = true;
     return tex;

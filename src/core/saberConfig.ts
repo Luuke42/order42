@@ -8,7 +8,17 @@ export type EmitterPartId = 'standard' | 'shroud' | 'vented' | 'flared';
 export type SwitchPartId = 'gold_panel' | 'chron_toggle' | 'obsidian_band' | 'minimal';
 export type SleevePartId = 'heat_tiles' | 'ribbed_grip' | 'leather_wrap' | 'engraved';
 export type PommelPartId = 'spiked' | 'ring_hook' | 'balanced_cap' | 'beveled';
-export type MaterialFinishId = 'chrome' | 'electrum_gold' | 'beskar' | 'obsidian' | 'weathered_bronze';
+export type MaterialFinishId =
+  | 'chrome'
+  | 'electrum_gold'
+  | 'beskar'
+  | 'obsidian'
+  | 'weathered_bronze'
+  | 'durasteel_slate'
+  | 'high_republic_ivory'
+  | 'sith_crimson_alloy';
+
+export type SaberWearPolish = 0 | 1 | 2;
 export type KyberCrystalId = 'amethyst' | 'white' | 'blue' | 'green' | 'gold' | 'cyan' | 'magenta' | 'crimson';
 export type BladeConfigId = 'single' | 'shoto' | 'staff' | 'crossguard';
 
@@ -19,6 +29,9 @@ export interface SaberConfig {
   sleeve: SleevePartId;
   pommel: PommelPartId;
   materialFinish: MaterialFinishId;
+  secondaryFinish: MaterialFinishId;
+  gripFinish: MaterialFinishId;
+  polish: SaberWearPolish;
   crystalColor: KyberCrystalId;
   bladeConfig: BladeConfigId;
 }
@@ -65,6 +78,9 @@ export const MATERIAL_FINISHES: readonly MaterialFinishSpec[] = [
   { id: 'beskar', name: 'Brushed Beskar', primaryHex: 0x9aa4b2, accentHex: 0x5c6674, metalness: 0.88, roughness: 0.30, swatch: '#9aa4b2' },
   { id: 'obsidian', name: 'Matte Obsidian', primaryHex: 0x232732, accentHex: 0xc29044, metalness: 0.72, roughness: 0.44, swatch: '#2a303e' },
   { id: 'weathered_bronze', name: 'Weathered Bronze', primaryHex: 0x8e6948, accentHex: 0x463426, metalness: 0.78, roughness: 0.42, swatch: '#98704c' },
+  { id: 'durasteel_slate', name: 'Durasteel Slate', primaryHex: 0x5c6674, accentHex: 0x242a32, metalness: 0.86, roughness: 0.32, swatch: '#647080' },
+  { id: 'high_republic_ivory', name: 'High Republic Ceramic', primaryHex: 0xe8e2d4, accentHex: 0xd8b25c, metalness: 0.22, roughness: 0.24, swatch: '#e8e2d4' },
+  { id: 'sith_crimson_alloy', name: 'Crimson Beskar Alloy', primaryHex: 0x5a1c22, accentHex: 0x1b1d22, metalness: 0.84, roughness: 0.28, swatch: '#7a222b' },
 ];
 
 export const HILT_STYLES: readonly SaberPartOption<HiltStyleId>[] = [
@@ -116,6 +132,9 @@ export const DEFAULT_SABER_CONFIG: SaberConfig = {
   sleeve: 'heat_tiles',
   pommel: 'balanced_cap',
   materialFinish: 'chrome',
+  secondaryFinish: 'electrum_gold',
+  gripFinish: 'obsidian',
+  polish: 0,
   crystalColor: 'amethyst',
   bladeConfig: 'single',
 };
@@ -142,6 +161,9 @@ export function loadSaberConfig(): SaberConfig {
       sleeve: SLEEVE_PARTS.some((x) => x.id === parsed.sleeve) ? parsed.sleeve! : DEFAULT_SABER_CONFIG.sleeve,
       pommel: POMMEL_PARTS.some((x) => x.id === parsed.pommel) ? parsed.pommel! : DEFAULT_SABER_CONFIG.pommel,
       materialFinish: MATERIAL_FINISHES.some((x) => x.id === parsed.materialFinish) ? parsed.materialFinish! : DEFAULT_SABER_CONFIG.materialFinish,
+      secondaryFinish: MATERIAL_FINISHES.some((x) => x.id === parsed.secondaryFinish) ? parsed.secondaryFinish! : DEFAULT_SABER_CONFIG.secondaryFinish,
+      gripFinish: MATERIAL_FINISHES.some((x) => x.id === parsed.gripFinish) ? parsed.gripFinish! : DEFAULT_SABER_CONFIG.gripFinish,
+      polish: parsed.polish === 0 || parsed.polish === 1 || parsed.polish === 2 ? parsed.polish : DEFAULT_SABER_CONFIG.polish,
       crystalColor: KYBER_CRYSTALS.some((x) => x.id === parsed.crystalColor) ? parsed.crystalColor! : DEFAULT_SABER_CONFIG.crystalColor,
       bladeConfig: BLADE_CONFIGS.some((x) => x.id === parsed.bladeConfig) ? parsed.bladeConfig! : DEFAULT_SABER_CONFIG.bladeConfig,
     };

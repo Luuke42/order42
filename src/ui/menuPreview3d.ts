@@ -10,6 +10,7 @@ import {
   buildFotgFighterMesh,
   cloneFotgAnimatedModel,
   cloneFotgModel,
+  evictFotgModelsExcept,
   type FiresprayLivery,
   type FotgModelKey,
   loadFotgAnimatedModel,
@@ -51,11 +52,12 @@ import type { AssaultEra, AssaultFaction, AssaultMapId } from '../modes/starship
 import {
   buildOgFighterMesh,
   cloneOgModel,
+  evictOgModelsExcept,
   isOgShipVariant,
   loadOgModel,
   OG_VARIANT_TO_KEY,
-  type OgModelKey,
   preloadOgModels,
+  type OgModelKey,
 } from '../entities/openGalaxyModels';
 
 // ============================================================================
@@ -1613,7 +1615,7 @@ function getPlanetTextures(id: string): { map: THREE.CanvasTexture; emissive?: T
     ctx.beginPath();
     ctx.arc(dx, dy, 32, 0, Math.PI * 2);
     ctx.fill();
-  } else if (id === 'cloud_city') {
+  } else if (id === 'cloud_city' || id === 'cloud_city_day') {
     const g = ctx.createLinearGradient(0, 0, 0, H);
     g.addColorStop(0, '#b85c28');
     g.addColorStop(0.25, '#e89846');
@@ -1863,6 +1865,8 @@ export async function buildPlanetDiorama(
               ? 0x4898ff
               : mapId === 'cloud_city' || mapId === 'star_forge'
                 ? 0xffb866
+                : mapId === 'cloud_city_day'
+                  ? 0xffe6a2
                 : mapId === 'geonosis' || mapId === 'korriban_orbit'
                   ? 0xe87c42
                   : mapId === 'vong_worldship'
@@ -1921,7 +1925,7 @@ export async function buildPlanetDiorama(
     );
     root.add(gateNode);
     orbiters.push({ node: gateNode, r: 2.38, spd: 0.45, phase: 0.6, y: 0.35 });
-  } else if (mapId === 'cloud_city') {
+  } else if (mapId === 'cloud_city' || mapId === 'cloud_city_day') {
     const cc = new THREE.Group();
     const disc = new THREE.Mesh(
       new THREE.CylinderGeometry(0.42, 0.24, 0.14, 24),
@@ -2022,11 +2026,30 @@ export async function buildShowcaseModel(
 
   if (item.kind === 'ship' && item.shipVariant) {
     const v = item.shipVariant;
+    let built: ReturnType<typeof buildFotgFighterMesh> = null;
     if (isOgShipVariant(v)) {
-      await loadOgModel(OG_VARIANT_TO_KEY[v], isMobile);
+      const ogKey = OG_VARIANT_TO_KEY[v];
+      if (isMobile) {
+        evictFotgModelsExcept(new Set());
+        evictOgModelsExcept(new Set([ogKey]));
+      }
+      await loadOgModel(ogKey, isMobile);
+      built = buildOgFighterMesh(v, false);
+      if (!built && isMobile) {
+        evictFotgModelsExcept(new Set());
+        evictOgModelsExcept(new Set());
+        await loadOgModel(ogKey, isMobile);
+        built = buildOgFighterMesh(v, false);
+      }
     } else {
       const keyToLoad: FotgModelKey =
         v === 'firespray' && item.livery === 'jango' ? 'firespray_jango' : (v as FotgModelKey);
+      if (isMobile) {
+        const keepFotg = new Set<FotgModelKey>([keyToLoad]);
+        if (v === 'firespray') keepFotg.add('firespray');
+        evictFotgModelsExcept(keepFotg);
+        evictOgModelsExcept(new Set());
+      }
       await loadFotgModel(keyToLoad, isMobile, base);
       if (v === 'firespray') {
         await loadFotgModel('firespray', isMobile, base);
@@ -2036,8 +2059,32 @@ export async function buildShowcaseModel(
       } else if (v === 'ywing') {
         await loadFotgHangarAsset('droid_r5', isMobile);
       }
+      built = buildFotgFighterMesh(v, false, item.livery);
+      if (!built && isMobile) {
+        evictFotgModelsExcept(new Set());
+        evictOgModelsExcept(new Set());
+        await loadFotgModel(keyToLoad, isMobile, base);
+        if (v === 'firespray') await loadFotgModel('firespray', isMobile, base);
+        built = buildFotgFighterMesh(v, false, item.livery);
+      }
     }
-    const built = buildFotgFighterMesh(v, false, item.livery) ?? buildRogueLiteFighterMesh(v);
+    if (!built) {
+      return {
+        root,
+        foilPivots,
+        airbrakeL,
+        airbrakeR,
+        ventralBrakeL,
+        ventralBrakeR,
+        steerFlapL,
+        steerFlapR,
+        plumes,
+        astromechDome,
+        capitalGlowGroup,
+        mixer,
+        animate,
+      };
+    }
     for (const f of built.muzzleFlashes) f.visible = false;
     for (const p of built.plumes) {
       p.visible = false;
@@ -2123,7 +2170,7 @@ export async function buildShowcaseModel(
     }
   } else if (item.kind === 'speeder_glb' && item.speederId) {
     if (item.fotgKey) await loadFotgModel(item.fotgKey, isMobile, base);
-    const builtSp = buildAirspeederMesh(item.speederId);
+    const builtSp = buildAirspeederMesh(item.speederId, isMobile);
     for (const th of builtSp.thrusters) {
       th.visible = false;
       plumes.push(th);
@@ -2651,17 +2698,18 @@ export function resolveStagePaintingPath(spec: MenuPreviewSpec): string | null {
       kamino: 'assets/maps/kamino.jpg',
       death_star: 'assets/maps/death_star.jpg',
       cloud_city: 'assets/maps/cloud_city.jpg',
+      cloud_city_day: 'assets/maps/cloud_city.jpg',
       geonosis: 'assets/maps/geonosis.jpg',
       naboo: 'assets/maps/naboo.jpg',
       lucrehulk_dock: 'assets/cards/map_lucrehulk_dock.jpg',
       endor_executor: 'assets/cards/map_endor_executor.jpg',
-      star_forge: 'assets/og/planets/volcanic01_diff.jpg',
-      korriban_orbit: 'assets/og/planets/korriban_diff.jpg',
-      asteroid_cove: 'assets/og/planets/moon01_diff.jpg',
-      starkiller_base: 'assets/og/planets/snow01_diff.jpg',
-      supremacy_battle: 'assets/og/planets/gaseous02_diff.jpg',
-      vong_coruscant: 'assets/og/planets/coruscant_diff.jpg',
-      vong_worldship: 'assets/og/planets/felucia_diff.jpg',
+      star_forge: 'assets/maps/star_forge.jpg',
+      korriban_orbit: 'assets/maps/korriban_orbit.jpg',
+      asteroid_cove: 'assets/maps/asteroid_cove.jpg',
+      starkiller_base: 'assets/maps/starkiller_base.jpg',
+      supremacy_battle: 'assets/maps/supremacy_battle.jpg',
+      vong_coruscant: 'assets/maps/vong_coruscant.jpg',
+      vong_worldship: 'assets/maps/vong_worldship.jpg',
       tatooine: 'assets/maps/tatooine.jpg',
       malastare: 'assets/maps/malastare.jpg',
       tython: 'assets/maps/tython.jpg',
@@ -2674,17 +2722,18 @@ export function resolveStagePaintingPath(spec: MenuPreviewSpec): string | null {
       sullust: 'assets/maps/sullust.jpg',
       corellia: 'assets/maps/corellia.jpg',
       kile2: 'assets/maps/kile2.jpg',
+      scarif_battle: 'assets/maps/scarif.jpg',
       rs_mos_eisley: 'assets/maps/tatooine.jpg',
-      rs_barkhesh: 'assets/og/planets/terran01_diff.jpg',
-      rs_gerrard: 'assets/og/planets/oceanic01_diff.jpg',
-      rs_jade_moon: 'assets/og/planets/felucia_diff.jpg',
-      rs_imperial_construction: 'assets/og/planets/mandalore_diff.jpg',
-      rs_taloraan: 'assets/og/planets/gaseous01_diff.jpg',
+      rs_barkhesh: 'assets/maps/barkhesh.jpg',
+      rs_gerrard: 'assets/maps/gerrard.jpg',
+      rs_jade_moon: 'assets/maps/jade_moon.jpg',
+      rs_imperial_construction: 'assets/maps/balmorra.jpg',
+      rs_taloraan: 'assets/maps/taloraan.jpg',
       rs_fest: 'assets/maps/hoth.jpg',
       rs_chandril: 'assets/maps/naboo.jpg',
       rs_mon_calamari: 'assets/maps/kamino.jpg',
-      rs_kessel: 'assets/og/planets/korriban_diff.jpg',
-      rs_thyferra: 'assets/og/planets/felucia_diff.jpg',
+      rs_kessel: 'assets/maps/asteroid_cove.jpg',
+      rs_thyferra: 'assets/maps/thyferra.jpg',
       rs_beggars_canyon: 'assets/maps/tatooine.jpg',
       geonosis_jedi: 'assets/maps/geonosis.jpg',
       republic_commando: 'assets/maps/geonosis.jpg',
@@ -2695,6 +2744,66 @@ export function resolveStagePaintingPath(spec: MenuPreviewSpec): string | null {
       order66_campaign: 'assets/maps/icemoon.jpg',
     };
     return missionPaths[spec.id] ?? null;
+  }
+  return null;
+}
+
+/** Resolve real UI-free in-game environment screenshot path for #saPlanetStage main image. */
+export function resolveStageEnvScreenshotPath(spec: MenuPreviewSpec): string | null {
+  if (spec.kind === 'planet') {
+    const envPaths: Record<string, string> = {
+      coruscant: 'assets/env/coruscant.jpg',
+      hoth: 'assets/env/hoth.jpg',
+      scarif: 'assets/env/scarif.jpg',
+      kamino: 'assets/env/kamino.jpg',
+      death_star: 'assets/env/death_star.jpg',
+      cloud_city: 'assets/env/cloud_city.jpg',
+      cloud_city_day: 'assets/env/cloud_city_day.jpg',
+      geonosis: 'assets/env/geonosis.jpg',
+      naboo: 'assets/env/naboo.jpg',
+      lucrehulk_dock: 'assets/env/lucrehulk_dock.jpg',
+      endor_executor: 'assets/env/endor_executor.jpg',
+      star_forge: 'assets/env/star_forge.jpg',
+      korriban_orbit: 'assets/env/korriban_orbit.jpg',
+      asteroid_cove: 'assets/env/asteroid_cove.jpg',
+      starkiller_base: 'assets/env/starkiller_base.jpg',
+      supremacy_battle: 'assets/env/supremacy_battle.jpg',
+      vong_coruscant: 'assets/env/vong_coruscant.jpg',
+      vong_worldship: 'assets/env/vong_worldship.jpg',
+      tatooine: 'assets/env/tatooine.jpg',
+      malastare: 'assets/env/malastare.jpg',
+      tython: 'assets/env/tython.jpg',
+    };
+    return envPaths[spec.mapId] ?? null;
+  }
+  if (spec.kind === 'mission') {
+    const missionEnvPaths: Record<string, string> = {
+      scarif_battle: 'assets/env/scarif_battle.jpg',
+      nonnah: 'assets/env/nonnah.jpg',
+      sullust: 'assets/env/sullust.jpg',
+      corellia: 'assets/env/corellia.jpg',
+      kile2: 'assets/env/kile2.jpg',
+      rs_mos_eisley: 'assets/env/tatooine.jpg',
+      rs_barkhesh: 'assets/env/meridian.jpg',
+      rs_gerrard: 'assets/env/corellia.jpg',
+      rs_jade_moon: 'assets/env/tython.jpg',
+      rs_imperial_construction: 'assets/env/sullust.jpg',
+      rs_taloraan: 'assets/env/cloud_city_day.jpg',
+      rs_fest: 'assets/env/hoth.jpg',
+      rs_chandril: 'assets/env/naboo.jpg',
+      rs_mon_calamari: 'assets/env/kamino.jpg',
+      rs_kessel: 'assets/env/asteroid_cove.jpg',
+      rs_thyferra: 'assets/env/scarif.jpg',
+      rs_beggars_canyon: 'assets/env/tatooine.jpg',
+      geonosis_jedi: 'assets/env/geonosis.jpg',
+      republic_commando: 'assets/env/geonosis.jpg',
+      escape_order_campaign: 'assets/env/coruscant_speeder.jpg',
+      escape_order_tython: 'assets/env/tython.jpg',
+      tython_free_roam: 'assets/env/tython.jpg',
+      escape_order_monolith: 'assets/env/tython.jpg',
+      order66_campaign: 'assets/env/coruscant.jpg',
+    };
+    return missionEnvPaths[spec.id] ?? null;
   }
   return null;
 }
@@ -2735,7 +2844,10 @@ export class MenuPreview3D {
   private spinEnabled = true;
   private spinVel = 0.42;
   private gpuReleasedForGame = false;
+  private ctxLostListenerBound = false;
   private mountedContainer: HTMLElement | null = null;
+  private activePreviewKeepKey: FotgModelKey | null = null;
+  private activePreviewKeepOgKey: OgModelKey | null = null;
   private thumbCache = new Map<string, string>();
   private thumbQueue: Promise<void> = Promise.resolve();
 
@@ -2824,6 +2936,15 @@ export class MenuPreview3D {
   private ensureRenderer(): THREE.WebGLRenderer | null {
     if (this.isMobile && this.gpuReleasedForGame) return null;
     if (this.renderer) return this.renderer;
+    if (!this.ctxLostListenerBound) {
+      this.ctxLostListenerBound = true;
+      this.canvas.addEventListener('webglcontextlost', (e) => {
+        e.preventDefault();
+        this.renderer = null;
+        this.envMap = null;
+        this.scene.environment = null;
+      });
+    }
     try {
       const r = new THREE.WebGLRenderer({
         canvas: this.canvas,
@@ -2932,15 +3053,58 @@ export class MenuPreview3D {
     if (cached) return Promise.resolve(cached);
 
     const run = async (): Promise<string | null> => {
+      if (this.showcaseActive) return null;
       const hit = this.thumbCache.get(key);
       if (hit) return hit;
       const base = assetUrl('assets/fotg/');
       const mob = this.isMobile;
-      const keyToLoad: FotgModelKey =
-        variant === 'firespray' && livery === 'jango' ? 'firespray_jango' : (variant as FotgModelKey);
       try {
-        await loadFotgModel(keyToLoad, mob, base);
-        if (variant === 'firespray') await loadFotgModel('firespray', mob, base);
+        let built: ReturnType<typeof buildFotgFighterMesh> = null;
+        if (isOgShipVariant(variant)) {
+          const ogKey = OG_VARIANT_TO_KEY[variant];
+          if (mob) {
+            const keepOg = new Set<OgModelKey>([ogKey]);
+            if (this.activePreviewKeepOgKey) keepOg.add(this.activePreviewKeepOgKey);
+            evictOgModelsExcept(keepOg);
+            const keepFotg = new Set<FotgModelKey>();
+            if (this.activePreviewKeepKey) keepFotg.add(this.activePreviewKeepKey);
+            evictFotgModelsExcept(keepFotg);
+          }
+          await loadOgModel(ogKey, mob);
+          built = buildOgFighterMesh(variant, false);
+          if (!built && mob) {
+            evictFotgModelsExcept(new Set());
+            evictOgModelsExcept(new Set());
+            await loadOgModel(ogKey, mob);
+            built = buildOgFighterMesh(variant, false);
+          }
+        } else {
+          const keyToLoad: FotgModelKey =
+            variant === 'firespray' && livery === 'jango' ? 'firespray_jango' : (variant as FotgModelKey);
+          if (mob) {
+            const keepFotg = new Set<FotgModelKey>([keyToLoad]);
+            if (variant === 'firespray') keepFotg.add('firespray');
+            if (this.activePreviewKeepKey) keepFotg.add(this.activePreviewKeepKey);
+            evictFotgModelsExcept(keepFotg);
+            const keepOg = new Set<OgModelKey>();
+            if (this.activePreviewKeepOgKey) keepOg.add(this.activePreviewKeepOgKey);
+            evictOgModelsExcept(keepOg);
+          }
+          await loadFotgModel(keyToLoad, mob, base);
+          if (variant === 'firespray') await loadFotgModel('firespray', mob, base);
+          built = buildFotgFighterMesh(variant, false, livery);
+          if (!built && mob) {
+            evictFotgModelsExcept(new Set());
+            evictOgModelsExcept(new Set());
+            await loadFotgModel(keyToLoad, mob, base);
+            if (variant === 'firespray') await loadFotgModel('firespray', mob, base);
+            built = buildFotgFighterMesh(variant, false, livery);
+          }
+        }
+
+        // Never render or cache a procedural placeholder X-Wing when the real GLB is missing or throttled
+        if (!built || this.showcaseActive) return null;
+
         const r = this.ensureRenderer();
         if (!r) return null;
 
@@ -2959,7 +3123,6 @@ export class MenuPreview3D {
         while (this.holder.children.length > 0) this.holder.remove(this.holder.children[0]);
         this.activeAnimate = null;
 
-        const built = buildFotgFighterMesh(variant, false, livery) ?? buildRogueLiteFighterMesh(variant);
         for (const f of built.muzzleFlashes) f.visible = false;
         for (const p of built.plumes) p.visible = true;
         built.model.traverse((c) => {
@@ -2989,7 +3152,12 @@ export class MenuPreview3D {
         );
         this.cam.lookAt(0, 0, 0);
         r.render(this.scene, this.cam);
-        const dataUrl = this.canvas.toDataURL('image/jpeg', 0.86);
+        let dataUrl: string | null = null;
+        try {
+          dataUrl = this.canvas.toDataURL('image/jpeg', 0.86);
+        } catch {
+          dataUrl = null;
+        }
 
         while (this.holder.children.length > 0) this.holder.remove(this.holder.children[0]);
         for (const ch of savedChildren) this.holder.add(ch);
@@ -3016,7 +3184,18 @@ export class MenuPreview3D {
           r.render(this.scene, this.cam);
         }
 
-        this.thumbCache.set(key, dataUrl);
+        if (mob) {
+          const keepFotg = new Set<FotgModelKey>();
+          if (this.activePreviewKeepKey) keepFotg.add(this.activePreviewKeepKey);
+          evictFotgModelsExcept(keepFotg);
+          const keepOg = new Set<OgModelKey>();
+          if (this.activePreviewKeepOgKey) keepOg.add(this.activePreviewKeepOgKey);
+          evictOgModelsExcept(keepOg);
+        }
+
+        if (dataUrl) {
+          this.thumbCache.set(key, dataUrl);
+        }
         return dataUrl;
       } catch {
         return null;
@@ -3059,6 +3238,7 @@ export class MenuPreview3D {
     const tok = ++this.showcaseLoadToken;
     this.loadToken++;
     this.showcaseActive = true;
+    this.gpuReleasedForGame = false;
     this.showcaseCurrentItem = item;
     this.showcaseBuilt = null;
     this.clearHolder();
@@ -3526,9 +3706,27 @@ export class MenuPreview3D {
 
       if (spec.kind === 'ship') {
         if (isOgShipVariant(spec.variant)) {
-          await loadOgModel(OG_VARIANT_TO_KEY[spec.variant], mob);
+          const ogKey = OG_VARIANT_TO_KEY[spec.variant];
+          this.activePreviewKeepOgKey = ogKey;
+          this.activePreviewKeepKey = null;
+          if (mob) {
+            evictFotgModelsExcept(new Set());
+            evictOgModelsExcept(new Set([ogKey]));
+          }
+          await loadOgModel(ogKey, mob);
           if (tok !== this.loadToken) return;
-          const built = buildOgFighterMesh(spec.variant, false) ?? buildRogueLiteFighterMesh(spec.variant);
+          let built = buildOgFighterMesh(spec.variant, false);
+          if (!built && mob) {
+            evictFotgModelsExcept(new Set());
+            evictOgModelsExcept(new Set());
+            await loadOgModel(ogKey, mob);
+            if (tok !== this.loadToken) return;
+            built = buildOgFighterMesh(spec.variant, false);
+          }
+          if (!built) {
+            this.clearHolder();
+            return;
+          }
           for (const f of built.muzzleFlashes) f.visible = false;
           for (const p of built.plumes) p.visible = true;
           this.mountNormalized(built.model, true, 2.25);
@@ -3538,10 +3736,30 @@ export class MenuPreview3D {
           spec.variant === 'firespray' && spec.livery === 'jango'
             ? 'firespray_jango'
             : (spec.variant as FotgModelKey);
+        this.activePreviewKeepKey = keyToLoad;
+        this.activePreviewKeepOgKey = null;
+        if (mob) {
+          const keepFotg = new Set<FotgModelKey>([keyToLoad]);
+          if (spec.variant === 'firespray') keepFotg.add('firespray');
+          evictFotgModelsExcept(keepFotg);
+          evictOgModelsExcept(new Set());
+        }
         await loadFotgModel(keyToLoad, mob, base);
         if (spec.variant === 'firespray') await loadFotgModel('firespray', mob, base);
         if (tok !== this.loadToken) return;
-        const built = buildFotgFighterMesh(spec.variant, false, spec.livery) ?? buildRogueLiteFighterMesh(spec.variant);
+        let built = buildFotgFighterMesh(spec.variant, false, spec.livery);
+        if (!built && mob) {
+          evictFotgModelsExcept(new Set());
+          evictOgModelsExcept(new Set());
+          await loadFotgModel(keyToLoad, mob, base);
+          if (spec.variant === 'firespray') await loadFotgModel('firespray', mob, base);
+          if (tok !== this.loadToken) return;
+          built = buildFotgFighterMesh(spec.variant, false, spec.livery);
+        }
+        if (!built) {
+          this.clearHolder();
+          return;
+        }
         for (const f of built.muzzleFlashes) f.visible = false;
         for (const p of built.plumes) p.visible = true;
         built.model.traverse((c) => {
@@ -3566,7 +3784,7 @@ export class MenuPreview3D {
         const fk = keyMap[spec.id];
         if (fk) await loadFotgModel(fk, mob, base);
         if (tok !== this.loadToken) return;
-        const sp = buildAirspeederMesh(spec.id);
+        const sp = buildAirspeederMesh(spec.id, mob);
         this.mountNormalized(sp.root, true, 2.2);
         return;
       }
@@ -3891,6 +4109,14 @@ export class MenuPreview3D {
     this.raf = requestAnimationFrame(this.tick);
   };
 
+  public setCanvasVisible(vis: boolean): void {
+    this.canvas.style.display = vis ? 'block' : 'none';
+  }
+
+  public unlockMobileMenuRenderer(): void {
+    this.gpuReleasedForGame = false;
+  }
+
   public releaseGpuResources(lockForMobile = false): void {
     this.running = false;
     cancelAnimationFrame(this.raf);
@@ -3917,6 +4143,19 @@ export class MenuPreview3D {
       try {
         gl?.getExtension('WEBGL_lose_context')?.loseContext();
       } catch {}
+      // Replace the canvas node so future mobile menu returns get a fresh, non-lost WebGL context!
+      const old = this.canvas;
+      const fresh = document.createElement('canvas');
+      if (old.id) fresh.id = old.id;
+      fresh.width = old.width || 560;
+      fresh.height = old.height || 315;
+      if (old.className) fresh.className = old.className;
+      if (old.style.cssText) fresh.style.cssText = old.style.cssText;
+      if (old.parentElement) {
+        old.parentElement.replaceChild(fresh, old);
+      }
+      this.canvas = fresh;
+      this.ctxLostListenerBound = false;
     }
   }
 

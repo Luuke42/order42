@@ -764,13 +764,15 @@ export class Kile2Mission {
     // 3. Drifting Canyon Heat & Ochre Dust Haze Ribbons
     const dustCanvas = document.createElement('canvas');
     dustCanvas.width = dustCanvas.height = 128;
-    const dctx = dustCanvas.getContext('2d')!;
-    const dg = dctx.createRadialGradient(64, 64, 4, 64, 64, 62);
-    dg.addColorStop(0, 'rgba(226,158,104,0.24)');
-    dg.addColorStop(0.55, 'rgba(196,126,78,0.10)');
-    dg.addColorStop(1, 'rgba(165,98,58,0)');
-    dctx.fillStyle = dg;
-    dctx.fillRect(0, 0, 128, 128);
+    const dctx = dustCanvas.getContext('2d');
+    if (dctx) {
+      const dg = dctx.createRadialGradient(64, 64, 4, 64, 64, 62);
+      dg.addColorStop(0, 'rgba(226,158,104,0.24)');
+      dg.addColorStop(0.55, 'rgba(196,126,78,0.10)');
+      dg.addColorStop(1, 'rgba(165,98,58,0)');
+      dctx.fillStyle = dg;
+      dctx.fillRect(0, 0, 128, 128);
+    }
     const dustTex = new THREE.CanvasTexture(dustCanvas);
     dustTex.colorSpace = THREE.SRGBColorSpace;
     const dustMat = new THREE.SpriteMaterial({

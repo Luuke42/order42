@@ -20,7 +20,9 @@ import { Skate } from './player/skate';
 import { Car } from './vehicles/car';
 import { prewarmShipFx, Ship, ShipVariant } from './vehicles/ship';
 import { HoverCraft, Podracer, PodracerId, SpeederBike } from './vehicles/hover';
-import { Duelist, EnemyManager } from './ai/enemies';
+import { Droid, Duelist, EnemyManager } from './ai/enemies';
+import { loadMaceWinduSource, MaceWinduSkin } from './entities/maceWindu';
+import { CloneP1AotcSkin, DroidEnemySkin, InquisitorSkin, type CharPoseState } from './entities/campaignChars';
 import { Order66Mission } from './missions/order66';
 import { EscapeOrderCampaign } from './missions/campaign';
 import { resolveDominantSphericalBody, type DominantSphericalResult, type SphericalBody } from './missions/tythonSphere';
@@ -29,10 +31,11 @@ import { SullustMission } from './missions/sullust';
 import { CorelliaMission } from './missions/corellia';
 import { Kile2Mission } from './missions/kile2';
 import { RogueCampaignMode } from './modes/rogueCampaign';
+import { ScarifBattleMission } from './missions/scarifBattle';
 import { getRogueMissionSpec, type RogueMissionId } from './data/rogueMissions';
 import { JediStarfighterMission } from './missions/jediStarfighter';
 import { RepublicCommandoMission } from './missions/republicCommando';
-import { AssaultEra, AssaultFaction, AssaultMapId, AssaultSplitscreenMode, AssaultStatus, StarshipAssaultMode } from './modes/starshipAssault';
+import { AssaultEra, AssaultFaction, ASSAULT_MAPS, AssaultMapId, AssaultSplitscreenMode, AssaultStatus, StarshipAssaultMode } from './modes/starshipAssault';
 import { PodraceCircuitId, PodraceStatus, TatooinePodraceMode } from './modes/tatooinePodrace';
 import { AirspeederId, CoruscantModeKind, CoruscantSpeederMode } from './modes/coruscantSpeeder';
 import { HUD } from './ui/hud';
@@ -66,6 +69,15 @@ import { clearPodracerCache, preloadPodracerAssets, preloadTrackAssets } from '.
 declare const __EO42_PC_BUILD__: boolean | undefined;
 
 export const IS_DEDICATED_PC_BUILD = typeof __EO42_PC_BUILD__ === 'boolean' && __EO42_PC_BUILD__;
+
+export function isSmallScreen(): boolean {
+  if (typeof window === 'undefined') return false;
+  const shortEdge = Math.min(window.innerWidth, window.innerHeight);
+  if (shortEdge <= 640) return true;
+  const coarse =
+    typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+  return coarse && shortEdge <= 760;
+}
 
 export function formatGpuAdapterLabel(rawRenderer: string): { label: string; isIntegratedOrSoftware: boolean } {
   const raw = (rawRenderer || '').trim();
@@ -169,6 +181,7 @@ export class Game {
   corellia!: CorelliaMission;
   kile2!: Kile2Mission;
   rogue!: RogueCampaignMode;
+  scarifBattle!: ScarifBattleMission;
   jediStarfighter!: JediStarfighterMission;
   republicCommando!: RepublicCommandoMission;
   assault!: StarshipAssaultMode;
@@ -215,8 +228,10 @@ export class Game {
     );
   }
   graphicsMode: GraphicsMode = 'auto';
-  perfTier = 3; // 0=Mobile, 1=Performance, 2=Balanced, 3=PC High (4x MSAA + 60+ FPS dGPU), 4=Ultra Photorealistic GTAO
-  fps = 60;
+  perfTier = 3; // -1=Lite PBR (Low-RAM), 0=Mobile PBR, 1=Performance, 2=Balanced, 3=PC High (4x MSAA + 60 FPS dGPU), 4=Ultra Photorealistic GTAO
+  smallScreen = isSmallScreen();
+  get targetFps(): number { return this.smallScreen ? 30 : 60; }
+  fps = isSmallScreen() ? 30 : 60;
   gpuAdapterName = 'Detecting GPU...';
   isIntegratedOrSoftwareGpu = false;
   private lowFpsSec = 0;
@@ -227,10 +242,13 @@ export class Game {
   private renderFrameIdx = 0;
   private appliedShadowRes = 0;
   private appliedAniso = 0;
-  private ultraLowDrsRatio = 0.72;
-  private mobileDrsRatio = 1.0;
+  private ultraLowDrsRatio = 1.05;
+  private mobileDrsRatio = 1.08;
   private mobileDrsLowSec = 0;
   private mobileDrsHighSec = 0;
+  private mobileDrsCooldownT = 0;
+  private mobileShadowLowSec = 0;
+  private mobileShadowsAutoDisabled = false;
   private pcDrsScale = 1.0;
   private pcDrsLowSec = 0;
   private pcDrsHighSec = 0;
@@ -390,25 +408,42 @@ export class Game {
       this.hud?.toast('GPU memory low - Ultra-Lite mode recommended', '#ff9966');
     });
     this.detectWebGLGpuAdapter();
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, lowMemCtx ? 0.75 : 1.25));
+    this.smallScreen = isSmallScreen();
+    this.fps = this.targetFps;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, lowMemCtx ? 1.05 : 1.25));
     this.renderer.setSize(innerWidth, innerHeight);
     this.renderer.shadowMap.enabled = !this.input.isMobile;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.shadowMap.autoUpdate = false;
     this.renderer.shadowMap.needsUpdate = true;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.96;
+    this.renderer.toneMappingExposure = 1.02;
     this.camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.1, 38000);
     this.camera2 = new THREE.PerspectiveCamera(70, innerWidth / Math.max(1, innerHeight * 0.5), 0.1, 38000);
-    this.cinematic = new CinematicFX(this.renderer, this.scene, this.camera, this.input.isMobile);
+    this.cinematic = new CinematicFX(this.renderer, this.scene, this.camera, this.input.isMobile || this.smallScreen);
     this.initGraphicsMode();
     window.addEventListener('resize', () => {
+      const prevSmall = this.smallScreen;
+      this.smallScreen = isSmallScreen();
       this.renderer.setSize(innerWidth, innerHeight);
       this.camera.aspect = innerWidth / innerHeight;
       this.camera.updateProjectionMatrix();
       this.camera2.aspect = innerWidth / Math.max(1, innerHeight * 0.5);
       this.camera2.updateProjectionMatrix();
       this.cinematic.resize(innerWidth, innerHeight);
+      if (prevSmall !== this.smallScreen) {
+        this.fps = this.targetFps;
+        this.perfGraceT = Math.max(this.perfGraceT, 2.0);
+        this.applyPerfTier();
+      } else if (this.isMobileGraphics) {
+        const maxMob = this.computeMobileMaxPixelRatio(this.perfTier < 0);
+        const curPr = this.perfTier < 0 ? this.ultraLowDrsRatio : this.mobileDrsRatio;
+        if (curPr > maxMob) {
+          if (this.perfTier < 0) this.ultraLowDrsRatio = maxMob;
+          else this.mobileDrsRatio = maxMob;
+          this.cinematic.setDynamicPixelRatio(maxMob);
+        }
+      }
     });
 
     // Initialize single permanent THREE.FogExp2 ONCE at boot (never replace or null out -> zero fog shader recompiles!)
@@ -454,7 +489,7 @@ export class Game {
     this.debris = new HullDebrisField(this);
     this.crashes = new StarshipCrashSystem(this);
     this.hud = new HUD(this, this.terrain);
-    this.workbench = new SaberWorkbench(this.renderer, this.audio, () => this.scene.environment);
+    this.workbench = new SaberWorkbench(this.renderer, this.audio, () => this.scene.environment, () => this.isMobileGraphics);
     this.player = new Player(this);
     this.skate = new Skate(this);
     // Meridian Island Base: repulsorlift Speeder Bikes & Podracers only (no modern cars)
@@ -483,7 +518,7 @@ export class Game {
     this.enemies = new EnemyManager(this);
     this.space = new SpaceSector(this);
     this.phys.hangarFloorHook = (x, z, fromY) => {
-      if (this.assault?.active || this.campaign?.active || this.nonnah?.active || this.sullust?.active || this.corellia?.active || this.kile2?.active || this.rogue?.active || this.jediStarfighter?.active || this.podrace?.active || !this.space?.group.visible) return null;
+      if (this.assault?.active || this.campaign?.active || this.nonnah?.active || this.sullust?.active || this.corellia?.active || this.kile2?.active || this.rogue?.active || this.scarifBattle?.active || this.jediStarfighter?.active || this.podrace?.active || !this.space?.group.visible) return null;
       const sp = this.space as unknown as { hangarFloorAt?: (x: number, z: number, fromY: number) => number | null };
       return sp?.hangarFloorAt?.(x, z, fromY) ?? null;
     };
@@ -497,6 +532,8 @@ export class Game {
     this.corellia = new CorelliaMission(this);
     this.kile2 = new Kile2Mission(this);
     this.rogue = new RogueCampaignMode(this);
+    this.scarifBattle = new ScarifBattleMission(this);
+    this.scarifBattle.onComplete = () => this.onMissionComplete?.();
     this.jediStarfighter = new JediStarfighterMission(this);
     this.jediStarfighter.onComplete = () => this.onMissionComplete?.();
     this.republicCommando = new RepublicCommandoMission(this);
@@ -586,7 +623,7 @@ export class Game {
   }
 
   private defaultGraphicsMode(): GraphicsMode {
-    if (this.input.isMobile) return 'ultra_low';
+    if (this.input.isMobile || this.smallScreen) return 'mobile';
     return 'pc';
   }
 
@@ -596,7 +633,7 @@ export class Game {
     if (mode === 'performance') return 1;
     if (mode === 'pc') return 3;
     if (mode === 'quality') return 4;
-    return this.input.isMobile ? 1 : 3;
+    return this.input.isMobile || this.smallScreen ? 0 : 3;
   }
 
   private initGraphicsMode() {
@@ -632,6 +669,13 @@ export class Game {
     try { localStorage.setItem('eo42_gfx_mode_v3', mode); } catch {}
     this.lowFpsSec = 0;
     this.highFpsSec = 0;
+    this.ultraLowDrsRatio = 1.05;
+    this.mobileDrsRatio = 1.08;
+    this.mobileDrsLowSec = 0;
+    this.mobileDrsHighSec = 0;
+    this.mobileDrsCooldownT = 0;
+    this.mobileShadowLowSec = 0;
+    this.mobileShadowsAutoDisabled = false;
     this.pcDrsScale = 1.0;
     this.pcDrsLowSec = 0;
     this.pcDrsHighSec = 0;
@@ -684,13 +728,31 @@ export class Game {
     });
   }
 
+  private computeMobileMaxPixelRatio(ultraLow: boolean): number {
+    const dpr = window.devicePixelRatio || 1;
+    const cssPixels = Math.max(320 * 200, innerWidth * innerHeight);
+    const pixelBudget = ultraLow ? 980_000 : 1_100_000;
+    const budgetCap = Math.sqrt(pixelBudget / cssPixels);
+    const tierMax = ultraLow ? 1.25 : 1.35;
+    return Math.max(0.82, Math.min(dpr, tierMax, budgetCap));
+  }
+
   private computePcBasePixelRatio(): number {
     const dpr = window.devicePixelRatio || 1;
     const cssPixels = Math.max(320 * 200, innerWidth * innerHeight);
-    const prBudgetPc = Math.sqrt(2_250_000 / cssPixels);
+    const prBudgetPc = Math.sqrt(2_500_000 / cssPixels);
     return this.input.isMobile
-      ? Math.min(dpr, 1.0)
-      : Math.min(Math.max(dpr, 1.0), 1.15, Math.max(0.84, prBudgetPc));
+      ? Math.min(dpr, 1.15)
+      : Math.min(Math.max(dpr, 1.0), 1.20, Math.max(0.86, prBudgetPc));
+  }
+
+  private computeUltraBasePixelRatio(): number {
+    const dpr = window.devicePixelRatio || 1;
+    const cssPixels = Math.max(320 * 200, innerWidth * innerHeight);
+    const prBudgetUltra = Math.sqrt(3_200_000 / cssPixels);
+    return this.input.isMobile
+      ? Math.min(Math.max(dpr, 1.0), 1.15)
+      : Math.min(Math.max(dpr, 1.0), 1.35, Math.max(0.92, prBudgetUltra));
   }
 
   private applyShadowResolution(res: number) {
@@ -706,8 +768,10 @@ export class Game {
 
   applyPerfTier() {
     const dpr = window.devicePixelRatio || 1;
-    const isAirMode = !!(this.assault?.active || this.nonnah?.active || this.sullust?.active || this.corellia?.active || this.kile2?.active || this.rogue?.active || this.jediStarfighter?.active);
+    const isAirMode = !!(this.assault?.active || this.nonnah?.active || this.sullust?.active || this.corellia?.active || this.kile2?.active || this.rogue?.active || this.scarifBattle?.active || this.jediStarfighter?.active);
+    const isGroundShadowScene = !isAirMode && !this.coruscantCity?.active && !this.podrace?.active;
     const maxHwAniso = Math.min(16, this.renderer.capabilities.getMaxAnisotropy?.() || 4);
+    const useCompactEnv = this.perfTier <= 0 || this.input.isMobile || this.smallScreen;
     let targetPR = dpr;
     let allowBloom = true;
     let photoreal = false;
@@ -716,16 +780,11 @@ export class Game {
     let shadows = true;
     let shadowRes = 2048;
     let shadowType: THREE.ShadowMapType = THREE.PCFShadowMap;
-    let targetAniso = 4;
-
-    const cssPixels = Math.max(320 * 200, innerWidth * innerHeight);
+    let targetAniso = Math.min(4, maxHwAniso);
 
     if (this.perfTier >= 4) {
       // Ultra Cinema PC Mode: HalfFloat HDR + 0.4x Bilateral GTAO + Contact Shadows + 35mm Panavision Anamorphic Grade
-      const prBudgetUltra = Math.sqrt(3_200_000 / cssPixels);
-      targetPR = this.input.isMobile
-        ? Math.min(Math.max(dpr, 1.0), 1.15)
-        : Math.min(Math.max(dpr, 1.0), 1.35, Math.max(0.92, prBudgetUltra));
+      targetPR = this.computeUltraBasePixelRatio() * this.pcDrsScale;
       allowBloom = true;
       photoreal = true;
       pcMsaa = false;
@@ -740,22 +799,22 @@ export class Game {
       targetPR = basePcPr * this.pcDrsScale;
       allowBloom = true;
       photoreal = false;
-      pcMsaa = !this.input.isMobile;
+      pcMsaa = !this.input.isMobile && !this.smallScreen;
       envEnabled = true;
-      shadows = !isAirMode || !this.input.isMobile;
-      shadowRes = this.input.isMobile ? 1024 : 2048;
+      shadows = !isAirMode || (!this.input.isMobile && !this.smallScreen);
+      shadowRes = this.input.isMobile || this.smallScreen ? 1024 : 2048;
       shadowType = THREE.PCFShadowMap;
       targetAniso = maxHwAniso;
     } else if (this.perfTier === 2) {
-      targetPR = Math.min(dpr, 1.0);
-      allowBloom = !this.input.isMobile;
+      targetPR = Math.min(dpr, 1.05);
+      allowBloom = !this.input.isMobile && !this.smallScreen;
       photoreal = false;
       pcMsaa = false;
       envEnabled = true;
       shadows = !isAirMode;
       shadowRes = 1024;
       shadowType = THREE.PCFShadowMap;
-      targetAniso = 4;
+      targetAniso = Math.min(4, maxHwAniso);
     } else if (this.perfTier === 1) {
       // Performance Mode: Fast 60 FPS HD with clean PBR reflections, no shadows or post-bloom
       targetPR = Math.min(dpr, 1.25);
@@ -766,39 +825,43 @@ export class Game {
       shadows = false;
       shadowRes = 1024;
       shadowType = THREE.PCFShadowMap;
-      targetAniso = 4;
+      targetAniso = Math.min(4, maxHwAniso);
     } else if (this.perfTier < 0) {
-      // Ultra-Lite (Handy / Low-RAM) Mode: low VRAM pixel ratio, no composer/bloom/PMREM/shadows, 1x anisotropy
-      targetPR = Math.min(dpr, this.ultraLowDrsRatio);
+      // Lite PBR (Low-RAM Phone / 30 FPS): Crisp 0.82..1.25 DPR + lightweight PBR + compact 256x128 IBL + 1024px ground shadows + 4x aniso
+      const maxUltraPr = this.computeMobileMaxPixelRatio(true);
+      this.ultraLowDrsRatio = Math.max(0.82, Math.min(maxUltraPr, this.ultraLowDrsRatio));
+      targetPR = this.ultraLowDrsRatio;
       allowBloom = false;
       photoreal = false;
       pcMsaa = false;
-      envEnabled = false;
-      shadows = false;
-      shadowRes = 512;
+      envEnabled = true;
+      shadows = isGroundShadowScene && !this.mobileShadowsAutoDisabled;
+      shadowRes = 1024;
       shadowType = THREE.PCFShadowMap;
-      targetAniso = 1;
+      targetAniso = Math.min(4, maxHwAniso);
     } else {
-      // Mobile Mode: Crisp HD resolution (0.92..1.32 DRS) + specular Blinn-Phong + trilinear mipmaps
-      targetPR = Math.min(dpr, this.mobileDrsRatio);
+      // Mobile PBR (30 FPS Small Screen): Crisp 0.82..1.35 DPR (~1.1M px budget) + lightweight PBR + compact IBL + 1024px ground shadows + 4x aniso
+      const maxMobPr = this.computeMobileMaxPixelRatio(false);
+      this.mobileDrsRatio = Math.max(0.82, Math.min(maxMobPr, this.mobileDrsRatio));
+      targetPR = this.mobileDrsRatio;
       allowBloom = false;
       photoreal = false;
       pcMsaa = false;
-      envEnabled = false;
-      shadows = false;
-      shadowRes = 512;
+      envEnabled = true;
+      shadows = isGroundShadowScene && !this.mobileShadowsAutoDisabled;
+      shadowRes = 1024;
       shadowType = THREE.PCFShadowMap;
-      targetAniso = 2;
+      targetAniso = Math.min(4, maxHwAniso);
     }
 
-    this.cinematic.setQuality(targetPR, allowBloom, photoreal, envEnabled, pcMsaa);
-    this.renderer.toneMappingExposure = photoreal || pcMsaa ? 1.04 : this.perfTier <= 0 ? 1.06 : 0.96;
+    this.cinematic.setQuality(targetPR, allowBloom, photoreal, envEnabled, pcMsaa, useCompactEnv);
+    this.renderer.toneMappingExposure = photoreal || pcMsaa ? 1.04 : this.perfTier <= 0 ? 1.02 : 0.98;
 
-    // Swap scene & FotG materials between Mobile Phong, Standard PBR, and Battlefront Quality Aztec Capital-Ship Detail PBR
+    // Keep lightweight PBR with metallic sheen on mobile, standard PBR on mid tiers, and full Aztec detail on PC/Quality
     syncSceneMaterialTier(this.scene, this.perfTier <= 0 ? 'mobile' : photoreal || pcMsaa ? 'quality' : 'standard');
 
     // Enable subtle selective HDR bloom even in Open World & Order 66 when in PC High or Ultra Quality mode
-    const inDedicatedBloomMode = !!(this.assault?.active || this.campaign?.active || this.nonnah?.active || this.sullust?.active || this.corellia?.active || this.kile2?.active || this.rogue?.active || this.jediStarfighter?.active || this.republicCommando?.active || this.podrace?.active || this.coruscantCity?.active);
+    const inDedicatedBloomMode = !!(this.assault?.active || this.campaign?.active || this.nonnah?.active || this.sullust?.active || this.corellia?.active || this.kile2?.active || this.rogue?.active || this.scarifBattle?.active || this.jediStarfighter?.active || this.republicCommando?.active || this.podrace?.active || this.coruscantCity?.active);
     if (!inDedicatedBloomMode) {
       if (photoreal || pcMsaa) {
         this.cinematic.setBloom(true, this.order66?.active ? 0.32 : 0.22, 0.36, 1.12);
@@ -822,22 +885,24 @@ export class Game {
       this.applySceneAnisotropy(targetAniso);
     }
 
-    // Tighten far clip plane in Mobile mode on ground/planetary maps for better depth precision & early frustum culling
+    // Keep generous far clip on mobile ground maps (~8200m) and full orbital clip in space/spherical modes
     const deepSpace = !!(
       this.isInSphericalMode() ||
       this.coruscantCity?.active ||
       this.campaign?.active ||
-      (this.assault?.active && (this.assault.mapId === 'coruscant' || this.assault.mapId === 'death_star' || this.assault.mapId === 'scarif' || this.assault.mapId === 'cloud_city' || this.assault.mapId === 'naboo' || this.assault.mapId === 'lucrehulk_dock' || this.assault.mapId === 'endor_executor')) ||
-      (!this.assault?.active && !this.nonnah?.active && !this.corellia?.active && !this.kile2?.active && !this.rogue?.active && !this.podrace?.active && !this.order66?.active && this.space?.group?.visible)
+      (this.assault?.active &&
+        this.assault.mapId !== 'hoth' &&
+        this.assault.mapId !== 'geonosis' &&
+        this.assault.mapId !== 'kamino') ||
+      (this.rogue?.active && this.rogue.isOrbital()) ||
+      (!this.assault?.active && !this.nonnah?.active && !this.corellia?.active && !this.kile2?.active && !this.rogue?.active && !this.scarifBattle?.active && !this.podrace?.active && !this.order66?.active && this.space?.group?.visible)
     );
     const wantFar =
-      this.perfTier < 0
+      this.perfTier <= 0
         ? deepSpace
-          ? 28000
-          : 4200
-        : this.perfTier === 0 && !deepSpace
-          ? 7500
-          : 38000;
+          ? 30000
+          : 8200
+        : 38000;
     if (this.camera.far !== wantFar) {
       this.camera.far = wantFar;
       this.camera.updateProjectionMatrix();
@@ -863,6 +928,8 @@ export class Game {
       this.perfGraceT = Math.max(0, this.perfGraceT - Math.min(rawDt, 0.1));
       this.mobileDrsLowSec = 0;
       this.mobileDrsHighSec = 0;
+      this.mobileDrsCooldownT = 0;
+      this.mobileShadowLowSec = 0;
       this.pcDrsLowSec = 0;
       this.pcDrsHighSec = 0;
       this.pcDrsCooldownT = 0;
@@ -870,83 +937,97 @@ export class Game {
       this.highFpsSec = 0;
       return;
     }
-    // Ignore isolated single-frame spikes (> 120ms, e.g. alt-tab / OS hitch) so they cannot trigger DRS stutter loops
-    if (rawDt > 0.12) return;
+    // Ignore isolated single-frame spikes (> 160ms, e.g. alt-tab / OS hitch) so they cannot trigger DRS stutter loops
+    if (rawDt > 0.16) return;
     const instFps = Math.min(240, 1 / rawDt);
-    this.fps = this.fps * 0.92 + instFps * 0.08;
+    const emaAlpha = 1 - Math.exp(-rawDt * 4.5);
+    this.fps += (instFps - this.fps) * emaAlpha;
 
-    // Smooth Dynamic Resolution Scaling (DRS) in Ultra-Lite & Mobile modes
-    if (this.perfTier < 0) {
-      const maxUltraPr = Math.min(window.devicePixelRatio || 0.80, 0.80);
-      if (this.fps < 42 && this.ultraLowDrsRatio > 0.55) {
-        this.mobileDrsLowSec += rawDt;
-        this.mobileDrsHighSec = 0;
-        if (this.mobileDrsLowSec >= 2.0) {
-          this.mobileDrsLowSec = 0;
-          this.ultraLowDrsRatio = Math.max(0.55, +(this.ultraLowDrsRatio - 0.05).toFixed(2));
-          this.cinematic.setDynamicPixelRatio(this.ultraLowDrsRatio);
-        }
-      } else if (this.fps > 56 && this.ultraLowDrsRatio < maxUltraPr) {
-        this.mobileDrsHighSec += rawDt;
-        this.mobileDrsLowSec = 0;
-        if (this.mobileDrsHighSec >= 4.5) {
-          this.mobileDrsHighSec = 0;
-          this.ultraLowDrsRatio = Math.min(maxUltraPr, +(this.ultraLowDrsRatio + 0.04).toFixed(2));
-          this.cinematic.setDynamicPixelRatio(this.ultraLowDrsRatio);
+    // Measure performance strictly against the active screen-size FPS target (30 FPS small / 60 FPS large)
+    const target = this.targetFps;
+    const drsDownFps = target <= 30 ? 26.0 : 51.0;
+    const drsUpFps = target <= 30 ? 29.0 : 57.0;
+    const shadowDropFps = target <= 30 ? 25.0 : 44.0;
+
+    // Graceful auto-disable of lightweight mobile ground sun shadows if sustained FPS drops below threshold
+    if (this.perfTier <= 0 && this.renderer.shadowMap.enabled && !this.mobileShadowsAutoDisabled) {
+      if (this.fps < shadowDropFps) {
+        this.mobileShadowLowSec += rawDt;
+        if (this.mobileShadowLowSec >= 2.5) {
+          this.mobileShadowLowSec = 0;
+          this.mobileShadowsAutoDisabled = true;
+          this.renderer.shadowMap.enabled = false;
+          this.renderer.shadowMap.needsUpdate = true;
         }
       } else {
-        this.mobileDrsLowSec = Math.max(0, this.mobileDrsLowSec - rawDt * 0.5);
-        this.mobileDrsHighSec = Math.max(0, this.mobileDrsHighSec - rawDt * 0.5);
-      }
-    } else if (this.perfTier === 0) {
-      const maxMobPr = Math.min(window.devicePixelRatio || 1.15, 1.15);
-      if (this.fps < 45 && this.mobileDrsRatio > 0.72) {
-        this.mobileDrsLowSec += rawDt;
-        this.mobileDrsHighSec = 0;
-        if (this.mobileDrsLowSec >= 2.2) {
-          this.mobileDrsLowSec = 0;
-          this.mobileDrsRatio = Math.max(0.72, +(this.mobileDrsRatio - 0.06).toFixed(2));
-          this.cinematic.setDynamicPixelRatio(this.mobileDrsRatio);
-        }
-      } else if (this.fps > 56 && this.mobileDrsRatio < maxMobPr) {
-        this.mobileDrsHighSec += rawDt;
-        this.mobileDrsLowSec = 0;
-        if (this.mobileDrsHighSec >= 4.5) {
-          this.mobileDrsHighSec = 0;
-          this.mobileDrsRatio = Math.min(maxMobPr, +(this.mobileDrsRatio + 0.05).toFixed(2));
-          this.cinematic.setDynamicPixelRatio(this.mobileDrsRatio);
-        }
-      } else {
-        this.mobileDrsLowSec = Math.max(0, this.mobileDrsLowSec - rawDt * 0.5);
-        this.mobileDrsHighSec = Math.max(0, this.mobileDrsHighSec - rawDt * 0.5);
+        this.mobileShadowLowSec = Math.max(0, this.mobileShadowLowSec - rawDt * 0.5);
       }
     }
 
-    // Smooth PC Dynamic Resolution Guardrail (0.76..1.00) with cooldown so 4x MSAA FBO resizes never ping-pong
-    if (!this.input.isMobile && (this.graphicsMode === 'pc' || this.perfTier === 3)) {
+    // Smooth Dynamic Resolution Scaling (DRS) in Lite PBR & Mobile PBR modes (0.82..1.25/1.35 capped by ~1.1M px budget)
+    if (this.perfTier <= 0) {
+      if (this.mobileDrsCooldownT > 0) {
+        this.mobileDrsCooldownT = Math.max(0, this.mobileDrsCooldownT - rawDt);
+        this.mobileDrsLowSec = 0;
+        this.mobileDrsHighSec = 0;
+      } else {
+        const isUltra = this.perfTier < 0;
+        const maxPr = this.computeMobileMaxPixelRatio(isUltra);
+        const curPr = isUltra ? this.ultraLowDrsRatio : this.mobileDrsRatio;
+        if (this.fps < drsDownFps && curPr > 0.82) {
+          this.mobileDrsLowSec += rawDt;
+          this.mobileDrsHighSec = 0;
+          if (this.mobileDrsLowSec >= 2.2) {
+            this.mobileDrsLowSec = 0;
+            const nextPr = Math.max(0.82, +(curPr - 0.05).toFixed(2));
+            if (isUltra) this.ultraLowDrsRatio = nextPr;
+            else this.mobileDrsRatio = nextPr;
+            this.mobileDrsCooldownT = 3.0;
+            this.cinematic.setDynamicPixelRatio(nextPr);
+          }
+        } else if (this.fps > drsUpFps && curPr < maxPr - 0.01) {
+          this.mobileDrsHighSec += rawDt;
+          this.mobileDrsLowSec = 0;
+          if (this.mobileDrsHighSec >= 4.0) {
+            this.mobileDrsHighSec = 0;
+            const nextPr = Math.min(maxPr, +(curPr + 0.05).toFixed(2));
+            if (isUltra) this.ultraLowDrsRatio = nextPr;
+            else this.mobileDrsRatio = nextPr;
+            this.mobileDrsCooldownT = 3.5;
+            this.cinematic.setDynamicPixelRatio(nextPr);
+          }
+        } else {
+          this.mobileDrsLowSec = Math.max(0, this.mobileDrsLowSec - rawDt * 0.5);
+          this.mobileDrsHighSec = Math.max(0, this.mobileDrsHighSec - rawDt * 0.5);
+        }
+      }
+    }
+
+    // Smooth PC / Quality Dynamic Resolution Guardrail (0.78..1.00) with 10s cooldown so MSAA/GTAO FBOs never ping-pong
+    if (!this.smallScreen && !this.input.isMobile && (this.graphicsMode === 'pc' || this.graphicsMode === 'quality' || this.perfTier >= 3)) {
       if (this.pcDrsCooldownT > 0) {
         this.pcDrsCooldownT = Math.max(0, this.pcDrsCooldownT - rawDt);
         this.pcDrsLowSec = 0;
         this.pcDrsHighSec = 0;
       } else {
-        const basePcPr = this.computePcBasePixelRatio();
-        if (this.fps < 44 && this.pcDrsScale > 0.76) {
+        const basePr = this.perfTier >= 4 ? this.computeUltraBasePixelRatio() : this.computePcBasePixelRatio();
+        if (this.fps < drsDownFps && this.pcDrsScale > 0.78) {
           this.pcDrsLowSec += rawDt;
           this.pcDrsHighSec = 0;
-          if (this.pcDrsLowSec >= 3.5) {
+          if (this.pcDrsLowSec >= 3.0) {
             this.pcDrsLowSec = 0;
-            this.pcDrsScale = Math.max(0.76, +(this.pcDrsScale - 0.08).toFixed(2));
-            this.pcDrsCooldownT = 8.0;
-            this.cinematic.setDynamicPixelRatio(basePcPr * this.pcDrsScale);
+            this.pcDrsScale = Math.max(0.78, +(this.pcDrsScale - 0.06).toFixed(2));
+            this.pcDrsCooldownT = 10.0;
+            this.cinematic.setDynamicPixelRatio(basePr * this.pcDrsScale);
           }
-        } else if (this.fps > 58 && this.pcDrsScale < 1.0) {
+        } else if (this.fps > drsUpFps && this.pcDrsScale < 1.0) {
           this.pcDrsHighSec += rawDt;
           this.pcDrsLowSec = 0;
-          if (this.pcDrsHighSec >= 10.0) {
+          if (this.pcDrsHighSec >= 9.0) {
             this.pcDrsHighSec = 0;
-            this.pcDrsScale = Math.min(1.0, +(this.pcDrsScale + 0.08).toFixed(2));
-            this.pcDrsCooldownT = 8.0;
-            this.cinematic.setDynamicPixelRatio(basePcPr * this.pcDrsScale);
+            this.pcDrsScale = Math.min(1.0, +(this.pcDrsScale + 0.06).toFixed(2));
+            this.pcDrsCooldownT = 10.0;
+            this.cinematic.setDynamicPixelRatio(basePr * this.pcDrsScale);
           }
         } else {
           this.pcDrsLowSec = Math.max(0, this.pcDrsLowSec - rawDt * 0.5);
@@ -955,16 +1036,17 @@ export class Game {
       }
     }
 
-    // Respect explicit user presets (Quality stays photorealistic, Mobile stays Rogue Squadron ultra-fast, Performance stays fixed)
+    // Respect explicit user presets (Quality stays photorealistic, Mobile stays crisp 30fps PBR, Performance stays fixed)
     if (this.graphicsMode !== 'auto') return;
 
-    const maxTier = this.input.isMobile ? 2 : 3;
-    const dropThreshold = 32;
+    const maxTier = this.input.isMobile || this.smallScreen ? 1 : 3;
+    const dropThreshold = target <= 30 ? 23.0 : 46.0;
+    const riseThreshold = target <= 30 ? 29.1 : 57.0;
 
     if (this.fps < dropThreshold && this.perfTier > 0) {
       this.lowFpsSec += rawDt;
       this.highFpsSec = 0;
-      if (this.lowFpsSec >= 1.8) {
+      if (this.lowFpsSec >= 2.2) {
         this.lowFpsSec = 0;
         const prevMob = this.isMobileGraphics;
         this.perfTier = Math.max(0, this.perfTier - 1);
@@ -977,10 +1059,10 @@ export class Game {
           this.hud?.toast('Adaptive performance active for smoother FPS', '#88e4ff');
         }
       }
-    } else if (this.fps > 54 && this.perfTier < maxTier) {
+    } else if (this.fps > riseThreshold && this.perfTier < maxTier) {
       this.highFpsSec += rawDt;
       this.lowFpsSec = 0;
-      if (this.highFpsSec >= 5.0) {
+      if (this.highFpsSec >= 5.5) {
         this.highFpsSec = 0;
         const prevMob = this.isMobileGraphics;
         this.perfTier = Math.min(maxTier, this.perfTier + 1);
@@ -1011,18 +1093,21 @@ export class Game {
       this.audio.engine(false, 0, 0);
       this.audio.hum(0, 0);
       this.audio.grind(false);
-      (this.audio.shipEngine as (on: boolean, spd: number, boost: boolean) => void)(false, 0, false);
+      this.audio?.shipEngine(false, 0, false);
       this.audio.speedForce(0);
       this.audio.skateRoll(0, false);
       this.audio.powerslide(0);
     } else {
       this.perfGraceT = 3.5;
-      this.fps = 60;
+      this.fps = this.targetFps;
       this.last = performance.now();
     }
     this.onPauseChange?.(p);
   }
 
+  private envshotCam: { pos: THREE.Vector3; lookAt: THREE.Vector3 } | null = null;
+  public envshotActive = false;
+  public animbenchActive = false;
   get isRunning(): boolean {
     return this.started && !this.paused;
   }
@@ -1038,7 +1123,9 @@ export class Game {
     preloadHint?: { mapId?: string; extraFotgKeys?: readonly FotgModelKey[] },
   ): Promise<void> {
     const yieldFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
-    if (this.isUltraLowGraphics) {
+    this.mobileShadowsAutoDisabled = false;
+    this.mobileShadowLowSec = 0;
+    if (this.isUltraLowGraphics || (this.isMobileGraphics && (this.input.isMobile || this.smallScreen))) {
       evictFotgModelsExcept(getEssentialKeysForMap(preloadHint?.mapId ?? '', preloadHint?.extraFotgKeys));
       clearEnvKitCache();
       if (preloadHint?.mapId !== 'tatooine_podrace') {
@@ -1112,6 +1199,9 @@ export class Game {
     if (this.rogue?.active) {
       preloadTasks.push(this.rogue.ensureAssetsReady());
     }
+    if (this.scarifBattle?.active) {
+      preloadTasks.push(this.scarifBattle.ensureAssetsReady());
+    }
     if (this.nonnah?.active) {
       preloadTasks.push(
         Promise.all([
@@ -1158,6 +1248,7 @@ export class Game {
         !this.corellia?.active &&
         !this.kile2?.active &&
         !this.rogue?.active &&
+        !this.scarifBattle?.active &&
         !this.jediStarfighter?.active &&
         !this.republicCommando?.active)
     ) {
@@ -1165,6 +1256,10 @@ export class Game {
     }
     if (preloadTasks.length > 0) {
       await Promise.all(preloadTasks);
+    }
+    if (this.appliedAniso > 0) {
+      applyFotgTextureAnisotropy(this.appliedAniso);
+      applyTerrainTextureAnisotropy(this.appliedAniso);
     }
 
     // 3. Pre-warm shared weapon/ability/saber/Force textures & materials so first keypress never compiles shaders
@@ -1236,6 +1331,7 @@ export class Game {
       [this.corellia?.group, !!this.corellia?.active],
       [this.kile2?.group, !!this.kile2?.active],
       [this.rogue?.group, !!this.rogue?.active],
+      [this.scarifBattle?.group, !!this.scarifBattle?.active],
       [this.podrace?.group, !!this.podrace?.active],
       [this.coruscantCity?.group, !!this.coruscantCity?.active],
       [this.order66?.group, !!this.order66?.active],
@@ -1296,10 +1392,10 @@ export class Game {
     this.audio.engine(false, 0, 0);
     this.audio.hum(0, 0);
     this.audio.grind(false);
-    (this.audio.shipEngine as (on: boolean, spd: number, boost: boolean) => void)(false, 0, false);
+    this.audio?.shipEngine(false, 0, false);
     this.audio.speedForce(0);
     this.perfGraceT = 3.5;
-    this.fps = 60;
+    this.fps = this.targetFps;
     this.last = performance.now();
 
     onStep?.(100, 'Mission ready');
@@ -1315,6 +1411,7 @@ export class Game {
     if (this.corellia?.active) this.corellia.exit();
     if (this.kile2?.active) this.kile2.exit();
     if (this.rogue?.active) this.rogue.exit();
+    if (this.scarifBattle?.active) this.scarifBattle.exit();
     if (this.jediStarfighter?.active) this.jediStarfighter.exit();
     if (this.republicCommando?.active) this.republicCommando.exit();
     if (this.podrace?.active) this.podrace.exit();
@@ -1343,6 +1440,7 @@ export class Game {
     if (this.corellia?.active) this.corellia.exit();
     if (this.kile2?.active) this.kile2.exit();
     if (this.rogue?.active) this.rogue.exit();
+    if (this.scarifBattle?.active) this.scarifBattle.exit();
     if (this.jediStarfighter?.active) this.jediStarfighter.exit();
     if (this.republicCommando?.active) this.republicCommando.exit();
     if (this.podrace?.active) this.podrace.exit();
@@ -1371,6 +1469,7 @@ export class Game {
     if (this.corellia?.active) this.corellia.exit();
     if (this.kile2?.active) this.kile2.exit();
     if (this.rogue?.active) this.rogue.exit();
+    if (this.scarifBattle?.active) this.scarifBattle.exit();
     if (this.jediStarfighter?.active) this.jediStarfighter.exit();
     if (this.republicCommando?.active) this.republicCommando.exit();
     if (this.podrace?.active) this.podrace.exit();
@@ -1406,6 +1505,7 @@ export class Game {
     if (this.corellia?.active) this.corellia.exit();
     if (this.kile2?.active) this.kile2.exit();
     if (this.rogue?.active) this.rogue.exit();
+    if (this.scarifBattle?.active) this.scarifBattle.exit();
     if (this.jediStarfighter?.active) this.jediStarfighter.exit();
     if (this.republicCommando?.active) this.republicCommando.exit();
     if (this.assault?.active) this.exitStarshipAssault(false);
@@ -1430,6 +1530,7 @@ export class Game {
     if (this.sullust?.active) this.sullust.exit();
     if (this.kile2?.active) this.kile2.exit();
     if (this.rogue?.active) this.rogue.exit();
+    if (this.scarifBattle?.active) this.scarifBattle.exit();
     if (this.jediStarfighter?.active) this.jediStarfighter.exit();
     if (this.republicCommando?.active) this.republicCommando.exit();
     if (this.assault?.active) this.exitStarshipAssault(false);
@@ -1453,6 +1554,8 @@ export class Game {
     if (this.nonnah?.active) this.nonnah.exit();
     if (this.sullust?.active) this.sullust.exit();
     if (this.corellia?.active) this.corellia.exit();
+    if (this.rogue?.active) this.rogue.exit();
+    if (this.scarifBattle?.active) this.scarifBattle.exit();
     if (this.jediStarfighter?.active) this.jediStarfighter.exit();
     if (this.republicCommando?.active) this.republicCommando.exit();
     if (this.assault?.active) this.exitStarshipAssault(false);
@@ -1477,6 +1580,7 @@ export class Game {
     if (this.sullust?.active) this.sullust.exit();
     if (this.corellia?.active) this.corellia.exit();
     if (this.kile2?.active) this.kile2.exit();
+    if (this.scarifBattle?.active) this.scarifBattle.exit();
     if (this.jediStarfighter?.active) this.jediStarfighter.exit();
     if (this.republicCommando?.active) this.republicCommando.exit();
     if (this.assault?.active) this.exitStarshipAssault(false);
@@ -1495,6 +1599,31 @@ export class Game {
     this.research.log('rogue_start', { missionId, variant: variant ?? spec.defaultShip });
   }
 
+  startScarifBattle(variant: ShipVariant = 'starfighter') {
+    if (this.order66?.active) this.order66.exit();
+    if (this.campaign?.active) this.campaign.exit();
+    if (this.nonnah?.active) this.nonnah.exit();
+    if (this.sullust?.active) this.sullust.exit();
+    if (this.corellia?.active) this.corellia.exit();
+    if (this.kile2?.active) this.kile2.exit();
+    if (this.rogue?.active) this.rogue.exit();
+    if (this.jediStarfighter?.active) this.jediStarfighter.exit();
+    if (this.republicCommando?.active) this.republicCommando.exit();
+    if (this.assault?.active) this.exitStarshipAssault(false);
+    if (this.podrace?.active) this.podrace.exit();
+    if (this.coruscantCity?.active) this.coruscantCity.exit();
+    this.forceFoot();
+    this.scorch.clear();
+    this.debris.clear();
+    this.crashes.clear();
+    this.hud.toggleMap(false);
+    this.scarifBattle.enter(variant);
+    this.cinematic.setEnvPreset('scarif');
+    this.cinematic.setBloom(true, 0.24, 0.36, 1.38);
+    this.applyPerfTier();
+    this.research.log('scarif_battle_start', { variant });
+  }
+
   startSullust(skipHangar = false, variant: ShipVariant = 'ywing') {
     if (this.order66?.active) this.order66.exit();
     if (this.campaign?.active) this.campaign.exit();
@@ -1502,6 +1631,7 @@ export class Game {
     if (this.corellia?.active) this.corellia.exit();
     if (this.kile2?.active) this.kile2.exit();
     if (this.rogue?.active) this.rogue.exit();
+    if (this.scarifBattle?.active) this.scarifBattle.exit();
     if (this.jediStarfighter?.active) this.jediStarfighter.exit();
     if (this.republicCommando?.active) this.republicCommando.exit();
     if (this.assault?.active) this.exitStarshipAssault(false);
@@ -1527,6 +1657,7 @@ export class Game {
     if (this.corellia?.active) this.corellia.exit();
     if (this.kile2?.active) this.kile2.exit();
     if (this.rogue?.active) this.rogue.exit();
+    if (this.scarifBattle?.active) this.scarifBattle.exit();
     if (this.republicCommando?.active) this.republicCommando.exit();
     if (this.assault?.active) this.exitStarshipAssault(false);
     if (this.podrace?.active) this.podrace.exit();
@@ -1551,6 +1682,7 @@ export class Game {
     if (this.corellia?.active) this.corellia.exit();
     if (this.kile2?.active) this.kile2.exit();
     if (this.rogue?.active) this.rogue.exit();
+    if (this.scarifBattle?.active) this.scarifBattle.exit();
     if (this.jediStarfighter?.active) this.jediStarfighter.exit();
     if (this.assault?.active) this.exitStarshipAssault(false);
     if (this.podrace?.active) this.podrace.exit();
@@ -1585,6 +1717,7 @@ export class Game {
     if (this.corellia?.active) this.corellia.exit();
     if (this.kile2?.active) this.kile2.exit();
     if (this.rogue?.active) this.rogue.exit();
+    if (this.scarifBattle?.active) this.scarifBattle.exit();
     if (this.jediStarfighter?.active) this.jediStarfighter.exit();
     if (this.republicCommando?.active) this.republicCommando.exit();
     if (this.assault?.active) this.exitStarshipAssault(false);
@@ -1611,6 +1744,7 @@ export class Game {
     if (this.corellia?.active) this.corellia.exit();
     if (this.kile2?.active) this.kile2.exit();
     if (this.rogue?.active) this.rogue.exit();
+    if (this.scarifBattle?.active) this.scarifBattle.exit();
     if (this.jediStarfighter?.active) this.jediStarfighter.exit();
     if (this.republicCommando?.active) this.republicCommando.exit();
     if (this.assault?.active) this.exitStarshipAssault(false);
@@ -1648,6 +1782,7 @@ export class Game {
     if (this.corellia?.active) this.corellia.exit();
     if (this.kile2?.active) this.kile2.exit();
     if (this.rogue?.active) this.rogue.exit();
+    if (this.scarifBattle?.active) this.scarifBattle.exit();
     if (this.jediStarfighter?.active) this.jediStarfighter.exit();
     if (this.republicCommando?.active) this.republicCommando.exit();
     if (this.podrace?.active) this.podrace.exit();
@@ -1710,6 +1845,7 @@ export class Game {
     if (this.corellia?.active) this.corellia.exit();
     if (this.kile2?.active) this.kile2.exit();
     if (this.rogue?.active) this.rogue.exit();
+    if (this.scarifBattle?.active) this.scarifBattle.exit();
     if (this.jediStarfighter?.active) this.jediStarfighter.exit();
     if (this.republicCommando?.active) {
       this.republicCommando.exit();
@@ -2343,6 +2479,9 @@ export class Game {
     if (this.rogue?.active) {
       return this.rogue.checkBoltHit(b, from, to);
     }
+    if (this.scarifBattle?.active) {
+      return this.scarifBattle.checkBoltHit(b, from, to);
+    }
     if (this.jediStarfighter?.active) {
       return this.jediStarfighter.checkBoltHit(b, from, to);
     }
@@ -2479,6 +2618,7 @@ export class Game {
     if (this.corellia?.active) return this.corellia.getEnemyTargets();
     if (this.kile2?.active) return this.kile2.getEnemyTargets();
     if (this.rogue?.active) return this.rogue.getEnemyTargets();
+    if (this.scarifBattle?.active) return this.scarifBattle.getEnemyTargets();
     if (this.campaign?.active) {
       const spaceTgts = this.campaign.getEnemyTargets();
       if (spaceTgts.length > 0) return spaceTgts;
@@ -2536,6 +2676,8 @@ export class Game {
   syncSkyboxesToCamera(cam: THREE.Camera): void {
     if (this.assault?.active) {
       this.assault.syncSkyboxesToCamera(cam);
+    } else if (this.rogue?.active) {
+      this.rogue.syncSkyToCamera(cam);
     } else if (this.podrace?.active) {
       this.podrace.syncSkyToCamera(cam);
     } else if (this.campaign?.active) {
@@ -2581,9 +2723,19 @@ export class Game {
 
   // ------------------------------------------------------------------ main loop
   start() {
+    this.last = performance.now();
     this.renderer.setAnimationLoop((time?: number) => {
       const now = typeof time === 'number' && time > 0 ? time : performance.now();
-      const raw = Math.max(0.0005, (now - this.last) / 1000);
+      const elapsedMs = now - this.last;
+      if (elapsedMs < -50) {
+        this.last = now;
+        return;
+      }
+      // Pace small screens smoothly to 30 FPS (~32.0ms cadence across 60/90/120Hz displays) for ~33ms GPU headroom
+      if (this.smallScreen && !this.vr?.isWebXrSessionActive() && elapsedMs < 31.2) {
+        return;
+      }
+      const raw = Math.max(0.0005, elapsedMs / 1000);
       this.last = now;
       this.updateAdaptivePerf(raw);
       this.frame(Math.min(raw, 0.05));
@@ -2733,7 +2885,7 @@ export class Game {
       }
       const usingResolveHealH = this.player.mode === 'foot' && !this.player.dead && this.player.saberOn && this.player.canResolveHeal();
       if (inp.pressed('KeyH') && !usingResolveHealH) this.hud.toggleHelp();
-      if (!this.order66?.active && !this.campaign?.active && !this.assault?.active && !this.nonnah?.active && !this.sullust?.active && !this.corellia?.active && !this.kile2?.active && !this.rogue?.active && !this.jediStarfighter?.active && !this.republicCommando?.active && !this.podrace?.active && (inp.pressed('KeyM') || inp.padPressed(PAD.BACK))) {
+      if (!this.order66?.active && !this.campaign?.active && !this.assault?.active && !this.nonnah?.active && !this.sullust?.active && !this.corellia?.active && !this.kile2?.active && !this.rogue?.active && !this.scarifBattle?.active && !this.jediStarfighter?.active && !this.republicCommando?.active && !this.podrace?.active && (inp.pressed('KeyM') || inp.padPressed(PAD.BACK))) {
         this.hud.toggleMap();
       }
       if (inp.pressed('KeyN')) {
@@ -2781,12 +2933,14 @@ export class Game {
                 ? (this.kile2.completed ? 'victory' : 'assault_atmo')
               : this.rogue?.active
                 ? (this.rogue.completed ? 'victory' : 'assault_gcw')
+              : this.scarifBattle?.active
+                ? (this.scarifBattle.completed ? 'victory' : 'assault_gcw')
             : this.jediStarfighter?.active
               ? (this.jediStarfighter.completed ? 'victory' : 'squadron_geonosis')
               : this.assault?.active
                 ? (this.assault.mapId === 'kamino'
                     ? 'assault_storm'
-                    : this.assault.mapId === 'cloud_city'
+                    : (this.assault.mapId === 'cloud_city' || this.assault.mapId === 'cloud_city_day')
                       ? 'assault_bespin'
                       : this.assault.mapId === 'scarif' || this.assault.mapId === 'hoth'
                         ? 'assault_atmo'
@@ -2820,6 +2974,11 @@ export class Game {
 
     if (this.showcaseActive) {
       this.renderShowcase(dt);
+      inp.endFrame();
+      return;
+    }
+
+    if (this.animbenchActive) {
       inp.endFrame();
       return;
     }
@@ -2869,9 +3028,10 @@ export class Game {
         this.corellia?.active ||
         this.kile2?.active ||
         this.rogue?.active ||
+        this.scarifBattle?.active ||
         this.jediStarfighter?.active
       );
-      const cadenced = !highSpeedAerial && (this.perfTier <= 2 || (this.perfTier === 3 && this.isInSphericalMode()));
+      const cadenced = !highSpeedAerial && !this.smallScreen && (this.perfTier <= 2 || (this.perfTier === 3 && this.isInSphericalMode()));
       if (!cadenced || (this.renderFrameIdx & 1) === 0) {
         this.renderer.shadowMap.needsUpdate = true;
       }
@@ -2890,12 +3050,30 @@ export class Game {
         this.corellia?.group,
         this.kile2?.group,
         this.rogue?.group,
+        this.scarifBattle?.group,
         this.space?.group,
       ]) {
         if (grp && grp.visible) {
           grp.visible = false;
           maskedGroups.push(grp);
         }
+      }
+    }
+    if (this.envshotActive) {
+      this.hyperspace?.cancel();
+      if (this.activeShip) this.activeShip.group.visible = false;
+      if (this.activeHover) this.activeHover.group.visible = false;
+      this.player.avatar.setVisible(false);
+      this.hud.setLetterbox(false);
+      this.hud.setCinematicSub('', '');
+      if (this.envshotCam) {
+        this.camera.position.copy(this.envshotCam.pos);
+        this.camera.lookAt(this.envshotCam.lookAt);
+        if (Math.abs(this.camera.fov - 62) > 0.05) {
+          this.camera.fov = 62;
+          this.camera.updateProjectionMatrix();
+        }
+        this.cinematic.updateCameraAndSun(this.world?.sun);
       }
     }
     if (this.vr?.isWebXrSessionActive()) {
@@ -2930,6 +3108,769 @@ export class Game {
       maskedGroups[i].visible = true;
     }
     inp.endFrame();
+  }
+
+  public async setupEnvshot(id: string): Promise<void> {
+    (window as unknown as { __envshotReady?: boolean }).__envshotReady = false;
+    (window as unknown as { __envshotError?: string | null }).__envshotError = null;
+    this.envshotActive = true;
+    this.setGraphicsMode('pc');
+    this.started = true;
+    this.paused = false;
+    this.envshotCam = null;
+
+    const assaultMeta = ASSAULT_MAPS.find((m) => m.id === id);
+    if (assaultMeta) {
+      const mapId = assaultMeta.id;
+      const era = assaultMeta.era;
+      const shipVar: ShipVariant =
+        era === 'clone_wars' ? 'arc170' :
+        era === 'old_republic' ? 'ebon_hawk' :
+        era === 'sequel' ? 'xwing_t70' :
+        era === 'yuuzhan_vong' ? 'xj_wing' : 'starfighter';
+      await this.prepareAndVerifyMission(
+        () => this.startStarshipAssault(mapId, 'alliance', shipVar, era),
+        undefined,
+        { mapId, extraFotgKeys: [shipVar as FotgModelKey] },
+      );
+      this.hyperspace?.cancel();
+      const presets: Partial<Record<AssaultMapId, { pos: [number, number, number]; lookAt: [number, number, number] }>> = {
+        hoth: { pos: [120, 220, -680], lookAt: [0, 65, 220] },
+        cloud_city: { pos: [420, 230, 820], lookAt: [0, 120, -40] },
+        cloud_city_day: { pos: [-380, 245, 780], lookAt: [0, 120, -60] },
+        death_star: { pos: [160, 260, 1420], lookAt: [0, 40, -600] },
+        kamino: { pos: [260, 155, 740], lookAt: [0, 48, 0] },
+        geonosis: { pos: [210, 165, 740], lookAt: [0, 45, -80] },
+        scarif: { pos: [240, 2580, 1240], lookAt: [0, 2260, -280] },
+        coruscant: { pos: [340, 390, 1340], lookAt: [0, 280, -320] },
+      };
+      const pr = presets[mapId];
+      if (pr) {
+        this.envshotCam = {
+          pos: new THREE.Vector3(pr.pos[0], pr.pos[1], pr.pos[2]),
+          lookAt: new THREE.Vector3(pr.lookAt[0], pr.lookAt[1], pr.lookAt[2]),
+        };
+      } else if (this.activeShip) {
+        const fwd = this.activeShip.forward.clone().normalize();
+        const base = this.activeShip.pos.clone();
+        this.envshotCam = {
+          pos: base.clone().add(new THREE.Vector3(0, 36, 0)).addScaledVector(fwd, -40),
+          lookAt: base.clone().addScaledVector(fwd, 520),
+        };
+      }
+    } else if (id === 'scarif_battle') {
+      await this.prepareAndVerifyMission(
+        () => this.startScarifBattle('starfighter'),
+        undefined,
+        {
+          mapId: 'scarif',
+          extraFotgKeys: ['shield_gate', 'isd', 'homeone', 'nebulonb', 'cr90', 'atat', 'atst', 'death_star_ii'],
+        },
+      );
+      this.envshotCam = {
+        pos: new THREE.Vector3(-220, 2420, 480),
+        lookAt: new THREE.Vector3(20, 2200, -420),
+      };
+    } else if (id === 'tython') {
+      await this.prepareAndVerifyMission(() => this.startTythonFreeRoam());
+      const p = this.player;
+      const up = p.upVec(new THREE.Vector3());
+      const fwd = new THREE.Vector3(0, 0, -1).applyAxisAngle(up, p.yaw).normalize();
+      const right = new THREE.Vector3().crossVectors(fwd, up).normalize();
+      this.envshotCam = {
+        pos: p.pos.clone().addScaledVector(up, 28).addScaledVector(fwd, -56).addScaledVector(right, 34),
+        lookAt: p.pos.clone().addScaledVector(fwd, 65).addScaledVector(up, 6),
+      };
+    } else if (id === 'tatooine' || id === 'malastare') {
+      const circuit: PodraceCircuitId = id === 'malastare' ? 'malastare_100' : 'boonta_eve';
+      await this.prepareAndVerifyMission(
+        () => this.startTatooinePodrace('anakin', circuit),
+        undefined,
+        { mapId: 'tatooine_podrace' },
+      );
+      const hv = this.activeHover;
+      if (hv) {
+        const fwd = hv.forward.clone().normalize();
+        this.envshotCam = {
+          pos: hv.pos.clone().add(new THREE.Vector3(0, 18, 0)).addScaledVector(fwd, -18),
+          lookAt: hv.pos.clone().addScaledVector(fwd, 240).add(new THREE.Vector3(0, 4, 0)),
+        };
+      }
+    } else if (id === 'coruscant_speeder') {
+      await this.prepareAndVerifyMission(() => this.startCoruscantCity('freeroam', 'xj6'));
+      const fwd = this.cam.forward(new THREE.Vector3()).normalize();
+      this.envshotCam = {
+        pos: this.camera.position.clone().add(new THREE.Vector3(0, 14, 0)),
+        lookAt: this.camera.position.clone().add(new THREE.Vector3(0, 14, 0)).addScaledVector(fwd, 220),
+      };
+    } else if (id === 'nonnah') {
+      await this.prepareAndVerifyMission(() => this.startNonnah('starfighter'), undefined, { mapId: 'nonnah' });
+      if (this.activeShip) {
+        const fwd = this.activeShip.forward.clone().normalize();
+        this.envshotCam = {
+          pos: this.activeShip.pos.clone().add(new THREE.Vector3(0, 24, 0)).addScaledVector(fwd, -18),
+          lookAt: this.activeShip.pos.clone().addScaledVector(fwd, 420),
+        };
+      }
+    } else if (id === 'sullust') {
+      await this.prepareAndVerifyMission(() => this.startSullust(true, 'ywing'), undefined, { mapId: 'sullust' });
+      if (this.activeShip) {
+        const fwd = this.activeShip.forward.clone().normalize();
+        this.envshotCam = {
+          pos: this.activeShip.pos.clone().add(new THREE.Vector3(0, 24, 0)).addScaledVector(fwd, -18),
+          lookAt: this.activeShip.pos.clone().addScaledVector(fwd, 420),
+        };
+      }
+    } else if (id === 'corellia') {
+      await this.prepareAndVerifyMission(() => this.startCorelliaMission('starfighter'), undefined, { mapId: 'corellia' });
+      if (this.activeShip) {
+        const fwd = this.activeShip.forward.clone().normalize();
+        this.envshotCam = {
+          pos: this.activeShip.pos.clone().add(new THREE.Vector3(0, 24, 0)).addScaledVector(fwd, -18),
+          lookAt: this.activeShip.pos.clone().addScaledVector(fwd, 420),
+        };
+      }
+    } else if (id === 'kile2') {
+      await this.prepareAndVerifyMission(() => this.startKile2Mission('starfighter'), undefined, { mapId: 'kile2' });
+      if (this.activeShip) {
+        const fwd = this.activeShip.forward.clone().normalize();
+        this.envshotCam = {
+          pos: this.activeShip.pos.clone().add(new THREE.Vector3(0, 24, 0)).addScaledVector(fwd, -18),
+          lookAt: this.activeShip.pos.clone().addScaledVector(fwd, 420),
+        };
+      }
+    } else {
+      await this.prepareAndVerifyMission(() => this.returnToMeridianIsle(true));
+      this.envshotCam = {
+        pos: new THREE.Vector3(180, 88, 290),
+        lookAt: new THREE.Vector3(0, 14, -40),
+      };
+    }
+
+    this.hud.setLetterbox(false);
+    this.hud.setCinematicSub('', '');
+    this.hyperspace?.cancel();
+    for (let i = 0; i < 14; i++) {
+      await new Promise<void>((r) => requestAnimationFrame(() => r()));
+    }
+    (window as unknown as { __envshotReady?: boolean }).__envshotReady = true;
+  }
+
+  public async setupAnimbench(): Promise<void> {
+    const win = window as unknown as Record<string, unknown>;
+    win.__animbenchReady = false;
+    win.__animbenchError = null;
+    this.animbenchActive = true;
+    this.setGraphicsMode('pc');
+    this.started = true;
+    this.paused = false;
+
+    await this.prepareAndVerifyMission(() => this.returnToMeridianIsle(true));
+    this.hud.setLetterbox(false);
+    this.hud.setCinematicSub('', '');
+    this.hyperspace?.cancel();
+
+    // Hide sandbox enemies so bench actors have clean unobstructed sightlines
+    for (const e of this.enemies.ground) (e as { setEnabled?: (v: boolean) => void }).setEnabled?.(false);
+    for (const f of this.enemies.fighters) {
+      f.enabled = false;
+      f.group.visible = false;
+    }
+
+    // Build flat sunlit sandstone bench stage well above terrain clutter (y = 260)
+    // so ground shadow contact and full silhouettes are crystal clear at all angles.
+    const stageY = 260;
+    const stageGrp = new THREE.Group();
+    const floorMat = new THREE.MeshStandardMaterial({ color: 0xb6a488, roughness: 0.9, metalness: 0.04 });
+    const floor = new THREE.Mesh(new THREE.CylinderGeometry(18, 18, 0.4, 48), floorMat);
+    floor.position.set(0, stageY - 0.2, 0);
+    floor.receiveShadow = true;
+    stageGrp.add(floor);
+    // Subtle concentric meter rings + hairline axis lines for visual stride/foot-slide measurement
+    const ringMat = new THREE.MeshBasicMaterial({ color: 0x6e5f4a, transparent: true, opacity: 0.42 });
+    for (const r of [1, 2, 3, 4, 6]) {
+      const ring = new THREE.Mesh(new THREE.RingGeometry(r - 0.022, r + 0.022, 64).rotateX(-Math.PI * 0.5), ringMat);
+      ring.position.set(0, stageY + 0.004, 0);
+      stageGrp.add(ring);
+    }
+    const lineMat = new THREE.MeshBasicMaterial({ color: 0x4f4332, transparent: true, opacity: 0.5 });
+    const lineZ = new THREE.Mesh(new THREE.PlaneGeometry(0.03, 14).rotateX(-Math.PI * 0.5), lineMat);
+    lineZ.position.set(0, stageY + 0.005, 0);
+    const lineX = new THREE.Mesh(new THREE.PlaneGeometry(14, 0.03).rotateX(-Math.PI * 0.5), lineMat);
+    lineX.position.set(0, stageY + 0.005, 0);
+    stageGrp.add(lineZ, lineX);
+    this.scene.add(stageGrp);
+
+    // Warm golden Fort-Imai-inspired daylight key angle (cast shadows clearly across stone floor)
+    const sun = this.world?.sun;
+    if (sun) {
+      sun.position.set(16, stageY + 18, 14);
+      sun.target.position.set(0, stageY, 0);
+      sun.target.updateMatrixWorld();
+      sun.intensity = 3.1;
+      sun.color.setHex(0xffe6c0);
+    }
+    if (this.scene.fog && 'density' in this.scene.fog) {
+      (this.scene.fog as THREE.FogExp2).density = 0.0005;
+    }
+
+    // Override physics ground query for deterministic flat bench contact
+    const origGround = this.phys.ground.bind(this.phys);
+    const origFloorAt = this.phys.floorAt.bind(this.phys);
+    const origPushOut = this.phys.pushOut.bind(this.phys);
+    this.phys.ground = (x: number, z: number, fromY: number, out?: { h: number; normal: THREE.Vector3; structure: boolean }) => {
+      if (Math.hypot(x, z) < 24) {
+        const res = out ?? { h: stageY, normal: new THREE.Vector3(0, 1, 0), structure: false };
+        res.h = stageY;
+        res.normal.set(0, 1, 0);
+        res.structure = false;
+        return res;
+      }
+      return origGround(x, z, fromY, out);
+    };
+    this.phys.floorAt = (x: number, z: number, fromY: number) => (Math.hypot(x, z) < 24 ? stageY : origFloorAt(x, z, fromY));
+    this.phys.pushOut = (pos: THREE.Vector3, r: number, h: number, step = 0.55, outNorm?: THREE.Vector3) => {
+      if (Math.hypot(pos.x, pos.z) < 24) return false;
+      return origPushOut(pos, r, h, step, outNorm);
+    };
+
+    // Load Mace Windu skin + campaign enemy skins
+    const maceSrc = await loadMaceWinduSource(false);
+    const maceSkin = maceSrc ? new MaceWinduSkin(maceSrc, false) : null;
+    if (maceSkin) {
+      this.player.avatar.setMaceWinduSkin(maceSkin, false);
+    }
+    const pAny = this.player as unknown as Record<string, unknown>;
+    const p = this.player;
+    p.dead = false;
+    p.mode = 'foot';
+    p.pos.set(0, stageY, 0);
+    p.vel.set(0, 0, 0);
+    p.yaw = 0;
+    p.grounded = true;
+    p.swimming = false;
+    p.avatar.setSaberOn(true);
+    (p.avatar.saber as unknown as { ext: number }).ext = 1;
+    p.avatar.root.visible = true;
+
+    const duelist = new Duelist(this, new THREE.Vector3(0, stageY, 0), { noRespawn: true, maxHp: 500, maxGuard: 200 });
+    duelist.setEnabled(false);
+    duelist.avatar.root.visible = false;
+
+    const cloneTrooper = new Droid(this, [new THREE.Vector3(0, stageY, 0), new THREE.Vector3(0, stageY, 4)], true, 'clone_p2');
+    cloneTrooper.setEnabled(false);
+    cloneTrooper.avatar.root.visible = false;
+    cloneTrooper.rifle.visible = false;
+    await (cloneTrooper as unknown as { cloneSkinPromise?: Promise<void> }).cloneSkinPromise;
+
+    const inquisitor = new InquisitorSkin(false);
+    inquisitor.group.visible = false;
+    this.scene.add(inquisitor.group);
+    await inquisitor.readyPromise;
+
+    const b1 = new DroidEnemySkin('b1', false, false);
+    b1.group.visible = false;
+    this.scene.add(b1.group);
+    await b1.ready;
+
+    const cloneP1 = new CloneP1AotcSkin(false);
+    cloneP1.group.visible = false;
+    this.scene.add(cloneP1.group);
+    await cloneP1.ready;
+
+    const benchState = {
+      subject: 'mace' as 'mace' | 'duelist' | 'clone' | 'inquisitor' | 'b1' | 'autorig_clone',
+      maceMode: 'idle',
+      duelistMode: 'idle',
+      trooperMode: 'idle',
+      rigMode: 'idle' as CharPoseState | 'stagger' | 'sprint',
+      simTime: 0,
+      camOff: new THREE.Vector3(1.95, 1.38, 2.65),
+      camLookY: 0.96,
+      camFollow: true,
+    };
+
+    const hideAll = () => {
+      p.avatar.setVisible(false);
+      p.avatar.saber.trail.visible = false;
+      duelist.avatar.setVisible(false);
+      duelist.avatar.saber.trail.visible = false;
+      cloneTrooper.avatar.setVisible(false);
+      cloneTrooper.rifle.visible = false;
+      inquisitor.group.visible = false;
+      b1.group.visible = false;
+      cloneP1.group.visible = false;
+      // Clear transient glint/ring sprites so prior combat poses never bleed white orbs onto later frames
+      pAny.glintFlashT = 0;
+      pAny.dodgeRingT = 0;
+      pAny.smoothBodyY = 0;
+      pAny.smoothBodyRx = 0;
+      pAny.smoothBodyRy = 0;
+      pAny.smoothBodyRz = 0;
+      this.fx.clearTransient();
+      for (const k of ['glintFlashSpr', 'dodgeRingMesh', 'blueGlintPrewarm', 'redGlintPrewarm']) {
+        const obj = pAny[k] as THREE.Object3D | undefined;
+        if (obj) obj.visible = false;
+      }
+      const dAny = duelist as unknown as Record<string, unknown>;
+      for (const k of ['blueGlintSpr', 'redGlintSpr']) {
+        const obj = dAny[k] as THREE.Object3D | undefined;
+        if (obj) obj.visible = false;
+      }
+      this.fx.clearTransient();
+    };
+
+    const resetMace = () => {
+      p.pos.set(0, stageY, 0);
+      p.vel.set(0, 0, 0);
+      p.yaw = 0;
+      p.grounded = true;
+      p.swimming = false;
+      p.swing = null;
+      p.blockHeld = false;
+      pAny.evadeT = 0;
+      pAny.rollT = 0;
+      pAny.autoBlock = 0;
+      pAny.blockBlend = 0;
+      pAny.sprintHeld = false;
+      pAny.sprintPoseBlend = 0;
+      pAny.jogArmedBlend = 0;
+      pAny.parryDeflectT = 0;
+      pAny.blockImpactT = 0;
+      pAny.glintFlashT = 0;
+      pAny.dodgeRingT = 0;
+      pAny.smoothBodyY = 0;
+      pAny.smoothBodyRx = 0;
+      pAny.smoothBodyRy = 0;
+      pAny.smoothBodyRz = 0;
+      this.fx.clearTransient();
+      for (const k of ['glintFlashSpr', 'dodgeRingMesh', 'blueGlintPrewarm', 'redGlintPrewarm']) {
+        const obj = pAny[k] as THREE.Object3D | undefined;
+        if (obj) obj.visible = false;
+      }
+      pAny.zanshinT = 0;
+      pAny.chain = 0;
+      pAny.stopPlantT = 0;
+      pAny.turnBank = 0;
+      pAny.hasSmoothSaber = false;
+      pAny.landCompress = 0;
+      p.avatar.saber.on = true;
+      (p.avatar.saber as unknown as { ext: number }).ext = 1;
+      p.avatar.setMaceWinduMissingArm(false);
+      if (maceSkin) maceSkin.setProstheticDroidArm(false);
+      p.setStance(0);
+    };
+
+    const startMaceSwing = (kind: string, stanceId = 0, stepIdx = 0) => {
+      p.setStance(stanceId);
+      pAny.chain = stepIdx;
+      if (kind === 'heavenly') {
+        p.resolve = 3;
+        (p as unknown as { triggerHeavenlyStrike: () => void }).triggerHeavenlyStrike();
+      } else {
+        (p as unknown as { startSwing: (k: string) => void }).startSwing(kind);
+      }
+      pAny.arkhamDashT = 0;
+    };
+
+    const setSubjectVisible = (subj: typeof benchState.subject) => {
+      hideAll();
+      benchState.subject = subj;
+      if (subj === 'mace') p.avatar.setVisible(true);
+      else if (subj === 'duelist') duelist.avatar.setVisible(true);
+      else if (subj === 'clone') {
+        cloneTrooper.avatar.setVisible(true);
+        cloneTrooper.rifle.visible = true;
+      } else if (subj === 'inquisitor') inquisitor.group.visible = true;
+      else if (subj === 'b1') b1.group.visible = true;
+      else if (subj === 'autorig_clone') cloneP1.group.visible = true;
+    };
+
+    const stepMace = (dt: number) => {
+      const m = benchState.maceMode;
+      if (m === 'walk') {
+        p.vel.set(0, 0, 2.2);
+      } else if (m === 'jog') {
+        p.vel.set(0, 0, 4.4);
+      } else if (m === 'sprint') {
+        pAny.sprintHeld = true;
+        p.vel.set(0, 0, 7.6);
+      } else if (m === 'turn') {
+        pAny.sprintHeld = true;
+        p.yaw += dt * 3.8;
+        p.vel.set(Math.sin(p.yaw) * 6.4, 0, Math.cos(p.yaw) * 6.4);
+      } else if (m === 'stop') {
+        p.vel.set(0, 0, 0);
+      } else if (m.startsWith('evade_')) {
+        if ((pAny.evadeT as number) > 0) {
+          pAny.evadeT = Math.max(0, (pAny.evadeT as number) - dt);
+          const d = pAny.evadeDir as THREE.Vector3;
+          const spd = 8.4 * (0.45 + 0.55 * ((pAny.evadeT as number) / 0.34));
+          p.vel.set(d.x * spd, 0, d.z * spd);
+        } else {
+          p.vel.set(0, 0, 0);
+        }
+      } else if (m === 'roll') {
+        if ((pAny.rollT as number) > 0) {
+          pAny.rollT = Math.max(0, (pAny.rollT as number) - dt);
+          const d = pAny.rollDir as THREE.Vector3;
+          const spd = 6.8 * (0.5 + 0.5 * ((pAny.rollT as number) / 0.56));
+          p.vel.set(d.x * spd, 0, d.z * spd);
+        } else {
+          p.vel.set(0, 0, 0);
+        }
+      }
+      if (p.swing) {
+        p.swing.t += dt;
+        if (p.swing.t >= p.swing.dur) {
+          p.swing = null;
+        }
+      }
+      if (m === 'parry_deflect') {
+        pAny.parryDeflectT = Math.max(0, ((pAny.parryDeflectT as number) || 0) - dt);
+      }
+      if (m === 'block_impact') {
+        pAny.blockImpactT = Math.max(0, ((pAny.blockImpactT as number) || 0) - dt);
+      }
+      if ((pAny.zanshinT as number) > 0) {
+        pAny.zanshinT = Math.max(0, (pAny.zanshinT as number) - dt);
+      }
+      p.footFrame(dt);
+    };
+
+    const stepDuelist = (dt: number) => {
+      const dAny = duelist as unknown as Record<string, unknown>;
+      duelist.pos.set(0, stageY, 0);
+      if (benchState.duelistMode === 'death_slash' || benchState.duelistMode === 'death_overhead') {
+        duelist.alive = false;
+        duelist.update(dt);
+        return;
+      }
+      duelist.alive = true;
+      dAny.aggro = true;
+      duelist.avatar.saber.on = true;
+      (duelist.avatar.saber as unknown as { ext: number }).ext = 1;
+      if (benchState.duelistMode === 'strafe') {
+        duelist.vel.set(1.85, 0, 0);
+        dAny.guardBrokenT = 0;
+      } else if (benchState.duelistMode === 'run') {
+        duelist.vel.set(0, 0, 4.3);
+        dAny.guardBrokenT = 0;
+      } else if (benchState.duelistMode === 'stagger') {
+        duelist.vel.set(0, 0, 0);
+        dAny.guardBrokenT = 2.0;
+        duelist.swing = null;
+      } else if (benchState.duelistMode === 'attack_light' || benchState.duelistMode === 'attack_heavy') {
+        dAny.guardBrokenT = 0;
+        duelist.vel.set(0, 0, 0);
+      } else {
+        dAny.guardBrokenT = 0;
+        duelist.vel.set(0, 0, 0);
+      }
+      dAny.attackCD = 999;
+      dAny.stanceT = 999;
+      // Keep enemy locked in place at stage center while posing/swinging
+      const savedPos = duelist.pos.clone();
+      const origPlayerPos = p.pos.clone();
+      p.pos.set(0, stageY, 2.8);
+      duelist.update(dt);
+      duelist.pos.copy(savedPos);
+      duelist.avatar.root.position.copy(savedPos);
+      p.pos.copy(origPlayerPos);
+    };
+
+    const stepTrooper = (dt: number) => {
+      const cAny = cloneTrooper as unknown as Record<string, unknown>;
+      cloneTrooper.pos.set(0, stageY, 0);
+      if (benchState.trooperMode === 'death') {
+        cloneTrooper.alive = false;
+        cloneTrooper.update(dt);
+        return;
+      }
+      cloneTrooper.alive = true;
+      cloneTrooper.enabled = true;
+      const origPlayerPos = p.pos.clone();
+      if (benchState.trooperMode === 'walk') {
+        cloneTrooper.vel.set(0, 0, 2.0);
+        cAny.crouching = false;
+        p.pos.set(0, stageY, 60);
+      } else if (benchState.trooperMode === 'sprint') {
+        cloneTrooper.vel.set(0, 0, 5.2);
+        cAny.crouching = false;
+        p.pos.set(0, stageY, 60);
+      } else if (benchState.trooperMode === 'aim_shoot') {
+        cloneTrooper.vel.set(0, 0, 0);
+        cAny.crouching = false;
+        p.pos.set(0, stageY, 12);
+        cAny.shootRecoil = 0.85;
+      } else if (benchState.trooperMode === 'crouch') {
+        cloneTrooper.vel.set(0, 0, 0);
+        cAny.crouching = true;
+        cAny.crouchBlend = 1;
+        p.pos.set(0, stageY, 12);
+      } else if (benchState.trooperMode === 'hit') {
+        cloneTrooper.vel.set(0, 0, 0);
+        cAny.crouching = false;
+        p.pos.set(0, stageY, 12);
+      } else {
+        cloneTrooper.vel.set(0, 0, 0);
+        cAny.crouching = false;
+        p.pos.set(0, stageY, 60);
+      }
+      cAny.fireCD = 999;
+      cAny.coverSearchCD = 999;
+      const savedPos = cloneTrooper.pos.clone();
+      const savedVel = cloneTrooper.vel.clone();
+      cloneTrooper.update(dt);
+      cloneTrooper.pos.copy(savedPos);
+      cloneTrooper.vel.copy(savedVel);
+      cloneTrooper.avatar.root.position.copy(savedPos);
+      p.pos.copy(origPlayerPos);
+    };
+
+    const api = {
+      stageY,
+      setCamera: (ox: number, oy: number, oz: number, lookY = 1.0, fov = 42) => {
+        benchState.camOff.set(ox, oy, oz);
+        benchState.camLookY = lookY;
+        if (Math.abs(this.camera.fov - fov) > 0.05) {
+          this.camera.fov = fov;
+          this.camera.updateProjectionMatrix();
+        }
+      },
+      setMaceState: (mode: string, opts?: { stance?: number; step?: number; missingArm?: boolean; prostheticArm?: boolean }) => {
+        setSubjectVisible('mace');
+        resetMace();
+        benchState.maceMode = mode;
+        if (opts?.stance !== undefined) p.setStance(opts.stance);
+        if (opts?.missingArm !== undefined) p.avatar.setMaceWinduMissingArm(opts.missingArm);
+        if (opts?.prostheticArm !== undefined && maceSkin) maceSkin.setProstheticDroidArm(opts.prostheticArm);
+        if (mode === 'stop') {
+          pAny.stopPlantT = 0.85;
+        } else if (mode === 'block') {
+          p.blockHeld = true;
+          pAny.blockBlend = 1;
+        } else if (mode === 'block_impact') {
+          p.blockHeld = true;
+          pAny.blockBlend = 1;
+          pAny.blockImpactT = 0.2;
+        } else if (mode === 'parry_deflect') {
+          pAny.autoBlock = 1;
+          pAny.blockBlend = 1;
+          pAny.parryDeflectT = 0.30;
+          pAny.parryDeflectDir = 1;
+        } else if (mode === 'light_swing') {
+          startMaceSwing('normal', opts?.stance ?? 0, opts?.step ?? 0);
+        } else if (mode === 'heavy_swing') {
+          startMaceSwing('heavy', opts?.stance ?? 3, opts?.step ?? 0);
+        } else if (mode === 'staff_swing') {
+          startMaceSwing('normal', 2, opts?.step ?? 0);
+        } else if (mode === 'heavenly') {
+          startMaceSwing('heavenly', 0, 0);
+        } else if (mode === 'riposte') {
+          startMaceSwing('riposte', 0, 0);
+        } else if (mode === 'dodge_counter') {
+          startMaceSwing('dodge_counter', 0, 0);
+        } else if (mode === 'zanshin') {
+          pAny.zanshinT = 1.15;
+        } else if (mode === 'evade_left') {
+          pAny.evadeT = 0.34;
+          (pAny.evadeDir as THREE.Vector3).set(1, 0, 0);
+        } else if (mode === 'evade_right') {
+          pAny.evadeT = 0.34;
+          (pAny.evadeDir as THREE.Vector3).set(-1, 0, 0);
+        } else if (mode === 'evade_back') {
+          pAny.evadeT = 0.34;
+          (pAny.evadeDir as THREE.Vector3).set(0, 0, -1);
+        } else if (mode === 'roll') {
+          pAny.rollT = 0.56;
+          (pAny.rollDir as THREE.Vector3).set(0, 0, 1);
+          p.avatar.oneShot('Roll', { timeScale: 1.45 });
+        }
+        // Prime one frame cleanly so avatar mixer updates immediately
+        if (mode === 'walk' || mode === 'jog' || mode === 'sprint') {
+          p.vel.set(0, 0, mode === 'walk' ? 2.2 : mode === 'jog' ? 4.4 : 7.6);
+          if (mode === 'sprint') pAny.sprintHeld = true;
+        }
+        stepMace(0.016);
+      },
+      setDuelistState: (mode: string) => {
+        setSubjectVisible('duelist');
+        const dAny = duelist as unknown as Record<string, unknown>;
+        duelist.setEnabled(true);
+        duelist.alive = true;
+        duelist.pos.set(0, stageY, 0);
+        duelist.yaw = 0;
+        duelist.vel.set(0, 0, 0);
+        duelist.swing = null;
+        dAny.dyingT = 0;
+        dAny.ragdoll = null;
+        dAny.hitReactT = 0;
+        dAny.guardBrokenT = 0;
+        duelist.avatar.body.position.set(0, 0, 0);
+        duelist.avatar.body.rotation.set(0, 0, 0);
+        duelist.avatar.saber.on = true;
+        (duelist.avatar.saber as unknown as { ext: number }).ext = 1;
+        benchState.duelistMode = mode;
+        if (mode === 'attack_light' || mode === 'attack_heavy') {
+          const isHeavy = mode === 'attack_heavy';
+          duelist.swing = {
+            u: new THREE.Vector3(isHeavy ? 0.22 : 0.86, isHeavy ? -0.97 : -0.50, 0).normalize(),
+            t: 0,
+            dur: isHeavy ? 1.15 : 0.82,
+            dmg: 25,
+            staggerDmg: 16,
+            stanceId: isHeavy ? 3 : 0,
+            kind: isHeavy ? 'heavy' : 'normal',
+            arc: isHeavy ? 'overhead' : 'slash',
+            weight: isHeavy ? 'heavy' : 'light',
+            unblockable: isHeavy,
+            hit: new Set(),
+            chain: 0,
+            name: 'bench_duel',
+            lungeDone: false,
+            whooshed: false,
+            bodyDip: isHeavy ? 0.22 : 0.16,
+            bodyLeanX: isHeavy ? 0.06 : 0.12,
+            bodyLeanZ: isHeavy ? 0.32 : 0.24,
+            lungeStride: isHeavy ? 0.92 : 0.72,
+          };
+        } else if (mode === 'hit_left') {
+          duelist.damage(1, new THREE.Vector3(1.5, stageY, 1.5), {
+            hitZone: 'torso',
+            arc: 'slash',
+            heavy: true,
+            forceMag: 1.2,
+            sweepDir: new THREE.Vector3(-1, 0, -0.2).normalize(),
+            impactPos: new THREE.Vector3(0, stageY + 1.15, 0),
+          });
+        } else if (mode === 'hit_overhead') {
+          duelist.damage(1, new THREE.Vector3(0, stageY, 1.8), {
+            hitZone: 'head',
+            arc: 'overhead',
+            heavy: true,
+            forceMag: 1.2,
+            sweepDir: new THREE.Vector3(0.2, -0.95, -0.25).normalize(),
+            impactPos: new THREE.Vector3(0, stageY + 1.55, 0),
+          });
+        } else if (mode === 'death_slash') {
+          duelist.damage(999, new THREE.Vector3(1.5, stageY, 1.8), {
+            hitZone: 'torso',
+            arc: 'slash',
+            heavy: true,
+            forceMag: 1.15,
+            sweepDir: new THREE.Vector3(-0.92, -0.1, -0.35).normalize(),
+            impactPos: new THREE.Vector3(0, stageY + 1.15, 0),
+          });
+        } else if (mode === 'death_overhead') {
+          duelist.damage(999, new THREE.Vector3(0, stageY, 1.8), {
+            hitZone: 'head',
+            arc: 'overhead',
+            heavy: true,
+            forceMag: 1.25,
+            sweepDir: new THREE.Vector3(0.15, -0.96, -0.2).normalize(),
+            impactPos: new THREE.Vector3(0, stageY + 1.55, 0),
+          });
+        }
+        stepDuelist(0.016);
+      },
+      setTrooperState: (mode: string) => {
+        setSubjectVisible('clone');
+        const cAny = cloneTrooper as unknown as Record<string, unknown>;
+        cloneTrooper.setEnabled(true);
+        cloneTrooper.alive = true;
+        cloneTrooper.pos.set(0, stageY, 0);
+        cloneTrooper.yaw = 0;
+        cloneTrooper.vel.set(0, 0, 0);
+        cAny.dyingT = 0;
+        cAny.ragdoll = null;
+        cAny.hitReactT = 0;
+        cAny.crouching = false;
+        cAny.crouchBlend = 0;
+        cloneTrooper.avatar.body.position.set(0, 0, 0);
+        cloneTrooper.avatar.body.rotation.set(0, 0, 0);
+        benchState.trooperMode = mode;
+        if (mode === 'hit') {
+          cloneTrooper.damage(1, new THREE.Vector3(1.4, stageY, 1.6), {
+            hitZone: 'torso',
+            arc: 'slash',
+            heavy: true,
+            forceMag: 1.15,
+            sweepDir: new THREE.Vector3(-0.9, 0.1, -0.4).normalize(),
+            impactPos: new THREE.Vector3(0, stageY + 1.15, 0),
+          });
+        } else if (mode === 'death') {
+          cloneTrooper.damage(999, new THREE.Vector3(1.4, stageY, 1.6), {
+            hitZone: 'torso',
+            arc: 'slash',
+            heavy: true,
+            forceMag: 1.15,
+            sweepDir: new THREE.Vector3(-0.92, -0.1, -0.35).normalize(),
+            impactPos: new THREE.Vector3(0, stageY + 1.15, 0),
+          });
+        }
+        stepTrooper(0.016);
+      },
+      setCampaignRigState: (which: 'inquisitor' | 'b1' | 'autorig_clone', mode: CharPoseState | 'stagger' | 'sprint') => {
+        setSubjectVisible(which);
+        benchState.rigMode = mode;
+        const pos = new THREE.Vector3(0, stageY, 0);
+        if (which === 'inquisitor') {
+          inquisitor.group.position.copy(pos);
+          if (mode === 'hit') inquisitor.triggerDirectionalHit(-0.9, 0, -0.35, 'slash');
+          if (mode === 'dead') inquisitor.triggerDirectionalDeath(-0.9, -0.1, -0.35, 'slash');
+          inquisitor.syncPose(benchState.simTime, mode === 'sprint' || mode === 'stagger' ? 'idle' : mode, 0.016);
+        } else if (which === 'b1') {
+          b1.group.position.copy(pos);
+          if (mode === 'hit') b1.triggerDirectionalHit(-0.9, 0, -0.35, 'slash');
+          if (mode === 'dead') b1.triggerDirectionalDeath(-0.9, -0.1, -0.35, 'slash');
+          b1.syncPose(benchState.simTime, mode === 'sprint' || mode === 'stagger' ? 'walk' : mode, 0.016);
+        } else if (which === 'autorig_clone') {
+          cloneP1.group.position.copy(pos);
+          cloneP1.syncPose(benchState.simTime, mode === 'sprint' || mode === 'stagger' ? 'walk' : mode, 0.016);
+        }
+      },
+      step: (dt: number, frames = 1) => {
+        const subDt = Math.max(0.001, dt);
+        for (let i = 0; i < frames; i++) {
+          benchState.simTime += subDt;
+          this.time = benchState.simTime;
+          this.fx.update(subDt);
+          if (benchState.subject === 'mace') stepMace(subDt);
+          else if (benchState.subject === 'duelist') stepDuelist(subDt);
+          else if (benchState.subject === 'clone') stepTrooper(subDt);
+          else if (benchState.subject === 'inquisitor') {
+            const st = benchState.rigMode;
+            inquisitor.syncPose(benchState.simTime, st === 'sprint' || st === 'stagger' ? 'idle' : st, subDt, {
+              moveSpeed01: st === 'sprint' ? 1 : st === 'walk' ? 0.65 : 0,
+            });
+          } else if (benchState.subject === 'b1') {
+            const st = benchState.rigMode;
+            b1.syncPose(benchState.simTime, st === 'sprint' || st === 'stagger' ? 'walk' : st, subDt, {
+              moveSpeed01: st === 'sprint' ? 1 : 0.72,
+            });
+          } else if (benchState.subject === 'autorig_clone') {
+            const st = benchState.rigMode;
+            cloneP1.syncPose(benchState.simTime, st === 'sprint' || st === 'stagger' ? 'walk' : st, subDt, {
+              moveSpeed01: st === 'sprint' ? 1 : 0.72,
+            });
+          }
+        }
+        // Track subject smoothly at exact bench offset
+        const target = new THREE.Vector3(0, stageY + benchState.camLookY, 0);
+        this.camera.position.set(benchState.camOff.x, stageY + benchState.camOff.y, benchState.camOff.z);
+        this.camera.lookAt(target);
+        if (this.renderer.shadowMap.enabled) this.renderer.shadowMap.needsUpdate = true;
+        this.cinematic.updateCameraAndSun(this.world?.sun);
+        this.syncSkyboxesToCamera(this.camera);
+        this.cinematic.render();
+      },
+    };
+
+    win.__animbench = api;
+    api.setMaceState('idle');
+    api.step(0.016, 4);
+    win.__animbenchReady = true;
   }
 
   private ensureShowcaseScene(): void {
@@ -3385,6 +4326,7 @@ export class Game {
       this.corellia?.isCutsceneActive() ||
       this.kile2?.isCutsceneActive() ||
       this.rogue?.isCutsceneActive() ||
+      this.scarifBattle?.isCutsceneActive() ||
       this.sullust?.inHangar ||
       this.sullust?.isLaunchingFromHangar ||
       this.jediStarfighter?.inHangar ||
@@ -3405,7 +4347,7 @@ export class Game {
         case 'ship': this.ship.pre(dt); break;
       }
       const stepDt = this.perfTier <= 1 ? 1 / 60 : FIXED;
-      const maxSteps = this.perfTier === 0 ? 1 : this.perfTier === 1 ? 2 : 5;
+      const maxSteps = this.perfTier <= 0 ? 2 : this.perfTier === 1 ? 2 : 5;
       // 15% substep hysteresis prevents 60 Hz 2-vs-3 substep frame-pacing oscillation
       const steps = Math.min(maxSteps, Math.max(1, Math.ceil(dt / (stepDt * 1.15))));
       const h = dt / steps;
@@ -3439,6 +4381,8 @@ export class Game {
       this.kile2.update(dt);
     } else if (this.rogue?.active) {
       this.rogue.update(dt);
+    } else if (this.scarifBattle?.active) {
+      this.scarifBattle.update(dt);
     } else if (this.jediStarfighter?.active) {
       this.jediStarfighter.update(dt);
     } else if (this.podrace?.active) {
@@ -3470,12 +4414,12 @@ export class Game {
     this.crashes.update(dt);
     this.hyperspace.update(dt);
     this.scorch.update(dt);
-    if (!this.order66.active && !this.campaign.active && !this.assault.active && !this.nonnah.active && !this.sullust.active && !this.corellia.active && !this.kile2.active && !this.rogue.active && !this.jediStarfighter.active && !this.republicCommando.active && !this.podrace.active) {
+    if (!this.order66.active && !this.campaign.active && !this.assault.active && !this.nonnah.active && !this.sullust.active && !this.corellia.active && !this.kile2.active && !this.rogue.active && !this.scarifBattle.active && !this.jediStarfighter.active && !this.republicCommando.active && !this.podrace.active) {
       this.collectShards();
       this.trackAreas();
     }
 
-    if (!this.order66.active && !this.campaign.active && !this.assault.active && !this.nonnah.active && !this.sullust.active && !this.corellia.active && !this.kile2.active && !this.rogue.active && !this.jediStarfighter.active && !this.republicCommando.active && !this.podrace.active && p.mode === 'foot' && !p.dead) {
+    if (!this.order66.active && !this.campaign.active && !this.assault.active && !this.nonnah.active && !this.sullust.active && !this.corellia.active && !this.kile2.active && !this.rogue.active && !this.scarifBattle.active && !this.jediStarfighter.active && !this.republicCommando.active && !this.podrace.active && p.mode === 'foot' && !p.dead) {
       if (Math.hypot(p.pos.x - TEMPLE.x, p.pos.z - TEMPLE.z) < 160) p.respawnPoint.set(TEMPLE.x, 0, TEMPLE.z + 70);
       else if (Math.hypot(p.pos.x - SPAWNS.player.x, p.pos.z - SPAWNS.player.z) < 300) p.respawnPoint.set(SPAWNS.player.x, 0, SPAWNS.player.z);
     }
@@ -3560,8 +4504,9 @@ export class Game {
       this.audio.listener.copy(this.camera.position);
       this.hud.touchControls.update();
       this.hudFrameToggle = (this.hudFrameToggle + 1) & 1;
-      if (this.perfTier > 0 || this.hudFrameToggle === 0) {
-        this.hud.update(this.perfTier === 0 ? dt * 2 : dt);
+      const throttleHud = this.perfTier <= 0 && !this.smallScreen;
+      if (!throttleHud || this.hudFrameToggle === 0) {
+        this.hud.update(throttleHud ? dt * 2 : dt);
       }
       return;
     }
@@ -3649,6 +4594,7 @@ export class Game {
           this.corellia?.isCutsceneActive() ||
           this.kile2?.isCutsceneActive() ||
           this.rogue?.isCutsceneActive() ||
+          this.scarifBattle?.isCutsceneActive() ||
           this.campaign?.isCutsceneActive() ||
           this.sullust?.isLaunchingFromHangar ||
           this.jediStarfighter?.isLaunchingFromHangar
@@ -3716,13 +4662,14 @@ export class Game {
     const avatarVisible = p.mode === 'foot' || p.mode === 'skate' || p.mode === 'hover';
     if (avatarVisible) {
       this.clothFrameToggle = (this.clothFrameToggle + 1) & 1;
-      if (this.perfTier > 0 || this.clothFrameToggle === 0) {
-        const clothDt = this.perfTier === 0 ? dt * 2 : dt;
+      const throttleCloth = this.perfTier <= 0 && !this.smallScreen;
+      if (!throttleCloth || this.clothFrameToggle === 0) {
+        const clothDt = throttleCloth ? dt * 2 : dt;
         av.updateJeans(clothDt);
         av.updateGear(clothDt);
       }
     }
-    const inDedicatedMode = !!(this.assault?.active || this.campaign?.active || this.nonnah?.active || this.sullust?.active || this.corellia?.active || this.kile2?.active || this.rogue?.active || this.jediStarfighter?.active || this.podrace?.active);
+    const inDedicatedMode = !!(this.assault?.active || this.campaign?.active || this.nonnah?.active || this.sullust?.active || this.corellia?.active || this.kile2?.active || this.rogue?.active || this.scarifBattle?.active || this.jediStarfighter?.active || this.podrace?.active);
     if (!inDedicatedMode && !this.order66?.active) {
       this.world.updateFX(this.time, dt);
     }
@@ -3755,7 +4702,7 @@ export class Game {
     this.audio.grind(p.mode === 'skate' && !!this.skate.grind && dt > 0);
     const hv = p.mode === 'hover' ? this.activeHover : null;
     const jetOn = (p.mode === 'ship' && this.ship.state === 'flying') || !!hv;
-    (this.audio.shipEngine as (on: boolean, spd: number, boost: boolean, variant?: string) => void)(
+    this.audio?.shipEngine(
       jetOn && dt > 0,
       hv ? hv.speed * 1.8 : this.ship.speed,
       hv ? hv.boosting : this.ship.boosting,
@@ -3767,8 +4714,9 @@ export class Game {
       this.audio.powerslide(0);
     }
     this.hudFrameToggle = (this.hudFrameToggle + 1) & 1;
-    if (this.perfTier > 0 || this.hudFrameToggle === 0) {
-      this.hud.update(this.perfTier === 0 ? dt * 2 : dt);
+    const throttleHud = this.perfTier <= 0 && !this.smallScreen;
+    if (!throttleHud || this.hudFrameToggle === 0) {
+      this.hud.update(throttleHud ? dt * 2 : dt);
     }
   }
 

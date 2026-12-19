@@ -80,10 +80,12 @@ export class FX {
     g.setAttribute('color', new THREE.BufferAttribute(this.col, 3));
     const sprite = (() => {
       const c = document.createElement('canvas'); c.width = c.height = 32;
-      const x = c.getContext('2d')!;
-      const gr = x.createRadialGradient(16, 16, 0, 16, 16, 16);
-      gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.4, 'rgba(255,255,255,0.6)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
-      x.fillStyle = gr; x.fillRect(0, 0, 32, 32);
+      const x = c.getContext('2d');
+      if (x) {
+        const gr = x.createRadialGradient(16, 16, 0, 16, 16, 16);
+        gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.4, 'rgba(255,255,255,0.6)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+        x.fillStyle = gr; x.fillRect(0, 0, 32, 32);
+      }
       return new THREE.CanvasTexture(c);
     })();
     const m = new THREE.PointsMaterial({ size: 0.35, map: sprite, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true });
@@ -95,13 +97,15 @@ export class FX {
     // Soft billowy normal-blended smoke puff texture (reads clearly against both bright Hoth snow and dark space!)
     this.smokeTex = (() => {
       const c = document.createElement('canvas'); c.width = c.height = 64;
-      const x = c.getContext('2d')!;
-      const gr = x.createRadialGradient(32, 32, 4, 32, 32, 31);
-      gr.addColorStop(0, 'rgba(255,255,255,0.92)');
-      gr.addColorStop(0.45, 'rgba(235,238,242,0.58)');
-      gr.addColorStop(0.78, 'rgba(210,214,220,0.18)');
-      gr.addColorStop(1, 'rgba(200,204,210,0)');
-      x.fillStyle = gr; x.fillRect(0, 0, 64, 64);
+      const x = c.getContext('2d');
+      if (x) {
+        const gr = x.createRadialGradient(32, 32, 4, 32, 32, 31);
+        gr.addColorStop(0, 'rgba(255,255,255,0.92)');
+        gr.addColorStop(0.45, 'rgba(235,238,242,0.58)');
+        gr.addColorStop(0.78, 'rgba(210,214,220,0.18)');
+        gr.addColorStop(1, 'rgba(200,204,210,0)');
+        x.fillStyle = gr; x.fillRect(0, 0, 64, 64);
+      }
       return new THREE.CanvasTexture(c);
     })();
 
@@ -396,9 +400,47 @@ export class FX {
       m = new THREE.Mesh(this.flashGeo, new THREE.MeshBasicMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
       this.scene.add(m);
     }
-    (m.material as THREE.MeshBasicMaterial).color.set(color);
+    const mat = m.material as THREE.MeshBasicMaterial;
+    mat.color.set(color);
+    mat.opacity = 0.85;
+    m.scale.setScalar(size * 0.4);
     m.position.copy(p); m.visible = true;
     this.flashes.push({ m, t: 0, dur, size });
+  }
+
+  /** Immediately clear all transient flashes, sparks, flipbooks, and smoke puffs. */
+  clearTransient(): void {
+    for (let k = this.flashes.length - 1; k >= 0; k--) {
+      const f = this.flashes[k];
+      f.m.visible = false;
+      this.flashPool.push(f.m);
+    }
+    this.flashes.length = 0;
+    if (this.activeSparks > 0) {
+      for (let i = 0; i < this.max; i++) {
+        this.life[i] = 0;
+        this.pos[i * 3 + 1] = -9999;
+      }
+      this.activeSparks = 0;
+      const g = this.points.geometry;
+      (g.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+    }
+    for (let k = 0; k < this.flipbookPool.length; k++) {
+      const fb = this.flipbookPool[k];
+      fb.active = false;
+      fb.mesh.visible = false;
+    }
+    if (this.activeSmokeCount > 0 || this.smokeMesh.visible) {
+      for (let i = 0; i < this.maxSmoke; i++) {
+        this.smokePool[i].age = 999;
+        this.smokeOffsetSize[i * 4 + 3] = 0;
+        this.smokeColorAlpha[i * 4 + 3] = 0;
+      }
+      this.activeSmokeCount = 0;
+      this.smokeOffsetAttr.needsUpdate = true;
+      this.smokeColorAttr.needsUpdate = true;
+      this.smokeMesh.visible = false;
+    }
   }
 
   explosion(p: THREE.Vector3, scale = 1) {

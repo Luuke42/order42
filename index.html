@@ -122,6 +122,51 @@
         object-position: center;
         background: #050a14;
       }
+      #saPlanetPip {
+        display: none;
+        position: absolute;
+        top: 12px;
+        right: 12px;
+        width: 64px;
+        height: 64px;
+        border-radius: 50%;
+        object-fit: cover;
+        border: 1.5px solid rgba(120, 224, 255, 0.58);
+        box-shadow: 0 4px 18px rgba(0, 0, 0, 0.72);
+        z-index: 3;
+        pointer-events: none;
+        background: #050a14;
+      }
+      @media (max-width: 720px) {
+        #saPlanetPip { width: 48px; height: 48px; top: 8px; right: 8px; }
+      }
+      body.envshot-mode #game {
+        visibility: visible !important;
+        opacity: 1 !important;
+        position: fixed;
+        inset: 0;
+        z-index: 100;
+      }
+      body.envshot-mode #menuOverlay,
+      body.envshot-mode #hud,
+      body.envshot-mode #loadingScreen,
+      body.envshot-mode #cutsceneBanner,
+      body.envshot-mode #hangarOverlay,
+      body.envshot-mode #briefingOverlay,
+      body.envshot-mode #missionComplete,
+      body.envshot-mode #assaultShipPicker,
+      body.envshot-mode #assaultResult,
+      body.envshot-mode #showcase3dOverlay,
+      body.envshot-mode #dialogueOverlay,
+      body.envshot-mode #workbenchOverlay,
+      body.envshot-mode #rcBootOverlay,
+      body.envshot-mode #gpuInfoBadge,
+      body.envshot-mode #versionBadge,
+      body.envshot-mode .overlay {
+        display: none !important;
+        opacity: 0 !important;
+        visibility: hidden !important;
+      }
       #saStageEmblem {
         display: none;
         position: relative;
@@ -1947,6 +1992,19 @@
         text-transform: uppercase;
         color: #8ad8ff;
         white-space: nowrap;
+      }
+      #cutsceneBanner.commsOnly .csBarTop {
+        display: none;
+      }
+      #cutsceneBanner.commsOnly .csBarBottom {
+        margin-top: auto;
+        min-height: 0;
+        padding: 10px clamp(16px, 4vw, 42px) max(12px, env(safe-area-inset-bottom));
+        background: linear-gradient(180deg, rgba(2, 6, 14, 0.0), rgba(2, 6, 14, 0.72) 55%, rgba(2, 6, 14, 0.86));
+        border-top: none;
+      }
+      #cutsceneBanner.commsOnly .csHint {
+        display: none;
       }
 
       /* Rogue Squadron Post-Mission Medal Showcase */
@@ -3786,13 +3844,87 @@
         overflow: hidden;
       }
       .wbPanelHead {
-        padding: 11px 14px;
+        padding: 10px 14px 8px;
         border-bottom: 1px solid rgba(255, 255, 255, 0.10);
         font-size: 11px;
         font-weight: 800;
         letter-spacing: 0.16em;
         text-transform: uppercase;
         color: #9be8ff;
+      }
+      .wbTabs {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+        background: rgba(6, 10, 18, 0.92);
+      }
+      .wbTab {
+        padding: 7px 4px;
+        border: none;
+        border-bottom: 2px solid transparent;
+        background: transparent;
+        color: rgba(200, 224, 248, 0.68);
+        font-family: inherit;
+        font-size: 9.5px;
+        font-weight: 800;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        cursor: pointer;
+      }
+      .wbTab.active {
+        color: #ffffff;
+        border-bottom-color: #c870ff;
+        background: rgba(154, 72, 240, 0.16);
+      }
+      .wbGrid3 {
+        grid-template-columns: repeat(3, 1fr) !important;
+      }
+      #wbChamberBtn.lit {
+        background: rgba(42, 186, 255, 0.28);
+        border-color: #7ee8ff;
+        color: #ffffff;
+      }
+      #workbenchOverlay.wbMobileDock {
+        flex-direction: column;
+        justify-content: space-between;
+        padding: 10px 10px 8px;
+      }
+      #workbenchOverlay.wbMobileDock .wbLeftCol {
+        max-width: 100%;
+        gap: 6px;
+      }
+      #workbenchOverlay.wbMobileDock .wbHint,
+      #workbenchOverlay.wbMobileDock .wbCrystalLore {
+        display: none;
+      }
+      #workbenchOverlay.wbMobileDock .wbBottomCard {
+        padding: 6px 8px;
+        background: rgba(8, 12, 22, 0.68);
+      }
+      #workbenchOverlay.wbMobileDock .wbPanel {
+        width: 100%;
+        max-height: 31vh;
+        flex: 0 0 auto;
+        border-top: 2px solid #c870ff;
+      }
+      #workbenchOverlay.wbMobileDock .wbPanelHead {
+        display: none;
+      }
+      #workbenchOverlay.wbMobileDock .wbPanelBody {
+        padding: 7px 10px 9px;
+        gap: 7px;
+      }
+      #workbenchOverlay.wbMobileDock .wbGrid {
+        display: flex;
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        gap: 5px;
+        padding-bottom: 2px;
+      }
+      #workbenchOverlay.wbMobileDock .wbPill {
+        flex: 0 0 auto;
+        white-space: nowrap;
+        padding: 5px 9px;
       }
       .wbPanelBody {
         flex: 1;
@@ -4113,7 +4245,7 @@
       <div class="menuShell">
         <div class="menuHeader">
           <h1>Escape the Order</h1>
-          <div class="menuMeta" id="versionBadge" title="Open Patch Notes &amp; Test Checklist">v0.25.0w</div>
+          <div class="menuMeta" id="versionBadge" title="Open Patch Notes &amp; Test Checklist">v0.26.0w</div>
         </div>
 
         <div id="updateBanner" style="display:none">
@@ -4522,7 +4654,7 @@
         <div id="changelogView" class="subView">
           <div class="subHeading">Patch Notes &amp; Tests</div>
           <div class="clTopRow">
-            <div class="clBuildMeta" id="changelogBuildVer">Build v0.25.0w</div>
+            <div class="clBuildMeta" id="changelogBuildVer">Build v0.26.0w</div>
             <div class="clCounter" id="changelogTestCounter">0 / 0 tested</div>
           </div>
           <div class="clTabs" id="changelogTabs">
@@ -4544,6 +4676,7 @@
       <div id="saPlanetStage">
         <canvas id="menuPreview3d" width="560" height="315"></canvas>
         <img id="saStageArt" alt="" />
+        <img id="saPlanetPip" alt="" />
         <div id="saStageEmblem"></div>
         <div class="saPlanetMeta">
           <div class="saPlanetTitle" id="saPlanetTitle">Hoth Rebel Outpost</div>
@@ -4925,12 +5058,14 @@
           <p class="wbCrystalLore" id="wbCrystalLore">Hurrikaine violet resonance of Master Mace Windu.</p>
           <div class="wbActions">
             <button type="button" class="actionBtn" id="wbIgniteBtn">Ignite Blade (Space)</button>
+            <button type="button" class="actionBtn" id="wbChamberBtn">Inspect Chamber</button>
             <button type="button" class="actionBtn solid" id="wbCloseBtn">Apply &amp; Exit (Esc)</button>
           </div>
         </div>
       </div>
       <aside class="wbPanel">
         <div class="wbPanelHead">Lightsaber Assembly</div>
+        <div class="wbTabs" id="wbTabs"></div>
         <div class="wbPanelBody" id="wbPanelBody"></div>
       </aside>
     </div>
@@ -5076,7 +5211,7 @@
           var f3 = document.getElementById('fav3'); if (f3) f3.href = './public/icons/icon-512.png';
           var s = document.createElement('script');
           s.type = 'module';
-          s.src = './dist/assets/game.js?v=0.25.0';
+          s.src = './dist/assets/game.js?v=0.26.0';
           s.onerror = function () { showErr('Could not load ./dist/assets/game.js'); };
           document.body.appendChild(s);
         };

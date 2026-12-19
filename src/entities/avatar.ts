@@ -423,7 +423,13 @@ export class Avatar {
     _vTarget.copy(targetLocal);
     this.root.localToWorld(_vTarget);
     const sx = side === 'L' ? 1 : -1;
-    _vPole.set(sx * 0.65, 0.72, -0.55);
+    // Dynamic biomechanical elbow pole: raises/forwards smoothly for overhead guards & flares out on cross-body cuts
+    const overLift = Math.max(0, targetLocal.y - 1.30);
+    const crossIn = Math.max(0, -targetLocal.x * sx);
+    const poleX = sx * (0.64 + Math.min(0.32, crossIn * 0.72));
+    const poleY = 0.74 + Math.min(0.55, overLift * 0.88) - Math.min(0.18, crossIn * 0.28);
+    const poleZ = -0.52 + Math.min(0.46, overLift * 0.62) - Math.min(0.16, Math.max(0, -targetLocal.z) * 0.5);
+    _vPole.set(poleX, poleY, poleZ);
     this.root.localToWorld(_vPole);
     this.ik(this.arm[side], _vTarget, _vPole, weight);
   }

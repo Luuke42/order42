@@ -80,7 +80,7 @@ export class Car {
     const flameOuterG = new THREE.ConeGeometry(0.085, 0.44, 8).translate(0, 0.22, 0).rotateX(-Math.PI / 2);
     const flameCoreG = new THREE.ConeGeometry(0.048, 0.26, 8).translate(0, 0.13, 0).rotateX(-Math.PI / 2);
 
-    const v5r = createV5RCarMesh(originalLivery ? undefined : color);
+    const v5r = createV5RCarMesh(originalLivery ? undefined : color, this.game.isMobileGraphics);
     if (v5r) {
       this.brakeMat = v5r.brakeMat;
       this.chassis.add(v5r.bodyGroup);
@@ -102,9 +102,18 @@ export class Car {
       return;
     }
 
-    const paint = applyPbrSurface(new THREE.MeshStandardMaterial({ color, roughness: 0.28, metalness: 0.46 }), 'republicArmor', { repeatX: 2, repeatY: 2 });
+    const isMobCar = this.game.isMobileGraphics;
+    const paint = applyPbrSurface(
+      isMobCar
+        ? new THREE.MeshStandardMaterial({ color, roughness: 0.28, metalness: 0.46 })
+        : new THREE.MeshPhysicalMaterial({ color, roughness: 0.18, metalness: 0.48, clearcoat: 1.0, clearcoatRoughness: 0.08, envMapIntensity: 1.55 }),
+      'republicArmor',
+      { repeatX: 2, repeatY: 2 },
+    );
     const dark = applyPbrSurface(new THREE.MeshStandardMaterial({ color: 0x15171c, roughness: 0.58, metalness: 0.22 }), 'imperialDarkSteel', { repeatX: 2, repeatY: 2 });
-    const glass = new THREE.MeshStandardMaterial({ color: 0x15222e, roughness: 0.08, metalness: 0.85 });
+    const glass = isMobCar
+      ? new THREE.MeshStandardMaterial({ color: 0x15222e, roughness: 0.08, metalness: 0.85 })
+      : new THREE.MeshPhysicalMaterial({ color: 0x15222e, roughness: 0.05, metalness: 0.75, clearcoat: 1.0, clearcoatRoughness: 0.04, envMapIntensity: 1.85 });
     const stripeM = applyPbrSurface(new THREE.MeshStandardMaterial({ color: 0xf4f6f9, roughness: 0.35 }), 'republicArmor', { repeatX: 2, repeatY: 2 });
     const rimM = applyPbrSurface(new THREE.MeshStandardMaterial({ color: 0xb8bfc7, metalness: 0.9, roughness: 0.26 }), 'imperialSteel', { repeatX: 1, repeatY: 1 });
     const headlightM = new THREE.MeshStandardMaterial({

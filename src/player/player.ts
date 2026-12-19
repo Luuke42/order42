@@ -283,6 +283,9 @@ export class Player {
   private doubleJumpYaw = 0;
   private sprintHeld = false;
   private sprintPoseBlend = 0;
+  private jogArmedBlend = 0;
+  private parryDeflectT = 0;
+  private blockImpactT = 0;
   private lastSaberHitT = -99;
   private lastForceCastT = -99;
   private lastForceKind: ForcePowerDef['id'] | '' = '';
@@ -392,7 +395,7 @@ export class Player {
     this.redGlintPrewarm = makeGlintSprite('red');
     game.scene.add(this.blueGlintPrewarm, this.redGlintPrewarm);
     this.dodgeRingMesh = new THREE.Mesh(
-      new THREE.RingGeometry(0.65, 1.0, 32).rotateX(-Math.PI / 2),
+      new THREE.RingGeometry(0.88, 1.0, 40).rotateX(-Math.PI / 2),
       new THREE.MeshBasicMaterial({
         color: 0x6ef4ff,
         transparent: true,
@@ -687,7 +690,7 @@ export class Player {
     this.triggerDodgeRing(0xffe068);
     this.game.fx.burst(mid, 0xffe468, 46, 11, { life: 0.44, gravity: 0 });
     this.game.fx.burst(mid, 0xc870ff, 34, 9.5, { life: 0.40, gravity: 0 });
-    this.game.fx.flash(mid, 0xfff4c0, 1.5, 0.20);
+    this.game.fx.flash(mid, 0xfff4c0, 0.42, 0.14);
     this.game.hud.flare('#ffe478', 0.78, 0.5, 0.48, 0.38);
     this.game.audio.heavenlyStrike(mid);
     this.game.triggerSlowMo(0.24, 0.26);
@@ -869,6 +872,7 @@ export class Player {
       if (this.isVaapad) this.vaapadResonance = Math.min(100, this.vaapadResonance + 30);
       this.perfectRiposteWindow = 1.1;
       this.riposteTarget = attacker ?? null;
+      this.parryDeflectT = 0.28;
       this.triggerGlintFlash(mid, 0.34);
       this.game.fx.burst(mid, 0xfff0a0, 74, 10.5, { life: 0.50 });
       this.game.fx.burst(mid, 0x80f8ff, 34, 8.5, { life: 0.42 });
@@ -884,6 +888,7 @@ export class Player {
     }
     if (this.isTimedParry()) {
       this.autoBlock = 1;
+      this.parryDeflectT = 0.24;
       this.addResolve(0.4);
       this.force = Math.min(100, this.force + 18);
       if (this.isVaapad) this.vaapadResonance = Math.min(100, this.vaapadResonance + 18);
@@ -905,6 +910,8 @@ export class Player {
 
   onBlocked(perfect = false) {
     this.autoBlock = 1;
+    if (perfect) this.parryDeflectT = 0.24;
+    else this.blockImpactT = 0.20;
     if (perfect) {
       this.addResolve(0.4);
       this.force = Math.min(100, this.force + 20);
@@ -3714,7 +3721,9 @@ export class Player {
     const targetFlash = this.flashActive ? Math.max(0.28, this.flashCharge * (0.42 + 0.58 * speedRatio)) : 0;
     this.flashIntensity = dt > 0 ? damp(this.flashIntensity, targetFlash, 10, dt) : targetFlash;
 
-    if (!this.isRolling) {
+    const isHardRoll = this.rollT > 0;
+    const isEvading = this.evadeT > 0 && !isHardRoll;
+    if (!isHardRoll) {
       // Cap locomotion speed arg at 21 so Flash runs at a fierce ~3.1x cadence without jittering
       av.locomotion(Math.min(horiz, 21), this.grounded, this.swimming, vertVel, armed && !this.flashActive, this.blockHeld, localFwd, localRight, dt);
     }
@@ -3749,6 +3758,8 @@ export class Player {
       if (this.stopPlantT < 0.005) this.stopPlantT = 0;
       this.accelLeanFwd = damp(this.accelLeanFwd, 0, 7.5, dt);
       if (this.forcePushAnimT > 0) this.forcePushAnimT = Math.max(0, this.forcePushAnimT - dt);
+      if (this.parryDeflectT > 0) this.parryDeflectT = Math.max(0, this.parryDeflectT - dt);
+      if (this.blockImpactT > 0) this.blockImpactT = Math.max(0, this.blockImpactT - dt);
     }
 
     let yawRate = 0;
@@ -3767,18 +3778,37 @@ export class Player {
     else this.prevFrameFwd.set(Math.sin(this.yaw), 0, Math.cos(this.yaw));
 
     const wantTurnBank =
-      horiz > 1.8 && this.grounded && !this.isRolling && !this.swing && this.flashIntensity <= 0.05
-        ? clamp(-yawRate * 0.032 * clamp(horiz / 6.2, 0, 1), -0.14, 0.14)
+      horiz > 1.8 && this.grounded && !isHardRoll && !this.swing && this.flashIntensity <= 0.05
+        ? clamp(-yawRate * 0.044 * clamp(horiz / 5.4, 0, 1), -0.20, 0.20)
         : 0;
     this.turnBank = dt > 0 ? damp(this.turnBank, wantTurnBank, 10, dt) : wantTurnBank;
 
-    // Smooth sprint saber-drag blend (holds saber swept behind character while sprinting!)
+    // Smooth jog & sprint saber-drag blends (carries saber low one-handed instead of glued to chest!)
     const wantSprintPose = (armed && !this.swing && !this.blockHeld && !this.saberThrow && (this.sprintHeld || this.flashIntensity > 0.15) && horiz > 5.0 && this.grounded) ? 1 : 0;
     this.sprintPoseBlend = dt > 0 ? damp(this.sprintPoseBlend, wantSprintPose, 11, dt) : wantSprintPose;
+    const wantJogArmed = (armed && !this.swing && !this.blockHeld && !this.saberThrow && !this.sprintHeld && this.flashIntensity <= 0.15 && horiz > 2.2 && this.grounded)
+      ? clamp((horiz - 2.2) / 1.8, 0, 1)
+      : 0;
+    this.jogArmedBlend = dt > 0 ? damp(this.jogArmedBlend, wantJogArmed, 10, dt) : wantJogArmed;
 
     // Layer athletic Flash forward lean / cornering bank OR Ghost of Tsushima full-body choreography
-    const swingPose = (armed && !this.isRolling && !this.saberThrow && this.doubleJumpT <= 0)
-      ? bladePose(this.swing, this.stance, this.blockBlend, _h, _d, this.game.time, this.sprintPoseBlend, sab.staffMode, this.zanshinT > 0 ? this.zanshinT / 1.25 : 0)
+    const parryDef = this.parryDeflectT > 0 ? clamp(this.parryDeflectT / 0.26, 0, 1) : 0;
+    const blockRec = this.blockImpactT > 0 ? clamp(this.blockImpactT / 0.20, 0, 1) : 0;
+    const swingPose = (armed && !isHardRoll && !this.saberThrow && this.doubleJumpT <= 0)
+      ? bladePose(
+          this.swing,
+          this.stance,
+          this.blockBlend,
+          _h,
+          _d,
+          this.game.time,
+          this.sprintPoseBlend,
+          sab.staffMode,
+          this.zanshinT > 0 ? this.zanshinT / 1.25 : 0,
+          this.jogArmedBlend,
+          parryDef,
+          blockRec,
+        )
       : null;
 
     // Force Push anticipation/thrust hip-drive accent
@@ -3819,8 +3849,8 @@ export class Player {
       }
     }
 
-    const landY = -0.18 * this.landCompress - 0.055 * this.stopPlantT;
-    const landRx = 0.16 * this.landCompress + this.accelLeanFwd - 0.045 * this.stopPlantT;
+    const landY = -0.18 * this.landCompress - 0.10 * this.stopPlantT;
+    const landRx = 0.16 * this.landCompress + this.accelLeanFwd - 0.12 * this.stopPlantT;
     let wantBodyY = landY + pushBodyY;
     let wantBodyRx = landRx + pushBodyRx;
     let wantBodyRy = 0;
@@ -3829,18 +3859,33 @@ export class Player {
     if (this.flashIntensity > 0.05 && horiz > 6) {
       wantBodyRx += 0.24 * this.flashIntensity * speedRatio;
       wantBodyRz = this.flashBank;
+    } else if (isEvading) {
+      const evBell = Math.sin(clamp(this.evadeT / 0.34, 0, 1) * Math.PI);
+      const sy = Math.sin(this.yaw);
+      const cy = Math.cos(this.yaw);
+      const evLocZ = this.evadeDir.x * sy + this.evadeDir.z * cy;
+      const evLocX = this.evadeDir.x * cy - this.evadeDir.z * sy;
+      wantBodyY -= 0.16 * evBell;
+      wantBodyRx += evLocZ * 0.22 * evBell;
+      wantBodyRz += -evLocX * 0.30 * evBell;
     } else if (swingPose && this.grounded) {
       const leanXSigned = swingPose.bodyLeanX;
       wantBodyY -= swingPose.bodyDip + this.blockBlend * 0.05;
-      wantBodyRx += swingPose.bodyLeanZ;
+      // Avoid double-hunching during sprint/armed jog: GLB run clip already leans forward ~0.22 rad
+      const spCap = !this.swing && this.sprintPoseBlend > 0.2
+        ? Math.min(swingPose.bodyLeanZ, 0.04) - 0.04 * this.sprintPoseBlend
+        : !this.swing && this.jogArmedBlend > 0.2
+          ? Math.min(swingPose.bodyLeanZ, 0.04) - 0.04 * this.jogArmedBlend
+          : swingPose.bodyLeanZ;
+      wantBodyRx += spCap;
       wantBodyRy = swingPose.bodySpinYaw;
-      wantBodyRz = leanXSigned + this.turnBank * (this.swing ? 0.22 : 0.85);
-    } else if (this.grounded && !this.isRolling && horiz > 4.8) {
-      wantBodyRx += 0.075 * clamp((horiz - 4.5) / 3.0, 0, 1);
+      wantBodyRz = leanXSigned + this.turnBank * (this.swing ? 0.22 : 0.92);
+    } else if (this.grounded && !isHardRoll && horiz > 4.8) {
+      wantBodyRx += 0.03 * clamp((horiz - 4.5) / 3.0, 0, 1);
     }
 
     if (dt > 0) {
-      const bodyRate = this.swing || this.forcePushAnimT > 0 ? 15 : 9.5;
+      const bodyRate = this.swing || this.forcePushAnimT > 0 || isEvading ? 16 : 9.5;
       this.smoothBodyY = damp(this.smoothBodyY, wantBodyY, bodyRate, dt);
       this.smoothBodyRx = damp(this.smoothBodyRx, wantBodyRx, bodyRate, dt);
       this.smoothBodyRz = damp(this.smoothBodyRz, wantBodyRz, bodyRate, dt);
@@ -3855,7 +3900,7 @@ export class Player {
       this.smoothBodyRy = wantBodyRy;
       this.smoothBodyRz = wantBodyRz;
     }
-    const canGroundFeet = this.grounded && !this.swimming && !this.isRolling && this.doubleJumpT <= 0;
+    const canGroundFeet = this.grounded && !this.swimming && !isHardRoll && this.doubleJumpT <= 0;
     // NEVER shove grounded boots into the floor via av.body.position.y!
     // Apply combat dip / landing crouch / slope drop through hips crouch + Two-Foot Grounding IK instead.
     av.body.position.set(0, 0, 0);
@@ -3972,17 +4017,17 @@ export class Player {
         this.smoothDir.copy(_d);
         this.hasSmoothSaber = true;
       } else {
-        const rate = sab.staffMode ? 17 : (this.swing ? 26 : 16);
+        const rate = sab.staffMode ? 24 : (this.swing ? 54 : 18);
         const k = 1 - Math.exp(-rate * dt);
         this.smoothHilt.lerp(_h, k);
         this.smoothDir.lerp(_d, k).normalize();
       }
       sab.pose(this.smoothHilt, this.smoothDir);
-      const sprintingOneHand = this.sprintPoseBlend > 0.35 && !this.swing && !this.blockHeld;
+      const movingOneHand = (this.sprintPoseBlend > 0.35 || this.jogArmedBlend > 0.35) && !this.swing && !this.blockHeld;
       const baseTwoHand = swingPose.twoHandOverride != null
         ? swingPose.twoHandOverride
         : (sab.staffMode || STANCES[this.stance].twoHanded || !!this.swing || this.blockBlend > 0.25);
-      const twoHanded = !castingLeft && !sprintingOneHand && pushPalmW < 0.15 && !av.maceWinduMissingArm && baseTwoHand;
+      const twoHanded = !castingLeft && !movingOneHand && pushPalmW < 0.15 && !av.maceWinduMissingArm && baseTwoHand;
       poseAvatarToSaber(av, twoHanded, swingPose.twistYaw, swingPose.twistPitch + this.landCompress * 0.12, swingPose);
     } else {
       this.hasSmoothSaber = false;
@@ -4084,7 +4129,7 @@ export class Player {
     }
 
     // Subtle head/eye tracking toward locked/active duel target or camera gaze delta (cleanly clamped!)
-    if (!this.isRolling && this.doubleJumpT <= 0) {
+    if (!isHardRoll && this.doubleJumpT <= 0) {
       let wantLookYaw = 0;
       let wantLookPitch = 0;
       const trackEnemy =
@@ -4129,7 +4174,9 @@ export class Player {
       this.lookYaw = dt > 0 ? damp(this.lookYaw, wantLookYaw, 10, dt) : wantLookYaw;
       this.lookPitch = dt > 0 ? damp(this.lookPitch, wantLookPitch, 10, dt) : wantLookPitch;
       const headLockYaw = clamp(this.lookYaw + (swingPose?.headCounterYaw ?? 0), -0.68, 0.68);
-      av.look(headLockYaw, this.lookPitch);
+      // Keep chin UP scanning ahead during sprint lean instead of staring straight at boots
+      const sprintChinUp = -0.28 * this.sprintPoseBlend - 0.14 * this.jogArmedBlend;
+      av.look(headLockYaw, this.lookPitch + sprintChinUp);
     }
 
     // Two-Foot Slope & Stair Grounding IK: pin BOTH grounded feet cleanly onto exact hL / hR surface planes!
@@ -4162,6 +4209,14 @@ export class Player {
         .addScaledVector(frameLeft, spinS)
         .addScaledVector(frameUp, 0.16)
         .normalize();
+
+      // Subtle wide grounded martial kamae stance when armed & planted (avoids narrow pencil feet!)
+      const stanceWiden = armed && horiz < 1.2 && !isEvading && !this.swimming;
+      const widenScale = stanceWiden ? (this.swing ? 1.0 : 0.72) : 0;
+      if (widenScale > 0.01) {
+        _pSoleL.addScaledVector(frameLeft, 0.14 * widenScale).addScaledVector(frameFwd, 0.14 * widenScale);
+        _pSoleR.addScaledVector(frameLeft, -0.14 * widenScale).addScaledVector(frameFwd, -0.16 * widenScale);
+      }
 
       // Plant Left Foot unless actively kicking with left leg
       if (kickSide !== 'L') {
@@ -4231,7 +4286,7 @@ export class Player {
       sab.group.visible = false;
       sab.update(dt, false, false);
     } else {
-      sab.update(dt, (armed || !!this.saberThrow) && !this.isRolling, (!!this.swing && this.bladeActive) || !!this.saberThrow || (this.doubleJumpT > 0 && armed));
+      sab.update(dt, (armed || !!this.saberThrow) && !isHardRoll, (!!this.swing && this.bladeActive) || !!this.saberThrow || (this.doubleJumpT > 0 && armed));
     }
   }
 
@@ -4244,7 +4299,7 @@ export class Player {
     if (this.glintFlashT > 0) {
       this.glintFlashT = Math.max(0, this.glintFlashT - dt);
       const u = 1 - this.glintFlashT / Math.max(0.01, this.glintFlashDur);
-      const sc = 0.65 + Math.sin(u * Math.PI) * 2.4;
+      const sc = 0.36 + Math.sin(u * Math.PI) * 0.72;
       this.glintFlashSpr.scale.set(sc, sc, 1);
       const mat = this.glintFlashSpr.material as THREE.SpriteMaterial;
       mat.opacity = Math.max(0, (1 - u) * 0.95);
@@ -4258,7 +4313,7 @@ export class Player {
       const life = this.dodgeRingT / 0.34;
       const sc = 0.55 + (1 - life) * 3.8;
       this.dodgeRingMesh.scale.setScalar(sc);
-      (this.dodgeRingMesh.material as THREE.MeshBasicMaterial).opacity = life * 0.85;
+      (this.dodgeRingMesh.material as THREE.MeshBasicMaterial).opacity = life * 0.42;
       this.dodgeRingMesh.visible = life > 0.02;
     } else if (this.dodgeRingMesh.visible) {
       this.dodgeRingMesh.visible = false;

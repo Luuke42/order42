@@ -1,24 +1,32 @@
-import { formatGpuAdapterLabel, Game, GraphicsMode, IS_DEDICATED_PC_BUILD, ShipCamMode, SpawnKind, TeleportZone, UiNavInput } from './game';
+import { formatGpuAdapterLabel, Game, GraphicsMode, IS_DEDICATED_PC_BUILD, isSmallScreen, ShipCamMode, SpawnKind, TeleportZone, UiNavInput } from './game';
 import { getBestGamepad, PAD, readGamepadState } from './core/input';
 import { Audio } from './core/audio';
 import { assetUrl } from './core/assetUrl';
 import { loadAvatarAssets } from './entities/avatar';
 import {
   type FotgModelKey,
+  hasFotgModel,
   loadCoruscantBuildingTemplates,
   loadFotgAssets,
+  loadFotgModel,
   preloadFotgCockpits,
   preloadFotgHangarAssets,
   setFotgBaseUrl,
   setFotgUltraLowMode,
 } from './entities/fotgModels';
+import {
+  hasOgModel,
+  isOgShipVariant,
+  loadOgModel,
+  OG_VARIANT_TO_KEY,
+} from './entities/openGalaxyModels';
 import { loadCloneTrooperSource } from './entities/cloneTrooper';
 import { preloadTerrainPhotoTextures } from './world/terrainTextures';
 import { Order66Mission } from './missions/order66';
 import { EscapeOrderCampaign } from './missions/campaign';
 import { SULLUST_HANGAR_SHIPS } from './missions/sullust';
 import { JEDI_HANGAR_SHIPS } from './missions/jediStarfighter';
-import { ROGUE_MISSIONS, RogueMissionId, getRogueMedal, getRogueMissionSpec, isRogueMissionId } from './data/rogueMissions';
+import { ROGUE_MISSIONS, RogueMissionId, type RogueMissionSpec, getRogueMedal, getRogueMissionSpec, isRogueMissionId } from './data/rogueMissions';
 import { ASSAULT_ERAS, ASSAULT_MAPS, ASSAULT_SHIPS, AssaultEra, AssaultFaction, AssaultMapId, AssaultSplitscreenMode, AssaultStatus, getCanonMapShips } from './modes/starshipAssault';
 import { PODRACE_CIRCUITS, PodraceCircuitId } from './modes/tatooinePodrace';
 import { AIRSPEEDER_ROSTER, AirspeederId, AirspeederSpec, CORUSCANT_MODES, CoruscantModeKind } from './modes/coruscantSpeeder';
@@ -32,6 +40,7 @@ import {
   getShowcaseItemsByCategory,
   MenuPreview3D,
   type MenuPreviewSpec,
+  resolveStageEnvScreenshotPath,
   resolveStagePaintingPath,
   SHOWCASE_CATEGORIES,
   type ShowcaseCategoryId,
@@ -172,6 +181,7 @@ const saShipNext = document.getElementById('saShipNext') as HTMLButtonElement | 
 const saPlanetStage = document.getElementById('saPlanetStage')!;
 const menuPreview3dCanvas = document.getElementById('menuPreview3d') as HTMLCanvasElement;
 const saStageArt = document.getElementById('saStageArt') as HTMLImageElement | null;
+const saPlanetPip = document.getElementById('saPlanetPip') as HTMLImageElement | null;
 const saStageEmblem = document.getElementById('saStageEmblem') as HTMLElement | null;
 const saPlanetTitle = document.getElementById('saPlanetTitle')!;
 const saPlanetSub = document.getElementById('saPlanetSub')!;
@@ -460,7 +470,7 @@ let loadingPromise: Promise<Game | null> | null = null;
 const isMobileDevice = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && innerWidth < 1024);
 const menuPreview3d = new MenuPreview3D(menuPreview3dCanvas, saPlanetStage, menuOverlay, isMobileDevice);
 const isTauriDesktopApp = Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__);
-let savedGfx: GraphicsMode = isMobileDevice ? 'ultra_low' : 'pc';
+let savedGfx: GraphicsMode = isMobileDevice || isSmallScreen() ? 'mobile' : 'pc';
 try {
   const g = localStorage.getItem('eo42_gfx_mode_v3');
   if (g === 'ultra_low' || g === 'mobile' || g === 'auto' || g === 'performance' || g === 'pc' || g === 'quality') savedGfx = g;
@@ -506,6 +516,7 @@ type SquadronMissionId =
   | 'nonnah'
   | 'corellia'
   | 'kile2'
+  | 'scarif_battle'
   | 'sullust'
   | 'geonosis_jedi'
   | 'order66_campaign'
@@ -542,6 +553,18 @@ const ROGUE_CARD_ENTRIES: SquadronMissionMeta[] = ROGUE_MISSIONS.map((rm) => ({
 }));
 
 const LEGACY_SQUADRON_MISSIONS: SquadronMissionMeta[] = [
+  {
+    id: 'scarif_battle',
+    category: 'starfighter',
+    title: 'Battle of Scarif: Rogue One',
+    shortTitle: 'Battle of Scarif (~10m)',
+    series: 'Rogue One / Cinematic 6-Act Battle',
+    subtitle: 'Shield Gate / Hammerhead Ram / Beach AT-ACTs / Death Star',
+    description: 'Disable the Shield Gate flak grid and ISD Persecutor, watch corvette Lightmaker crash two Star Destroyers into the planetary shield, clear AT-ACTs to transmit the plans from the Citadel, cover the Rebel fleet jump, and witness the Death Star ignition.',
+    accent: '#42e8ff',
+    focus: 'scarif',
+    actionLabel: 'Select Ship & Deploy',
+  },
   {
     id: 'nonnah',
     category: 'starfighter',
@@ -677,15 +700,16 @@ const LEGACY_SQUADRON_MISSIONS: SquadronMissionMeta[] = [
 ];
 
 const SQUADRON_MISSIONS: SquadronMissionMeta[] = [
-  ...ROGUE_CARD_ENTRIES.filter((r) => r.id === 'rs_mos_eisley' || r.id === 'rs_barkhesh'),
   LEGACY_SQUADRON_MISSIONS[0],
+  ...ROGUE_CARD_ENTRIES.filter((r) => r.id === 'rs_mos_eisley' || r.id === 'rs_barkhesh'),
   LEGACY_SQUADRON_MISSIONS[1],
-  ...ROGUE_CARD_ENTRIES.filter((r) => r.id === 'rs_gerrard' || r.id === 'rs_jade_moon' || r.id === 'rs_imperial_construction'),
   LEGACY_SQUADRON_MISSIONS[2],
-  ...ROGUE_CARD_ENTRIES.filter((r) => r.id === 'rs_taloraan' || r.id === 'rs_fest' || r.id === 'rs_chandril' || r.id === 'rs_mon_calamari' || r.id === 'rs_kessel'),
+  ...ROGUE_CARD_ENTRIES.filter((r) => r.id === 'rs_gerrard' || r.id === 'rs_jade_moon' || r.id === 'rs_imperial_construction'),
   LEGACY_SQUADRON_MISSIONS[3],
+  ...ROGUE_CARD_ENTRIES.filter((r) => r.id === 'rs_taloraan' || r.id === 'rs_fest' || r.id === 'rs_chandril' || r.id === 'rs_mon_calamari' || r.id === 'rs_kessel'),
+  LEGACY_SQUADRON_MISSIONS[4],
   ...ROGUE_CARD_ENTRIES.filter((r) => r.id === 'rs_thyferra' || r.id === 'rs_beggars_canyon'),
-  ...LEGACY_SQUADRON_MISSIONS.slice(4),
+  ...LEGACY_SQUADRON_MISSIONS.slice(5),
 ];
 
 let selectedMissionCategory: MissionCategory = 'starfighter';
@@ -704,7 +728,8 @@ const SA_PLANET_SHORT_NAMES: Record<AssaultMapId, string> = {
   lucrehulk_dock: 'Orbital Ring-Dock',
   death_star: 'Death Star',
   hoth: 'Hoth',
-  cloud_city: 'Bespin',
+  cloud_city: 'Bespin (Sunset)',
+  cloud_city_day: 'Bespin (Day)',
   scarif: 'Scarif',
   endor_executor: 'Endor',
   asteroid_cove: 'Asteroid Cove',
@@ -748,7 +773,7 @@ const ensureMapMatchesEra = () => {
 const getMapAssaultShips = (era: AssaultEra, fac: AssaultFaction, map: AssaultMapId = selectedMap) =>
   getCanonMapShips(era, fac, map);
 let selectedNonnahShip: ShipVariant = 'starfighter';
-let pendingRebelMission: 'nonnah' | 'corellia' | 'kile2' | RogueMissionId = 'nonnah';
+let pendingRebelMission: 'nonnah' | 'corellia' | 'kile2' | 'scarif_battle' | RogueMissionId = 'nonnah';
 let selectedPodraceCircuit: PodraceCircuitId = 'boonta_eve';
 let selectedPodracer: PodracerId = 'anakin';
 let selectedPodraceSplit = false;
@@ -1253,7 +1278,11 @@ const updateAssaultPreview = () => {
   let sub = '';
   const activeCircuit = PODRACE_CIRCUITS.find((c) => c.id === selectedPodraceCircuit) ?? PODRACE_CIRCUITS[0];
   const resolveRebelMissionFocus = (): GalaxyFocusId =>
-    isRogueMissionId(pendingRebelMission) ? getRogueMissionSpec(pendingRebelMission).destId : pendingRebelMission;
+    pendingRebelMission === 'scarif_battle'
+      ? 'scarif'
+      : isRogueMissionId(pendingRebelMission)
+        ? getRogueMissionSpec(pendingRebelMission).destId
+        : pendingRebelMission;
   let focus: GalaxyFocusId =
     currentView === 'nonnah'
       ? resolveRebelMissionFocus()
@@ -1464,27 +1493,39 @@ const renderStageEmblemShowcase = (preview: Extract<MenuPreviewSpec, { kind: 'er
     saPlanetSub.style.display = sub ? 'block' : 'none';
     saPlanetStage.style.display = 'block';
     const paintPath = resolveStagePaintingPath(preview);
+    const envPath = resolveStageEnvScreenshotPath(preview);
     if (preview.kind === 'era' || preview.kind === 'faction') {
-      menuPreview3dCanvas.style.display = 'none';
+      menuPreview3d.setCanvasVisible(false);
       if (saStageArt) saStageArt.style.display = 'none';
+      if (saPlanetPip) saPlanetPip.style.display = 'none';
       if (saStageEmblem) {
         renderStageEmblemShowcase(preview);
         saStageEmblem.style.display = 'flex';
       }
       menuPreview3d.syncVisible();
-    } else if (paintPath && saStageArt) {
-      menuPreview3dCanvas.style.display = 'none';
+    } else if ((envPath || paintPath) && saStageArt) {
+      menuPreview3d.setCanvasVisible(false);
       if (saStageEmblem) saStageEmblem.style.display = 'none';
       saStageArt.style.display = 'block';
-      setImgWithFallback(saStageArt, assetUrl(paintPath));
+      setImgWithFallback(saStageArt, assetUrl((envPath ?? paintPath)!));
+      if (saPlanetPip) {
+        if (envPath && paintPath) {
+          saPlanetPip.style.display = 'block';
+          setImgWithFallback(saPlanetPip, assetUrl(paintPath));
+        } else {
+          saPlanetPip.style.display = 'none';
+        }
+      }
       menuPreview3d.syncVisible();
     } else {
       if (saStageArt) saStageArt.style.display = 'none';
+      if (saPlanetPip) saPlanetPip.style.display = 'none';
       if (saStageEmblem) saStageEmblem.style.display = 'none';
-      menuPreview3dCanvas.style.display = 'block';
+      menuPreview3d.setCanvasVisible(true);
       menuPreview3d.show(preview);
     }
   } else {
+    if (saPlanetPip) saPlanetPip.style.display = 'none';
     saPlanetStage.style.display = 'none';
     menuPreview3d.syncVisible();
   }
@@ -1725,7 +1766,9 @@ missionCategoryTabs.querySelectorAll<HTMLButtonElement>('[data-mission-cat]').fo
 const syncNonnahChrome = () => {
   const shipMeta = NONNAH_REBEL_SHIPS.find((s) => s.variant === selectedNonnahShip) ?? NONNAH_REBEL_SHIPS[0];
   const padHints = isControllerActive();
-  const planetTag = isRogueMissionId(pendingRebelMission)
+  const planetTag = pendingRebelMission === 'scarif_battle'
+    ? 'SCARIF'
+    : isRogueMissionId(pendingRebelMission)
     ? getRogueMissionSpec(pendingRebelMission).planetName.toUpperCase()
     : pendingRebelMission === 'corellia'
       ? 'CORELLIA'
@@ -2389,7 +2432,11 @@ const renderNonnahShips = () => {
         preview: { kind: 'ship', variant: opt.variant },
         title: opt.name,
         sub: `${opt.role} / ${opt.stats}`,
-        focus: isRogueMissionId(pendingRebelMission) ? getRogueMissionSpec(pendingRebelMission).destId : pendingRebelMission,
+        focus: pendingRebelMission === 'scarif_battle'
+          ? 'scarif'
+          : isRogueMissionId(pendingRebelMission)
+            ? getRogueMissionSpec(pendingRebelMission).destId
+            : pendingRebelMission,
       };
       updateAssaultPreview();
     });
@@ -3203,6 +3250,7 @@ const syncMenuLabels = () => {
   const inCorellia = !!game?.corellia?.active;
   const inKile2 = !!game?.kile2?.active;
   const inRogue = !!game?.rogue?.active;
+  const inScarif = !!game?.scarifBattle?.active;
   const inJedi = !!game?.jediStarfighter?.active;
   const inRc = !!game?.republicCommando?.active;
   const isStarted = !!game?.started;
@@ -3219,7 +3267,7 @@ const syncMenuLabels = () => {
       (inJedi && !game?.jediStarfighter.completed && !game?.jediStarfighter.failed && !game?.jediStarfighter.inHangar);
     btnAssaultSwitchShip.style.display = canSwitch ? 'flex' : 'none';
   }
-  sandboxOnlyEls.forEach((el) => { el.style.display = (inO66 || inCampaign || inAssault || inPodrace || inNonnah || inSullust || inCorellia || inKile2 || inRogue || inJedi || inRc) ? 'none' : ''; });
+  sandboxOnlyEls.forEach((el) => { el.style.display = (inO66 || inCampaign || inAssault || inPodrace || inNonnah || inSullust || inCorellia || inKile2 || inRogue || inScarif || inJedi || inRc) ? 'none' : ''; });
 
   const campSaved = EscapeOrderCampaign.getSavedCheckpoint();
   if (btnCampaignContinue && campaignCpLabel) {
@@ -3250,9 +3298,9 @@ const syncMenuLabels = () => {
   if (btnGraphics) {
     const gLabel =
       gfxMode === 'ultra_low'
-        ? 'Ultra-Lite (Handy)'
+        ? 'Lite PBR (Low-RAM)'
         : gfxMode === 'mobile'
-          ? 'Mobile'
+          ? 'Mobile PBR (30 FPS)'
           : gfxMode === 'performance'
             ? 'Performance'
             : gfxMode === 'pc'
@@ -3270,7 +3318,11 @@ const syncMenuLabels = () => {
       : isMobileDevice
         ? 'Mobile WebGL2'
         : 'Browser WebGL2 (high-performance)';
-    const fpsTag = game && game.started ? ` / ${Math.round(game.fps)} FPS` : '';
+    const fpsTag = game && game.started
+      ? game.smallScreen
+        ? ` / ${Math.round(game.fps)}/${game.targetFps} FPS`
+        : ` / ${Math.round(game.fps)} FPS`
+      : '';
     const tip = !isMobileDevice && gpu.isIntegratedOrSoftware
       ? 'Integrated/Software GPU active - use Escape-Order-42-PC.exe or set browser to High Performance GPU in Windows Graphics Settings.'
       : `${edition}${fpsTag}`;
@@ -3338,6 +3390,7 @@ selectMenu(0);
 const resume = (g: Game) => {
   audio.init();
   hideLoadingScreen();
+  if (isMobileDevice) menuPreview3d.releaseGpuResources(true);
   gameCanvas.classList.add('activeScene');
   menuOverlay.style.display = 'none';
   galaxyFx.syncVisible();
@@ -3527,47 +3580,69 @@ const closeRespawnPicker = () => {
   }
 };
 
+let respawnDeployBusy = false;
+
 const confirmRespawnDeploy = () => {
-  if (!game || !assaultShipPickerOpen) return;
-  const savedCamMode = game.shipCamMode;
-  if (game.assault.active && game.assault.awaitingShipSelect) {
-    closeRespawnPicker();
-    selectedShip = respawnShipChoice;
-    game.assault.deployRespawnShip(respawnShipChoice);
-  } else if (game.nonnah?.active && game.nonnah.awaitingShipSelect) {
-    closeRespawnPicker();
-    selectedNonnahShip = respawnShipChoice;
-    game.nonnah.deployRespawnShip(respawnShipChoice);
-  } else if (game.sullust?.active && game.sullust.awaitingShipSelect) {
-    closeRespawnPicker();
-    game.sullust.deployRespawnShip(respawnShipChoice);
-  } else if (game.corellia?.active && game.corellia.awaitingShipSelect) {
-    closeRespawnPicker();
-    selectedNonnahShip = respawnShipChoice;
-    game.corellia.deployRespawnShip(respawnShipChoice);
-  } else if (game.kile2?.active && game.kile2.awaitingShipSelect) {
-    closeRespawnPicker();
-    selectedNonnahShip = respawnShipChoice;
-    game.kile2.deployRespawnShip(respawnShipChoice);
-  } else if (game.rogue?.active && game.rogue.awaitingShipSelect) {
-    closeRespawnPicker();
-    selectedNonnahShip = respawnShipChoice;
-    game.rogue.deployRespawnShip(respawnShipChoice);
-  } else if (game.jediStarfighter?.active && game.jediStarfighter.awaitingShipSelect) {
-    closeRespawnPicker();
-    game.jediStarfighter.deployRespawnShip(respawnShipChoice);
-  } else {
-    return;
-  }
-  // Lock shipCamMode strictly across respawn and enforce post-spawn input grace window
-  game.shipCamMode = savedCamMode;
-  pendingOpts.shipCamMode = savedCamMode;
-  if (game.activeShip) {
-    game.activeShip.spawnInputGraceT = Math.max(game.activeShip.spawnInputGraceT, 0.65);
-  }
-  if (!game.input.usingGamepad && !game.input.pad.connected && !game.input.isMobile) {
-    game.input.requestLock();
-  }
+  if (!game || !assaultShipPickerOpen || respawnDeployBusy) return;
+  const chosen = respawnShipChoice;
+  const ensureChosenLoaded = async () => {
+    if (isOgShipVariant(chosen)) {
+      const ogKey = OG_VARIANT_TO_KEY[chosen];
+      if (!hasOgModel(ogKey)) {
+        await loadOgModel(ogKey, game!.isMobileGraphics);
+      }
+    } else if (!hasFotgModel(chosen as FotgModelKey)) {
+      await loadFotgModel(chosen as FotgModelKey, game!.isMobileGraphics);
+    }
+  };
+  respawnDeployBusy = true;
+  void (async () => {
+    try {
+      await ensureChosenLoaded();
+      if (!game || !assaultShipPickerOpen) return;
+      const savedCamMode = game.shipCamMode;
+      if (game.assault.active && game.assault.awaitingShipSelect) {
+        closeRespawnPicker();
+        selectedShip = chosen;
+        game.assault.deployRespawnShip(chosen);
+      } else if (game.nonnah?.active && game.nonnah.awaitingShipSelect) {
+        closeRespawnPicker();
+        selectedNonnahShip = chosen;
+        game.nonnah.deployRespawnShip(chosen);
+      } else if (game.sullust?.active && game.sullust.awaitingShipSelect) {
+        closeRespawnPicker();
+        game.sullust.deployRespawnShip(chosen);
+      } else if (game.corellia?.active && game.corellia.awaitingShipSelect) {
+        closeRespawnPicker();
+        selectedNonnahShip = chosen;
+        game.corellia.deployRespawnShip(chosen);
+      } else if (game.kile2?.active && game.kile2.awaitingShipSelect) {
+        closeRespawnPicker();
+        selectedNonnahShip = chosen;
+        game.kile2.deployRespawnShip(chosen);
+      } else if (game.rogue?.active && game.rogue.awaitingShipSelect) {
+        closeRespawnPicker();
+        selectedNonnahShip = chosen;
+        game.rogue.deployRespawnShip(chosen);
+      } else if (game.jediStarfighter?.active && game.jediStarfighter.awaitingShipSelect) {
+        closeRespawnPicker();
+        game.jediStarfighter.deployRespawnShip(chosen);
+      } else {
+        return;
+      }
+      // Lock shipCamMode strictly across respawn and enforce post-spawn input grace window
+      game.shipCamMode = savedCamMode;
+      pendingOpts.shipCamMode = savedCamMode;
+      if (game.activeShip) {
+        game.activeShip.spawnInputGraceT = Math.max(game.activeShip.spawnInputGraceT, 0.65);
+      }
+      if (!game.input.usingGamepad && !game.input.pad.connected && !game.input.isMobile) {
+        game.input.requestLock();
+      }
+    } finally {
+      respawnDeployBusy = false;
+    }
+  })();
 };
 
 rspDeployBtn.addEventListener('click', (e) => {
@@ -3649,13 +3724,13 @@ const cycleOptionDir = (act: string, dir: number): boolean => {
       game.setGraphicsMode(next);
       const label =
         next === 'ultra_low'
-          ? 'Ultra-Lite (Handy / Low-RAM)'
+          ? 'Lite PBR (Low-RAM / 30 FPS)'
           : next === 'mobile'
-            ? 'Mobile (Rogue Squadron 3D Fast)'
+            ? 'Mobile PBR (Crisp 30 FPS + IBL)'
             : next === 'performance'
-              ? 'Performance (High FPS)'
+              ? 'Performance (60 FPS)'
               : next === 'pc'
-                ? 'PC High (4x MSAA + 60+ FPS dGPU)'
+                ? 'PC High (4x MSAA + 60 FPS dGPU)'
                 : next === 'quality'
                   ? 'Ultra Quality (Photorealistic GTAO)'
                   : 'Auto (Adaptive FPS)';
@@ -4522,6 +4597,31 @@ async function ensureGame(): Promise<Game | null> {
               ? `Rogue Squadron failed to complete objectives over ${rm.planetName}.`
               : rm.description;
           }
+        } else if (g.scarifBattle?.active) {
+          const obj = g.scarifBattle.getObjectiveState();
+          missionWon = obj.completed;
+          if (mcSub) mcSub.textContent = 'Rogue One / Battle of Scarif';
+          if (mcTitle) mcTitle.textContent = 'Death Star Plans Transmitted';
+          if (obj.completed) {
+            const tier: RogueMedalTier = obj.elapsed <= 560 && obj.deaths <= 2 ? 'GOLD' : obj.deaths <= 5 ? 'SILVER' : 'BRONZE';
+            showRogueSquadronMedalCeremony(
+              'scarif_battle',
+              tier,
+              [
+                { label: 'Mission Time', value: formatClockMmSs(obj.elapsed) },
+                { label: 'Targets Destroyed', value: String(obj.kills) },
+                { label: 'Acts Complete', value: '6 / 6' },
+                { label: 'Craft Losses', value: String(obj.deaths) },
+              ],
+              tier === 'GOLD'
+                ? 'Rebel Alliance Highest Honor -- Hope Survives!'
+                : 'Gold Target: Under 9:20 | <= 2 Craft Losses',
+            );
+          }
+          if (mcDesc) {
+            mcDesc.textContent =
+              'Corvette Lightmaker shattered the Shield Gate, the Citadel dish beamed the Death Star schematics to the Rebel fleet, and Tantive IV escaped into hyperspace as Scarif burned below.';
+          }
         } else if (g.kile2?.active) {
           const obj = g.kile2.getObjective();
           missionWon = !obj.failed;
@@ -4931,6 +5031,13 @@ async function ensureGame(): Promise<Game | null> {
           gameCanvas.classList.add('activeScene');
         }
         menuOverlay.style.display = showMenu ? 'flex' : 'none';
+        if (showMenu) {
+          menuPreview3d.unlockMobileMenuRenderer();
+          if (saShipCards.querySelector('.sbCarThumbWait')) {
+            saShipRenderedKey = '';
+            if (currentView === 'assault' && assaultStep === 3) renderAssaultShips();
+          }
+        }
         galaxyFx.syncVisible();
         menuPreview3d.syncVisible();
         if (isPaused) {
@@ -4980,6 +5087,7 @@ const launchWithBattlefrontZoom = async (
   preloadHint?: { mapId?: string; extraFotgKeys?: readonly FotgModelKey[] },
 ) => {
   audio.init();
+  if (isMobileDevice) menuPreview3d.releaseGpuResources(true);
   menuOverlay.style.display = 'none';
   galaxyFx.syncVisible();
   menuPreview3d.syncVisible();
@@ -5054,9 +5162,43 @@ const launchAssault = () => {
   );
 };
 
+const roguePreloadHint = (spec: RogueMissionSpec, shipVariant: ShipVariant): { mapId: string; extraFotgKeys: FotgModelKey[] } => {
+  const extra = new Set<FotgModelKey>(['starfighter']);
+  if (!isOgShipVariant(shipVariant)) extra.add(shipVariant as FotgModelKey);
+  for (const w of spec.waves) {
+    if (!isOgShipVariant(w.variant)) extra.add(w.variant as FotgModelKey);
+  }
+  return { mapId: 'rogue', extraFotgKeys: [...extra] };
+};
+
 const launchNonnah = () => {
   const shipMeta = NONNAH_REBEL_SHIPS.find((s) => s.variant === selectedNonnahShip) ?? NONNAH_REBEL_SHIPS[0];
   setView('main');
+  if (pendingRebelMission === 'scarif_battle') {
+    void launchWithBattlefrontZoom(
+      'scarif',
+      (g) => {
+        g.startScarifBattle(selectedNonnahShip);
+      },
+      'Battle of Scarif: Rogue One',
+      `Rogue One / Scarif / ${shipMeta?.name ?? 'Rebel Starfighter'}`,
+      {
+        mapId: 'scarif',
+        extraFotgKeys: [
+          selectedNonnahShip as FotgModelKey,
+          'shield_gate',
+          'isd',
+          'homeone',
+          'nebulonb',
+          'cr90',
+          'atat',
+          'atst',
+          'death_star_ii',
+        ],
+      },
+    );
+    return;
+  }
   if (pendingRebelMission === 'corellia') {
     void launchWithBattlefrontZoom(
       'corellia',
@@ -5078,6 +5220,7 @@ const launchNonnah = () => {
       },
       spec.title,
       `${spec.series} / ${spec.planetName} / ${shipMeta?.name ?? 'Rebel Starfighter'}`,
+      roguePreloadHint(spec, selectedNonnahShip),
     );
     return;
   }
@@ -5152,6 +5295,12 @@ function confirmSquadronMission() {
   } else if (selectedSquadronMission === 'corellia') {
     pendingRebelMission = 'corellia';
     openSquadronBriefing('corellia', false);
+  } else if (selectedSquadronMission === 'scarif_battle') {
+    pendingRebelMission = 'scarif_battle';
+    selectedNonnahShip = 'starfighter';
+    renderNonnahShips();
+    syncNonnahChrome();
+    setView('nonnah');
   } else if (selectedSquadronMission === 'kile2') {
     pendingRebelMission = 'kile2';
     openSquadronBriefing('kile2', false);
@@ -5504,7 +5653,7 @@ const runAction = (act: string) => {
     void launchWithBattlefrontZoom(
       'meridian',
       (g) => {
-        if (g.order66?.active || g.campaign?.active || g.assault?.active || g.nonnah?.active || g.sullust?.active || g.corellia?.active || g.kile2?.active || g.rogue?.active || g.jediStarfighter?.active || g.republicCommando?.active || g.podrace?.active) g.returnToMeridianIsle();
+        if (g.order66?.active || g.campaign?.active || g.assault?.active || g.nonnah?.active || g.sullust?.active || g.corellia?.active || g.kile2?.active || g.rogue?.active || g.scarifBattle?.active || g.jediStarfighter?.active || g.republicCommando?.active || g.podrace?.active) g.returnToMeridianIsle();
       },
       'Meridian Isle',
       'Open World Sandbox',
@@ -5541,7 +5690,7 @@ const runAction = (act: string) => {
         'meridian',
         (g) => {
           if (!g.started) g.started = true;
-          if (g.order66?.active || g.campaign?.active || g.assault?.active || g.nonnah?.active || g.sullust?.active || g.corellia?.active || g.kile2?.active || g.rogue?.active || g.jediStarfighter?.active || g.republicCommando?.active || g.podrace?.active) g.returnToMeridianIsle();
+          if (g.order66?.active || g.campaign?.active || g.assault?.active || g.nonnah?.active || g.sullust?.active || g.corellia?.active || g.kile2?.active || g.rogue?.active || g.scarifBattle?.active || g.jediStarfighter?.active || g.republicCommando?.active || g.podrace?.active) g.returnToMeridianIsle();
           g.teleportTo(zone);
         },
         'Meridian Isle',
@@ -5564,13 +5713,13 @@ const runAction = (act: string) => {
       pendingOpts.graphicsMode = next;
       const label =
         next === 'ultra_low'
-          ? 'Ultra-Lite (Handy / Low-RAM)'
+          ? 'Lite PBR (Low-RAM / 30 FPS)'
           : next === 'mobile'
-            ? 'Mobile (Rogue Squadron 3D Fast)'
+            ? 'Mobile PBR (Crisp 30 FPS + IBL)'
             : next === 'performance'
-              ? 'Performance (High FPS)'
+              ? 'Performance (60 FPS)'
               : next === 'pc'
-                ? 'PC High (4x MSAA + 60+ FPS dGPU)'
+                ? 'PC High (4x MSAA + 60 FPS dGPU)'
                 : next === 'quality'
                   ? 'Ultra Quality (Photorealistic GTAO)'
                   : 'Auto (Adaptive FPS)';
@@ -5887,18 +6036,22 @@ mcReplayBtn.addEventListener('click', () => {
       `${circuitMeta.subtitle} / ${podMeta.pilotName} (${podMeta.craftName})`,
     );
   } else if (game?.jediStarfighter?.active) {
+    const v = game.jediStarfighter.playerVariant;
     void launchWithBattlefrontZoom(
       'geonosis',
-      (g) => g.startJediStarfighter(false, g.jediStarfighter.playerVariant),
+      (g) => g.startJediStarfighter(false, v),
       'Geonosis: Hammer and Anvil',
       'Star Wars: Jedi Starfighter / Republic Hangar Bay',
+      { mapId: 'geonosis', extraFotgKeys: [v as FotgModelKey, 'delta7', 'delta7b', 'eta2_yoda'] },
     );
   } else if (game?.sullust?.active) {
+    const v = game.sullust.playerVariant;
     void launchWithBattlefrontZoom(
       'sullust',
-      (g) => g.startSullust(false, g.sullust.playerVariant),
+      (g) => g.startSullust(false, v),
       'Raid on Sullust',
       'Rogue Squadron / Mission 14 / Rebel Hangar Bay',
+      { mapId: 'sullust', extraFotgKeys: [v as FotgModelKey] },
     );
   } else if (game?.corellia?.active) {
     const shipMeta = NONNAH_REBEL_SHIPS.find((s) => s.variant === selectedNonnahShip) ?? NONNAH_REBEL_SHIPS[0];
@@ -5907,6 +6060,7 @@ mcReplayBtn.addEventListener('click', () => {
       (g) => g.startCorelliaMission(selectedNonnahShip),
       'Defection at Corellia',
       `Rogue Squadron / Coronet Bay / ${shipMeta?.name ?? 'Rebel Starfighter'}`,
+      { mapId: 'corellia', extraFotgKeys: [selectedNonnahShip as FotgModelKey] },
     );
   } else if (game?.rogue?.active) {
     const spec = getRogueMissionSpec(game.rogue.missionId);
@@ -5916,6 +6070,29 @@ mcReplayBtn.addEventListener('click', () => {
       (g) => g.startRogueMission(spec.id, selectedNonnahShip),
       spec.title,
       `${spec.series} / ${spec.planetName} / ${shipMeta?.name ?? 'Rebel Starfighter'}`,
+      roguePreloadHint(spec, selectedNonnahShip),
+    );
+  } else if (game?.scarifBattle?.active) {
+    const shipMeta = NONNAH_REBEL_SHIPS.find((s) => s.variant === selectedNonnahShip) ?? NONNAH_REBEL_SHIPS[0];
+    void launchWithBattlefrontZoom(
+      'scarif',
+      (g) => g.startScarifBattle(selectedNonnahShip),
+      'Battle of Scarif: Rogue One',
+      `Rogue One / Scarif / ${shipMeta?.name ?? 'Rebel Starfighter'}`,
+      {
+        mapId: 'scarif',
+        extraFotgKeys: [
+          selectedNonnahShip as FotgModelKey,
+          'shield_gate',
+          'isd',
+          'homeone',
+          'nebulonb',
+          'cr90',
+          'atat',
+          'atst',
+          'death_star_ii',
+        ],
+      },
     );
   } else if (game?.kile2?.active) {
     const shipMeta = NONNAH_REBEL_SHIPS.find((s) => s.variant === selectedNonnahShip) ?? NONNAH_REBEL_SHIPS[0];
@@ -5924,6 +6101,7 @@ mcReplayBtn.addEventListener('click', () => {
       (g) => g.startKile2Mission(selectedNonnahShip),
       'Assault on Kile II',
       `Rogue Squadron / Kile II Canyons / ${shipMeta?.name ?? 'Rebel Starfighter'}`,
+      { mapId: 'kile2', extraFotgKeys: [selectedNonnahShip as FotgModelKey] },
     );
   } else if (game?.nonnah?.active) {
     const shipMeta = NONNAH_REBEL_SHIPS.find((s) => s.variant === selectedNonnahShip) ?? NONNAH_REBEL_SHIPS[0];
@@ -5932,6 +6110,7 @@ mcReplayBtn.addEventListener('click', () => {
       (g) => g.startNonnah(selectedNonnahShip),
       'The Search for the Nonnah',
       `Rogue Squadron / Chorax / ${shipMeta?.name ?? 'Rebel Starfighter'}`,
+      { mapId: 'nonnah', extraFotgKeys: [selectedNonnahShip as FotgModelKey] },
     );
   } else if (game?.campaign?.active) {
     if (game.campaign.completed) {
@@ -6292,6 +6471,7 @@ async function openMainMenuWorkbench() {
   galaxyFx.syncVisible();
   menuPreview3d.syncVisible();
   g.openSaberWorkbench(() => {
+    menuPreview3d.unlockMobileMenuRenderer();
     menuPreview3d.setSuppressed(false);
     if (returnToMenu) {
       g.input.pad.prev = g.input.pad.buttons.slice();
@@ -6335,6 +6515,7 @@ function closeShowcaseViewer() {
   menuPreview3d.closeFullscreenShowcase();
   sc3dLoadingBadge.style.display = 'none';
   showcase3dOverlay.style.display = 'none';
+  menuPreview3d.unlockMobileMenuRenderer();
   menuPreview3d.setSuppressed(false);
   menuOverlay.style.display = 'flex';
   if (closedItem && showcaseSelectedCategory === null) {
@@ -6448,3 +6629,208 @@ window.addEventListener('keydown', (e) => {
     closeShowcaseViewer();
   }
 }, true);
+
+const _envshotParam = new URLSearchParams(window.location.search).get('envshot');
+if (_envshotParam) {
+  document.body.classList.add('envshot-mode');
+  gameCanvas.classList.add('activeScene');
+  pendingOpts.graphicsMode = 'pc';
+  menuPreview3d.setSuppressed(true);
+  galaxyFx.setFocus('none', false);
+  void (async () => {
+    try {
+      const g = await ensureGame();
+      if (!g) throw new Error('Game failed to initialize for envshot');
+      await g.setupEnvshot(_envshotParam);
+    } catch (err) {
+      (window as unknown as { __envshotError?: string }).__envshotError = String(err);
+      console.error('envshot error:', err);
+    }
+  })();
+}
+
+const _animbenchParam = new URLSearchParams(window.location.search).get('animbench');
+if (_animbenchParam) {
+  document.body.classList.add('envshot-mode');
+  gameCanvas.classList.add('activeScene');
+  pendingOpts.graphicsMode = 'pc';
+  menuPreview3d.setSuppressed(true);
+  galaxyFx.setFocus('none', false);
+  void (async () => {
+    try {
+      const g = await ensureGame();
+      if (!g) throw new Error('Game failed to initialize for animbench');
+      await g.setupAnimbench();
+    } catch (err) {
+      (window as unknown as { __animbenchError?: string }).__animbenchError = String(err);
+      console.error('animbench error:', err);
+    }
+  })();
+}
+
+const _missiontestParam = new URLSearchParams(window.location.search).get('missiontest');
+if (_missiontestParam) {
+  document.body.classList.add('envshot-mode');
+  gameCanvas.classList.add('activeScene');
+  const startMode = (_missiontestParam === 'mobile' || _missiontestParam === 'ultra_low' ? _missiontestParam : 'pc') as GraphicsMode;
+  pendingOpts.graphicsMode = startMode;
+  menuPreview3d.setSuppressed(true);
+  galaxyFx.setFocus('none', false);
+  const winAny = window as unknown as Record<string, unknown>;
+  winAny.__missionTestReady = false;
+  winAny.__missionTestErrors = [] as string[];
+  window.addEventListener('error', (ev) => {
+    (winAny.__missionTestErrors as string[]).push(`window.error: ${ev.message || String(ev.error)}`);
+  });
+  window.addEventListener('unhandledrejection', (ev) => {
+    (winAny.__missionTestErrors as string[]).push(`unhandledrejection: ${String(ev.reason)}`);
+  });
+  void (async () => {
+    try {
+      const g = await ensureGame();
+      if (!g) throw new Error('Game failed to initialize for missiontest');
+      g.setGraphicsMode(startMode);
+      g.started = true;
+      g.paused = false;
+      winAny.__missionTest = {
+        setGraphicsMode(mode: GraphicsMode) {
+          g.setGraphicsMode(mode);
+          return mode;
+        },
+        getCatalog() {
+          return {
+            rogue: ROGUE_MISSIONS.map((m) => ({ id: m.id, ship: m.defaultShip })),
+            assault: ASSAULT_MAPS.map((m) => ({ id: m.id, era: m.era })),
+          };
+        },
+        async testMission(cfg: {
+          kind: string;
+          id?: string;
+          variant?: ShipVariant;
+          era?: AssaultEra;
+          skipHangar?: boolean;
+          checkpoint?: number;
+          circuit?: PodraceCircuitId;
+          cityMode?: CoruscantModeKind;
+          steps?: number;
+        }) {
+          const errs = winAny.__missionTestErrors as string[];
+          const beforeErrs = errs.length;
+          try {
+            let startFn: () => void;
+            let hint: { mapId: string; extraFotgKeys?: FotgModelKey[] } | undefined;
+            if (cfg.kind === 'rogue') {
+              const spec = getRogueMissionSpec((cfg.id ?? 'rs_mos_eisley') as RogueMissionId);
+              const v = cfg.variant ?? spec.defaultShip;
+              startFn = () => g.startRogueMission(spec.id, v);
+              hint = roguePreloadHint(spec, v);
+            } else if (cfg.kind === 'scarif_battle') {
+              const v = cfg.variant ?? 'starfighter';
+              startFn = () => g.startScarifBattle(v);
+              hint = { mapId: 'scarif', extraFotgKeys: [v as FotgModelKey, 'shield_gate', 'isd', 'homeone', 'nebulonb', 'cr90', 'atat', 'atst', 'death_star_ii'] };
+            } else if (cfg.kind === 'nonnah') {
+              const v = cfg.variant ?? 'starfighter';
+              startFn = () => g.startNonnah(v);
+              hint = { mapId: 'nonnah', extraFotgKeys: [v as FotgModelKey] };
+            } else if (cfg.kind === 'corellia') {
+              const v = cfg.variant ?? 'starfighter';
+              startFn = () => g.startCorelliaMission(v);
+              hint = { mapId: 'corellia', extraFotgKeys: [v as FotgModelKey] };
+            } else if (cfg.kind === 'kile2') {
+              const v = cfg.variant ?? 'starfighter';
+              startFn = () => g.startKile2Mission(v);
+              hint = { mapId: 'kile2', extraFotgKeys: [v as FotgModelKey] };
+            } else if (cfg.kind === 'sullust') {
+              const v = cfg.variant ?? 'ywing';
+              startFn = () => g.startSullust(!!cfg.skipHangar, v);
+              hint = { mapId: 'sullust', extraFotgKeys: [v as FotgModelKey] };
+            } else if (cfg.kind === 'jediStarfighter') {
+              const v = cfg.variant ?? 'delta7';
+              startFn = () => g.startJediStarfighter(!!cfg.skipHangar, v);
+              hint = { mapId: 'geonosis', extraFotgKeys: [v as FotgModelKey, 'delta7', 'delta7b', 'eta2_yoda'] };
+            } else if (cfg.kind === 'assault') {
+              const mapId = (cfg.id ?? 'coruscant') as AssaultMapId;
+              const era = cfg.era ?? 'gcw';
+              const v: ShipVariant = cfg.variant ?? (era === 'clone_wars' ? 'arc170' : era === 'old_republic' ? 'ebon_hawk' : era === 'sequel' ? 'xwing_t70' : era === 'yuuzhan_vong' ? 'xj_wing' : 'starfighter');
+              startFn = () => g.startStarshipAssault(mapId, 'alliance', v, era);
+              hint = { mapId, extraFotgKeys: [v as FotgModelKey] };
+            } else if (cfg.kind === 'republicCommando') {
+              startFn = () => g.startRepublicCommando();
+            } else if (cfg.kind === 'order66') {
+              startFn = () => g.startOrder66Mission(false);
+            } else if (cfg.kind === 'campaign') {
+              const cp = cfg.checkpoint ?? 0;
+              startFn = () => g.startCampaign(cp > 0, cp);
+            } else if (cfg.kind === 'tython') {
+              startFn = () => g.startTythonFreeRoam();
+            } else if (cfg.kind === 'podrace') {
+              const circuit = (cfg.circuit ?? 'boonta_eve') as PodraceCircuitId;
+              startFn = () => g.startTatooinePodrace('anakin', circuit, false);
+            } else if (cfg.kind === 'coruscantCity') {
+              const cm = (cfg.cityMode ?? 'chase') as CoruscantModeKind;
+              startFn = () => g.startCoruscantCity(cm, 'xj6');
+            } else {
+              startFn = () => g.returnToMeridianIsle(true);
+            }
+            await g.prepareAndVerifyMission(startFn, undefined, hint);
+            g.hyperspace?.cancel();
+            g.started = true;
+            g.paused = false;
+            const steps = cfg.steps ?? 20;
+            const dt = 1 / 30;
+            const gPriv = g as unknown as { update: (d: number) => void; visuals: (d: number) => void };
+            for (let i = 0; i < steps; i++) {
+              if (g.activeShip && i === 4) {
+                g.activeShip.sfoilTarget = g.activeShip.sfoilTarget > 0.5 ? 0 : 1;
+              }
+              if (g.activeShip && i === 10) {
+                g.activeShip.sfoilTarget = 1;
+              }
+              gPriv.update(dt);
+              gPriv.visuals(dt);
+            }
+            const fp = g.focusPos();
+            const finite = Number.isFinite(fp.x) && Number.isFinite(fp.y) && Number.isFinite(fp.z);
+            const newErrs = errs.slice(beforeErrs);
+            return {
+              ok: finite && newErrs.length === 0,
+              finite,
+              errors: newErrs,
+              focusPos: [fp.x, fp.y, fp.z],
+              drawCalls: g.renderer.info.render.calls,
+              triangles: g.renderer.info.render.triangles,
+              rogueStage: g.rogue?.active ? g.rogue.getObjective().title : null,
+            };
+          } catch (e) {
+            return {
+              ok: false,
+              finite: false,
+              errors: [...errs.slice(beforeErrs), String(e)],
+              focusPos: null,
+              drawCalls: 0,
+              triangles: 0,
+            };
+          }
+        },
+        captureView(camPos?: [number, number, number], lookAt?: [number, number, number]) {
+          g.hyperspace?.cancel();
+          if (camPos && lookAt) {
+            g.camera.position.set(camPos[0], camPos[1], camPos[2]);
+            g.camera.lookAt(lookAt[0], lookAt[1], lookAt[2]);
+            g.camera.updateMatrixWorld();
+          }
+          g.syncSkyboxesToCamera(g.camera);
+          g.cinematic.render();
+          return {
+            cam: [g.camera.position.x, g.camera.position.y, g.camera.position.z],
+            drawCalls: g.renderer.info.render.calls,
+          };
+        },
+      };
+      winAny.__missionTestReady = true;
+    } catch (err) {
+      winAny.__missionTestError = String(err);
+      console.error('missiontest error:', err);
+    }
+  })();
+}

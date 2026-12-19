@@ -121,7 +121,7 @@ export interface V5RInstance {
  * Instantiate the Speed Dreams Vulture V5.R (Corvette C5.R) with working steerable/spinning wheels
  * and reactive brake-light material. Pass `tintHex` to tint the livery (or undefined for original livery).
  */
-export function createV5RCarMesh(tintHex?: number): V5RInstance | null {
+export function createV5RCarMesh(tintHex?: number, isMobile = false): V5RInstance | null {
   if (!SRC) return null;
   const { meta, bodyParts, wheelParts, textures } = SRC;
   const bodyGroup = new THREE.Group();
@@ -142,14 +142,26 @@ export function createV5RCarMesh(tintHex?: number): V5RInstance | null {
     const map = textures.get(texName) ?? null;
     let mat: THREE.Material;
     if (rolle === 'glas' || rolle === 'scheinwerferglas') {
-      mat = new THREE.MeshStandardMaterial({
-        map,
-        color: 0x202b38,
-        roughness: 0.1,
-        metalness: 0.75,
-        transparent: true,
-        opacity: rolle === 'scheinwerferglas' ? 0.55 : 0.78,
-      });
+      mat = isMobile
+        ? new THREE.MeshStandardMaterial({
+            map,
+            color: 0x202b38,
+            roughness: 0.1,
+            metalness: 0.75,
+            transparent: true,
+            opacity: rolle === 'scheinwerferglas' ? 0.55 : 0.78,
+          })
+        : new THREE.MeshPhysicalMaterial({
+            map,
+            color: 0x202b38,
+            roughness: 0.05,
+            metalness: 0.65,
+            clearcoat: 1.0,
+            clearcoatRoughness: 0.04,
+            envMapIntensity: 1.9,
+            transparent: true,
+            opacity: rolle === 'scheinwerferglas' ? 0.55 : 0.78,
+          });
     } else if (rolle === 'scheinwerfer') {
       mat = new THREE.MeshStandardMaterial({
         map,
@@ -160,12 +172,23 @@ export function createV5RCarMesh(tintHex?: number): V5RInstance | null {
       });
     } else {
       const tint = tintHex !== undefined && texName === 'ls1-vulture-v5r.jpg' ? tintHex : 0xffffff;
-      mat = new THREE.MeshStandardMaterial({
-        map,
-        color: tint,
-        roughness: texName === 'carbon.jpg' ? 0.55 : 0.34,
-        metalness: texName === 'carbon.jpg' ? 0.25 : 0.32,
-      });
+      const isCarbon = texName === 'carbon.jpg';
+      mat = isMobile
+        ? new THREE.MeshStandardMaterial({
+            map,
+            color: tint,
+            roughness: isCarbon ? 0.55 : 0.34,
+            metalness: isCarbon ? 0.25 : 0.32,
+          })
+        : new THREE.MeshPhysicalMaterial({
+            map,
+            color: tint,
+            roughness: isCarbon ? 0.44 : 0.22,
+            metalness: isCarbon ? 0.32 : 0.38,
+            clearcoat: 1.0,
+            clearcoatRoughness: isCarbon ? 0.22 : 0.08,
+            envMapIntensity: 1.6,
+          });
     }
     bodyMatCache.set(key, mat);
     return mat;
@@ -186,10 +209,12 @@ export function createV5RCarMesh(tintHex?: number): V5RInstance | null {
   const getWheelMat = (texName: string) => {
     let m = wheelMatCache.get(texName);
     if (!m) {
+      const isTyre = texName === 'tyre.jpg';
       m = new THREE.MeshStandardMaterial({
         map: textures.get(texName) ?? null,
-        roughness: texName === 'tyre.jpg' ? 0.88 : 0.32,
-        metalness: texName === 'tyre.jpg' ? 0.05 : 0.78,
+        roughness: isTyre ? 0.90 : isMobile ? 0.32 : 0.22,
+        metalness: isTyre ? 0.04 : isMobile ? 0.78 : 0.88,
+        envMapIntensity: isTyre ? 0.75 : isMobile ? 1.0 : 1.45,
       });
       wheelMatCache.set(texName, m);
     }

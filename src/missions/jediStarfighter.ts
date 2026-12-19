@@ -1026,13 +1026,15 @@ export class JediStarfighterMission {
     const c = document.createElement('canvas');
     c.width = 64;
     c.height = 128;
-    const ctx = c.getContext('2d')!;
-    const g = ctx.createLinearGradient(0, 0, 0, 128);
-    g.addColorStop(0.0, 'rgba(255, 224, 185, 0.58)');
-    g.addColorStop(0.55, 'rgba(255, 195, 145, 0.16)');
-    g.addColorStop(1.0, 'rgba(255, 175, 120, 0.0)');
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, 64, 128);
+    const ctx = c.getContext('2d');
+    if (ctx) {
+      const g = ctx.createLinearGradient(0, 0, 0, 128);
+      g.addColorStop(0.0, 'rgba(255, 224, 185, 0.58)');
+      g.addColorStop(0.55, 'rgba(255, 195, 145, 0.16)');
+      g.addColorStop(1.0, 'rgba(255, 175, 120, 0.0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 64, 128);
+    }
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
     return tex;

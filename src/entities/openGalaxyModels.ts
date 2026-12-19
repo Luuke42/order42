@@ -1,7 +1,17 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { assetUrl } from '../core/assetUrl';
+import { assetUrl, withGlbCacheBust } from '../core/assetUrl';
 import { applyPbrSurface } from '../world/pbrMaterials';
+import {
+  attachAztecDetailShader,
+  attachStarshipMetalShader,
+  disposeObjectTree,
+  downscaleMobileTexture,
+  isFotgUltraLowMode,
+  runSerializedMobile,
+  stripSecondaryPbrMapsOnMobile,
+  type ShipMetalProfile,
+} from './fotgModels';
 import type { BuiltShipMesh, FoilPivot } from './shipMeshes';
 
 export type OgModelKey =
@@ -401,6 +411,78 @@ const ogCache: Partial<Record<OgModelKey, THREE.Group>> = {};
 const ogPending: Partial<Record<OgModelKey, Promise<THREE.Group | null>>> = {};
 const ogBoundsCache: Partial<Record<OgModelKey, { min: THREE.Vector3; max: THREE.Vector3; size: THREE.Vector3 }>> = {};
 
+interface OgHardpointSpec {
+  engines: readonly (readonly [number, number, number])[];
+  muzzles: readonly (readonly [number, number, number])[];
+  contrails?: readonly (readonly [number, number, number])[];
+  engR: number;
+  engLen: number;
+}
+
+const OG_SHIP_HARDPOINTS: Record<OgPlayableShipVariant, OgHardpointSpec> = {
+  btlb_ywing: { engines: [[-2.600, -0.220, -7.980], [2.600, -0.220, -7.980]], muzzles: [[-0.340, -0.220, 8.980], [0.340, -0.220, 8.980]], engR: 0.440, engLen: 3.100 },
+  t6_shuttle: { engines: [[-4.442, 0.199, -9.805], [4.442, 0.199, -9.805]], muzzles: [[-10.560, 0.869, 4.826], [10.560, 0.869, 4.826]], engR: 0.340, engLen: 2.800 },
+  gauntlet: { engines: [[-4.988, -0.020, -12.139], [4.984, -0.021, -12.138]], muzzles: [[-5.018, -0.021, 5.559], [5.018, -0.116, 5.559]], engR: 0.420, engLen: 3.200 },
+  naboo_cruiser: { engines: [[-4.115, 0.520, -13.972], [4.115, 0.519, -13.973]], muzzles: [[-3.787, 0.508, 6.300], [3.787, 0.508, 6.300]], engR: 0.360, engLen: 3.000 },
+  nu_shuttle: { engines: [[-2.209, 1.329, -5.249], [2.211, 1.329, -5.249]], muzzles: [[-3.769, -1.733, 2.627], [3.769, -1.733, 2.627]], engR: 0.300, engLen: 2.600 },
+  umbaran_fighter: { engines: [[-2.163, 3.159, -3.738], [2.177, 3.138, -3.736]], muzzles: [[-2.348, -2.380, 1.865], [2.348, -2.380, 1.865]], engR: 0.240, engLen: 2.400 },
+  fo_tie_interceptor: { engines: [[-3.287, -0.010, -4.516], [3.287, -0.020, -4.517]], muzzles: [[-4.226, 3.015, 2.110], [4.226, 3.015, 2.110]], engR: 0.220, engLen: 2.200 },
+  aurek: { engines: [[-2.701, -0.158, -5.376], [2.701, -0.158, -5.376]], muzzles: [[-1.011, -0.005, 2.475], [1.011, -0.288, 2.475]], engR: 0.260, engLen: 2.500 },
+  sith_fighter: { engines: [[-1.710, 0.236, -3.909], [1.710, 0.236, -3.909]], muzzles: [[-2.798, -0.851, 1.800], [2.798, -0.851, 1.800]], engR: 0.220, engLen: 2.200 },
+  sith_interceptor: { engines: [[-0.829, 1.111, -3.563], [0.829, 1.110, -3.563]], muzzles: [[-3.960, -1.951, 1.735], [3.960, -1.951, 1.735]], engR: 0.210, engLen: 2.200 },
+  sith_bomber: { engines: [[-4.060, 0.000, -4.651], [4.060, 0.000, -4.651]], muzzles: [[-4.840, -2.634, 2.184], [4.840, -2.634, 2.184]], engR: 0.260, engLen: 2.400 },
+  ebon_hawk: { engines: [[-2.948, -0.199, -10.936], [2.963, -0.184, -10.929]], muzzles: [[-10.028, -1.136, 5.400], [10.028, -1.136, 5.400]], engR: 0.440, engLen: 3.400 },
+  sith_fury: { engines: [[-4.571, -0.383, -10.869], [-4.571, 0.404, -10.869], [4.571, -0.383, -10.869], [4.571, 0.404, -10.869]], muzzles: [[-4.859, 0.844, 6.791], [4.859, 0.844, 6.791]], engR: 0.340, engLen: 3.000 },
+  xj_wing: { engines: [[1.247, 1.240, -6.140], [-1.247, 1.240, -6.140], [1.250, -1.240, -6.140], [-1.250, -1.240, -6.140]], muzzles: [[5.080, 1.731, 2.374], [-5.080, 1.731, 2.375], [5.083, -1.731, 2.375], [-5.083, -1.731, 2.374]], contrails: [[5.080, 1.731, -4.250], [-5.080, 1.731, -4.250]], engR: 0.340, engLen: 2.700 },
+  moldycrow: { engines: [[-3.420, -0.337, -10.843], [3.409, -0.338, -10.843]], muzzles: [[-1.726, -1.498, 5.400], [1.726, -1.498, 5.400]], engR: 0.380, engLen: 3.000 },
+  yt2400: { engines: [[-0.331, -0.814, -7.733], [-0.370, 0.802, -7.785], [0.331, -0.814, -7.733], [0.370, 0.802, -7.785]], muzzles: [[-10.560, -0.188, 4.040], [10.456, 0.000, 4.040]], engR: 0.360, engLen: 2.900 },
+  tie_interceptor_181: { engines: [[-1.014, 0.002, -3.599], [1.014, 0.002, -3.599]], muzzles: [[-3.130, 1.027, 3.744], [3.130, 1.027, 3.744], [-3.130, -1.027, 3.744], [3.130, -1.027, 3.744]], engR: 0.210, engLen: 2.200 },
+  tie_interceptor_royal: { engines: [[-1.014, 0.002, -3.599], [1.014, 0.002, -3.599]], muzzles: [[-3.130, 1.027, 3.744], [3.130, 1.027, 3.744], [-3.130, -1.027, 3.744], [3.130, -1.027, 3.744]], engR: 0.210, engLen: 2.200 },
+  tie_hunter: { engines: [[-0.800, 0.000, -4.408], [0.800, 0.000, -4.408]], muzzles: [[-3.736, -1.590, 2.295], [3.736, 1.590, 2.295], [-3.736, 1.590, 2.295], [3.736, -1.590, 2.295]], engR: 0.240, engLen: 2.400 },
+  tie_reaper: { engines: [[-3.486, 0.000, -10.726], [3.486, 0.000, -10.726]], muzzles: [[-6.387, -3.190, 4.950], [6.387, 3.190, 4.950]], engR: 0.360, engLen: 3.100 },
+  assault_gunboat: { engines: [[-1.363, -1.767, -4.570], [1.362, -1.767, -4.570]], muzzles: [[-2.054, -2.326, 2.187], [2.052, -2.326, 2.187], [-1.050, -1.200, 2.187], [1.050, -1.200, 2.187]], engR: 0.260, engLen: 2.500 },
+  missile_boat: { engines: [[-1.471, -1.121, -6.049], [1.471, -1.121, -6.123]], muzzles: [[-6.160, -2.256, 2.942], [6.160, -2.256, 2.942], [-2.500, -1.200, 2.942], [2.500, -1.200, 2.942]], engR: 0.300, engLen: 2.700 },
+  skipray: { engines: [[-0.417, -0.303, -10.347], [0.417, -0.303, -10.347], [-0.417, 0.303, -10.347], [0.417, 0.303, -10.347]], muzzles: [[-3.765, -2.062, 4.950], [3.765, -2.062, 4.950]], engR: 0.320, engLen: 2.900 },
+  vt49: { engines: [[-3.110, 0.582, -13.255], [3.109, 0.587, -13.254]], muzzles: [[-6.686, -1.020, 6.300], [6.686, -1.298, 6.300]], engR: 0.420, engLen: 3.300 },
+  clawcraft: { engines: [[0.000, 0.000, -4.282]], muzzles: [[-1.787, 0.829, 1.980], [1.787, 0.829, 1.980]], engR: 0.250, engLen: 2.400 },
+  punishing_one: { engines: [[-2.754, 0.335, -8.912], [4.600, -0.435, -9.383]], muzzles: [[-7.700, -0.608, 4.500], [7.700, -0.608, 4.500]], engR: 0.360, engLen: 3.000 },
+  mist_hunter: { engines: [[-1.877, 1.265, -9.403], [1.839, 1.265, -9.403]], muzzles: [[-1.288, 0.573, 4.500], [1.265, 0.573, 4.500]], engR: 0.340, engLen: 2.900 },
+  fo_tie: { engines: [[-2.611, 0.000, -3.080], [2.611, 0.000, -3.080]], muzzles: [[-2.478, 0.486, 1.444], [2.478, 0.486, 1.444]], engR: 0.200, engLen: 2.000 },
+  fo_tie_sf: { engines: [[-2.752, 0.001, -3.246], [2.752, 0.001, -3.246]], muzzles: [[-2.612, 0.513, 1.522], [2.612, 0.513, 1.522]], engR: 0.210, engLen: 2.100 },
+  fo_tie_bomber: { engines: [[-1.300, -0.100, -0.553], [1.300, -0.100, -0.553]], muzzles: [[-2.685, -0.099, 2.160], [2.685, -0.099, 2.160]], engR: 0.250, engLen: 2.400 },
+  vong_coralskipper: { engines: [[-0.439, 0.020, -5.178], [0.000, 0.020, -5.178], [0.439, 0.020, -5.178]], muzzles: [[-1.619, 0.102, 2.430], [1.615, 0.102, 2.430]], engR: 0.300, engLen: 2.500 },
+  vong_gunship: { engines: [[-1.650, -0.344, -8.866], [-0.450, 0.120, -9.041], [0.450, 0.120, -9.041], [1.650, -0.344, -8.866]], muzzles: [[-3.502, 0.000, 4.172], [3.431, 0.000, 4.172]], engR: 0.340, engLen: 2.800 },
+};
+
+const OG_CAPITAL_AND_STATION_KEYS: ReadonlySet<OgModelKey> = new Set<OgModelKey>([
+  'victory1', 'victory2', 'immobilizer418', 'quasar_fire', 'lancer', 'raider_corvette',
+  'pelta_republic', 'pelta_phoenix', 'acclamator', 'providence', 'recusant', 'cis_missile_frigate',
+  'bblucrehulk', 'starforge', 'sith_destroyer', 'sith_battlecruiser', 'centurion', 'hammerhead',
+  'arc_hammer', 'finalizer', 'supremacy', 'starkiller_base', 'imp_shield_gen',
+  'golan1', 'golan2', 'golan3', 'spacebeacon', 'ds_globe',
+  'ds_tile01', 'ds_tile02', 'ds_tile03', 'ds_tile04', 'ds_tile05', 'ds_tile06',
+  'ds_trench01', 'ds_trench02', 'ds_trench03', 'ds_trench04', 'ds_trench05',
+  'ds_subtrench01', 'ds_subtrench02', 'ds_subtrench03', 'ds_hangar', 'ds_tower',
+  'container_a', 'container_i', 'atat_barge',
+]);
+
+function resolveOgMetalProfile(key: OgModelKey): ShipMetalProfile {
+  if (key === 'naboo_cruiser') return 'chrome';
+  if (
+    key === 'btlb_ywing' || key === 'xj_wing' || key === 'yt2400' ||
+    key === 'moldycrow' || key === 'ebon_hawk' || key === 'punishing_one' || key === 'mist_hunter'
+  ) {
+    return 'weathered';
+  }
+  if (
+    key === 'sith_fighter' || key === 'sith_interceptor' || key === 'sith_bomber' || key === 'sith_fury' ||
+    key === 'fo_tie' || key === 'fo_tie_sf' || key === 'fo_tie_interceptor' || key === 'fo_tie_bomber'
+  ) {
+    return 'anodized';
+  }
+  return 'alloy';
+}
+
 const UNTEXTURED_HULL_TINTS: Partial<Record<OgModelKey, { hex: number; rough: number; metal: number }>> = {
   starkiller_base: { hex: 0x7a828c, rough: 0.62, metal: 0.42 },
   golan1: { hex: 0x6f7782, rough: 0.56, metal: 0.52 },
@@ -409,12 +491,47 @@ const UNTEXTURED_HULL_TINTS: Partial<Record<OgModelKey, { hex: number; rough: nu
   spacebeacon: { hex: 0x88a4be, rough: 0.44, metal: 0.62 },
 };
 
-const _loader = new GLTFLoader();
+function upgradeToPhysicalPbr(sm: THREE.MeshStandardMaterial, opts: {
+  clearcoat: number;
+  clearcoatRoughness: number;
+  roughness?: number;
+  metalness?: number;
+  envMapIntensity?: number;
+  normalScale?: number;
+}): THREE.MeshPhysicalMaterial {
+  const pm = new THREE.MeshPhysicalMaterial({
+    name: sm.name,
+    color: sm.color.clone(),
+    map: sm.map,
+    normalMap: sm.normalMap,
+    normalScale: opts.normalScale ? new THREE.Vector2(opts.normalScale, opts.normalScale) : sm.normalScale.clone(),
+    roughnessMap: sm.roughnessMap,
+    metalnessMap: sm.metalnessMap,
+    aoMap: sm.aoMap,
+    emissive: sm.emissive.clone(),
+    emissiveMap: sm.emissiveMap,
+    emissiveIntensity: sm.emissiveIntensity,
+    roughness: opts.roughness ?? sm.roughness,
+    metalness: opts.metalness ?? sm.metalness,
+    clearcoat: opts.clearcoat,
+    clearcoatRoughness: opts.clearcoatRoughness,
+    envMapIntensity: opts.envMapIntensity ?? sm.envMapIntensity,
+    transparent: sm.transparent,
+    opacity: sm.opacity,
+    side: sm.side,
+  });
+  return pm;
+}
 
 function normalizeOgLoadedScene(key: OgModelKey, raw: THREE.Group, isMobile = false): THREE.Group {
   raw.name = `og-${key}`;
   const tint = UNTEXTURED_HULL_TINTS[key];
+  const isVong = key.startsWith('vong_');
+  const isCapOrStation = OG_CAPITAL_AND_STATION_KEYS.has(key);
+  const aniso = isMobile ? 4 : 8;
+  const ultraLow = isFotgUltraLowMode();
   let idxMat = 0;
+
   raw.traverse((o) => {
     const m = o as THREE.Mesh;
     if (!m.isMesh) return;
@@ -423,25 +540,104 @@ function normalizeOgLoadedScene(key: OgModelKey, raw: THREE.Group, isMobile = fa
     if (m.geometry && !m.geometry.attributes.normal) {
       m.geometry.computeVertexNormals();
     }
-    const mats = Array.isArray(m.material) ? m.material : [m.material];
-    for (const mt of mats) {
+    const wasArray = Array.isArray(m.material);
+    const mats: THREE.Material[] = Array.isArray(m.material) ? [...m.material] : [m.material];
+    let changedMatArray = false;
+
+    for (let i = 0; i < mats.length; i++) {
+      const mt = mats[i];
       if (!mt) continue;
       const sm = mt as THREE.MeshStandardMaterial;
-      if (sm.isMeshStandardMaterial) {
-        if (!sm.map && tint) {
-          const v = (idxMat % 3 === 0 ? 1.0 : idxMat % 3 === 1 ? 0.86 : 1.12);
+      if (!sm.isMeshStandardMaterial) continue;
+
+      const matName = `${sm.name || ''} ${m.name || ''}`;
+      const isCanopy = /canopy|glass|windshield|cockpit_win/i.test(matName);
+      const isGlow =
+        /glow|engine|thruster|magma|plasma|core|emissive|light/i.test(matName) ||
+        (sm.emissive && sm.emissive.r + sm.emissive.g + sm.emissive.b > 0.08);
+      const isDroid = /r2|r4|astro/i.test(matName);
+
+      if (!sm.map && !sm.normalMap) {
+        if (tint) {
+          const v = idxMat % 3 === 0 ? 1.0 : idxMat % 3 === 1 ? 0.86 : 1.12;
           sm.color.setHex(tint.hex).multiplyScalar(v);
           sm.roughness = tint.rough;
           sm.metalness = tint.metal;
           idxMat++;
-        } else {
-          sm.roughness = THREE.MathUtils.clamp(sm.roughness ?? 0.52, 0.28, 0.90);
-          sm.metalness = THREE.MathUtils.clamp(sm.metalness ?? 0.30, 0.05, 0.72);
         }
-        sm.envMapIntensity = Math.min(sm.envMapIntensity ?? 1.0, 1.2);
-        applyPbrSurface(sm, key.startsWith('vong_') ? 'darkBasalt' : 'imperialSteel');
-        sm.needsUpdate = true;
+        if (!isCanopy && !isGlow) {
+          applyPbrSurface(sm, isVong ? 'darkBasalt' : 'imperialSteel');
+        }
       }
+
+      if (isGlow) {
+        sm.emissiveIntensity = Math.max(sm.emissiveIntensity || 1.0, isVong ? 3.2 : 2.6);
+        sm.roughness = Math.min(sm.roughness ?? 0.3, 0.32);
+      } else if (isCanopy) {
+        if (!isMobile) {
+          mats[i] = upgradeToPhysicalPbr(sm, {
+            clearcoat: 1.0,
+            clearcoatRoughness: 0.06,
+            roughness: 0.08,
+            metalness: 0.16,
+            envMapIntensity: 1.85,
+          });
+          changedMatArray = true;
+        } else {
+          sm.roughness = 0.10;
+          sm.metalness = 0.18;
+          sm.envMapIntensity = 1.4;
+        }
+      } else {
+        if (key === 'naboo_cruiser') {
+          sm.metalness = Math.max(sm.metalness ?? 0.85, 0.92);
+          sm.roughness = Math.min(sm.roughness ?? 0.16, 0.12);
+        } else {
+          sm.roughness = THREE.MathUtils.clamp(sm.roughness ?? 0.48, 0.24, 0.88);
+          sm.metalness = THREE.MathUtils.clamp(sm.metalness ?? 0.30, 0.04, 0.78);
+        }
+
+        if (!isMobile) {
+          if (isVong) {
+            mats[i] = upgradeToPhysicalPbr(sm, {
+              clearcoat: 0.35,
+              clearcoatRoughness: 0.42,
+              envMapIntensity: 1.35,
+              normalScale: 1.35,
+            });
+            changedMatArray = true;
+          } else if (isCapOrStation) {
+            sm.envMapIntensity = 1.25;
+            attachAztecDetailShader(sm, key.startsWith('ds_') ? 18.0 : 12.0);
+          } else if (!isDroid) {
+            sm.envMapIntensity = key === 'naboo_cruiser' ? 1.85 : 1.35;
+            attachStarshipMetalShader(sm, 6.0, resolveOgMetalProfile(key));
+          }
+        } else {
+          downscaleMobileTexture(sm.map, isCapOrStation ? 512 : 384);
+          downscaleMobileTexture(sm.emissiveMap, isCapOrStation ? 256 : 192);
+          downscaleMobileTexture(sm.normalMap, 256);
+          stripSecondaryPbrMapsOnMobile(sm, ultraLow);
+          sm.envMapIntensity = Math.min(sm.envMapIntensity ?? 1.0, 1.15);
+        }
+      }
+
+      const activeMat = mats[i] as THREE.MeshStandardMaterial;
+      for (const tex of [
+        activeMat.map,
+        activeMat.normalMap,
+        activeMat.roughnessMap,
+        activeMat.metalnessMap,
+        activeMat.aoMap,
+        activeMat.emissiveMap,
+      ]) {
+        if (tex) tex.anisotropy = aniso;
+      }
+      activeMat.needsUpdate = true;
+    }
+
+    if (changedMatArray) {
+      m.material = wasArray ? mats : mats[0];
     }
   });
   raw.updateMatrixWorld(true);
@@ -458,8 +654,9 @@ export function loadOgModel(key: OgModelKey, isMobile = false): Promise<THREE.Gr
   let p = ogPending[key];
   if (!p) {
     const file = OG_MODEL_FILES[key];
-    p = _loader
-      .loadAsync(assetUrl(`assets/og/${file}`))
+    p = runSerializedMobile(isMobile, () =>
+      new GLTFLoader().loadAsync(withGlbCacheBust(assetUrl(`assets/og/${file}`))),
+    )
       .then((gltf) => {
         const norm = normalizeOgLoadedScene(key, gltf.scene, isMobile);
         ogCache[key] = norm;
@@ -468,10 +665,23 @@ export function loadOgModel(key: OgModelKey, isMobile = false): Promise<THREE.Gr
       .catch((err) => {
         console.warn(`Open-Galaxy GLB load failed [${key}]:`, err);
         return null;
+      })
+      .finally(() => {
+        if (ogPending[key] === p) delete ogPending[key];
       });
     ogPending[key] = p;
   }
   return p;
+}
+
+export function evictOgModelsExcept(keep: ReadonlySet<OgModelKey>): void {
+  for (const k of Object.keys(ogCache) as OgModelKey[]) {
+    if (keep.has(k)) continue;
+    const tpl = ogCache[k];
+    delete ogCache[k];
+    delete ogBoundsCache[k];
+    if (tpl) disposeObjectTree(tpl);
+  }
 }
 
 export function hasOgModel(key: OgModelKey): boolean {
@@ -540,6 +750,7 @@ export function getOgKeysForMap(mapId: string, era?: string): OgModelKey[] {
     case 'hoth':
       return [...common, 'victory1', 'victory2', 'pelta_phoenix', 'raider_corvette', 'quasar_fire', 'atat_barge', 'droid_probe_og', 'droid_ito', 'droid_mk4', 'droid_fx7', 'droid_21b', 'xj_wing', 'yt2400', 'tie_reaper', 'assault_gunboat', 'vt49', 'turret_2', 'turret_4'];
     case 'cloud_city':
+    case 'cloud_city_day':
       return [...common, 'quasar_fire', 'raider_corvette', 'lancer', 'pelta_phoenix', 'yt2400', 'moldycrow', 'punishing_one', 'mist_hunter', 'tie_interceptor_181', 'tie_interceptor_royal', 'skipray'];
     case 'scarif':
       return [...common, 'victory1', 'quasar_fire', 'lancer', 'raider_corvette', 'pelta_phoenix', 'container_a', 'container_i', 'tie_reaper', 'tie_hunter', 'xj_wing', 'moldycrow'];
@@ -603,13 +814,15 @@ function getOgGlowTex(): THREE.Texture {
   if (_ogGlowSpriteTex) return _ogGlowSpriteTex;
   const c = document.createElement('canvas');
   c.width = c.height = 64;
-  const ctx = c.getContext('2d')!;
-  const g = ctx.createRadialGradient(32, 32, 1, 32, 32, 31);
-  g.addColorStop(0, 'rgba(255,255,255,1)');
-  g.addColorStop(0.28, 'rgba(255,255,255,0.65)');
-  g.addColorStop(1, 'rgba(255,255,255,0)');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, 64, 64);
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    const g = ctx.createRadialGradient(32, 32, 1, 32, 32, 31);
+    g.addColorStop(0, 'rgba(255,255,255,1)');
+    g.addColorStop(0.28, 'rgba(255,255,255,0.65)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 64, 64);
+  }
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   t.needsUpdate = true;
@@ -674,29 +887,29 @@ export function buildOgFighterMesh(variant: OgPlayableShipVariant, mobileAiLite 
   const muzzleFlashes: THREE.Group[] = [];
   const foilPivots: FoilPivot[] = [];
 
-  const isWideTwin = sx > 6.5;
-  const engXs =
-    variant === 'btlb_ywing' || variant === 'xj_wing'
-      ? [-sx * 0.28, sx * 0.28]
-      : isWideTwin
-        ? [-sx * 0.18, sx * 0.18]
-        : [-sx * 0.08, sx * 0.08];
-  const engY = Math.max(-sy * 0.12, Math.min(sy * 0.12, 0));
-  const engZ = minZ + 0.12;
-  const engR = THREE.MathUtils.clamp(Math.min(sx, sy) * 0.095, 0.16, 0.56);
-  const engLen = THREE.MathUtils.clamp((maxZ - minZ) * 0.22, 1.8, 4.2);
+  const hp = OG_SHIP_HARDPOINTS[variant];
+  const engR = hp ? hp.engR * scale : THREE.MathUtils.clamp(Math.min(sx, sy) * 0.095, 0.16, 0.56);
+  const engLen = hp ? hp.engLen * scale : THREE.MathUtils.clamp((maxZ - minZ) * 0.22, 1.8, 4.2);
+  const engPositions: THREE.Vector3[] = hp
+    ? hp.engines.map(([x, y, z]) => new THREE.Vector3(x * scale, y * scale, z * scale))
+    : (variant === 'btlb_ywing' || variant === 'xj_wing'
+        ? [-sx * 0.28, sx * 0.28]
+        : sx > 6.5
+          ? [-sx * 0.18, sx * 0.18]
+          : [-sx * 0.08, sx * 0.08]
+      ).map((ex) => new THREE.Vector3(ex, Math.max(-sy * 0.12, Math.min(sy * 0.12, 0)), minZ + 0.12));
 
-  for (const ex of engXs) {
+  for (const ep of engPositions) {
     const glow = new THREE.Mesh(
       new THREE.SphereGeometry(engR * 0.6, 8, 6),
       new THREE.MeshBasicMaterial({ color: profile.baseGlowHex }),
     );
-    glow.position.set(ex, engY, engZ);
+    glow.position.copy(ep);
     root.add(glow);
     engines.push(glow);
 
     const pGroup = new THREE.Group();
-    pGroup.position.set(ex, engY, engZ - 0.05);
+    pGroup.position.set(ep.x, ep.y, ep.z - 0.05);
     const outer = new THREE.Mesh(
       new THREE.ConeGeometry(engR * 0.9, engLen, 10, 1, true).rotateX(-Math.PI / 2),
       plumeOuterMat,
@@ -718,22 +931,24 @@ export function buildOgFighterMesh(variant: OgPlayableShipVariant, mobileAiLite 
     plumes.push(pGroup);
   }
 
-  // Weapon muzzle offsets near forward wingtips / chin cannons
+  // Weapon muzzle offsets measured from GLB barrels / pods
   const isQuad = variant === 'xj_wing' || variant === 'tie_interceptor_181' || variant === 'tie_interceptor_royal' || variant === 'tie_hunter' || variant === 'assault_gunboat' || variant === 'missile_boat';
   const mxOuter = Math.max(0.45, sx * 0.34);
   const mxInner = Math.max(0.28, sx * 0.14);
   const mz = maxZ * 0.72;
-  const muzzleOffsets: THREE.Vector3[] = isQuad
-    ? [
-        new THREE.Vector3(-mxOuter, -sy * 0.08, mz),
-        new THREE.Vector3(mxOuter, -sy * 0.08, mz),
-        new THREE.Vector3(-mxInner, sy * 0.08, mz),
-        new THREE.Vector3(mxInner, sy * 0.08, mz),
-      ]
-    : [
-        new THREE.Vector3(-mxOuter * 0.7, -sy * 0.06, mz),
-        new THREE.Vector3(mxOuter * 0.7, -sy * 0.06, mz),
-      ];
+  const muzzleOffsets: THREE.Vector3[] = hp && hp.muzzles.length > 0
+    ? hp.muzzles.map(([x, y, z]) => new THREE.Vector3(x * scale, y * scale, z * scale))
+    : isQuad
+      ? [
+          new THREE.Vector3(-mxOuter, -sy * 0.08, mz),
+          new THREE.Vector3(mxOuter, -sy * 0.08, mz),
+          new THREE.Vector3(-mxInner, sy * 0.08, mz),
+          new THREE.Vector3(mxInner, sy * 0.08, mz),
+        ]
+      : [
+          new THREE.Vector3(-mxOuter * 0.7, -sy * 0.06, mz),
+          new THREE.Vector3(mxOuter * 0.7, -sy * 0.06, mz),
+        ];
 
   if (!mobileAiLite) {
     const flashGeo = new THREE.SphereGeometry(0.32, 8, 6);
@@ -755,10 +970,12 @@ export function buildOgFighterMesh(variant: OgPlayableShipVariant, mobileAiLite 
     }
   }
 
-  const contrailOffsets = [
-    new THREE.Vector3(-sx * 0.45, 0, minZ * 0.45),
-    new THREE.Vector3(sx * 0.45, 0, minZ * 0.45),
-  ];
+  const contrailOffsets = hp && hp.contrails && hp.contrails.length > 0
+    ? hp.contrails.map(([x, y, z]) => new THREE.Vector3(x * scale, y * scale, z * scale))
+    : [
+        new THREE.Vector3(-sx * 0.45, 0, minZ * 0.45),
+        new THREE.Vector3(sx * 0.45, 0, minZ * 0.45),
+      ];
 
   return {
     model: root,

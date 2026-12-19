@@ -85,6 +85,7 @@ export type AssaultMapId =
   | 'kamino'
   | 'death_star'
   | 'cloud_city'
+  | 'cloud_city_day'
   | 'geonosis'
   | 'naboo'
   | 'lucrehulk_dock'
@@ -462,10 +463,18 @@ export const ASSAULT_MAPS: AssaultMapMeta[] = [
   {
     id: 'cloud_city',
     era: 'gcw',
-    name: 'Bespin: Cloud City',
-    subtitle: 'Tibanna Gas Platforms & Golden Clouds',
-    environment: 'Gas Giant Sky',
-    accent: '#ffb85c',
+    name: 'Bespin: Cloud City (Sunset)',
+    subtitle: 'Golden Sunset, Cloud City & Tibanna Rigs',
+    environment: 'Gas Giant Sunset',
+    accent: '#ffa84c',
+  },
+  {
+    id: 'cloud_city_day',
+    era: 'gcw',
+    name: 'Bespin: Cloud City (Day)',
+    subtitle: 'Sunlit Cloud Sea, Cloud Cars & Tibanna Platforms',
+    environment: 'Daylight Gas Giant',
+    accent: '#ffe6a2',
   },
   {
     id: 'scarif',
@@ -564,6 +573,10 @@ export const CANON_MAP_SHIPS: Record<AssaultMapId, Record<AssaultFaction, readon
     empire: ['tie_fighter', 'tie_bomber', 'tie_interceptor', 'tie_reaper', 'assault_gunboat', 'lambda'],
   },
   cloud_city: {
+    alliance: ['cloud_car', 'starfighter', 'awing', 'yt1300', 'yt2400', 'punishing_one', 'xwing_t70', 'ravenclaw'],
+    empire: ['tie_fighter', 'tie_interceptor', 'tie_bomber', 'firespray', 'mist_hunter', 'lambda'],
+  },
+  cloud_city_day: {
     alliance: ['cloud_car', 'starfighter', 'awing', 'yt1300', 'yt2400', 'punishing_one', 'xwing_t70', 'ravenclaw'],
     empire: ['tie_fighter', 'tie_interceptor', 'tie_bomber', 'firespray', 'mist_hunter', 'lambda'],
   },
@@ -2374,7 +2387,7 @@ function createBattlefrontStarfield(opts: {
   initialOpacity?: number;
 }): { points: THREE.Points; opacityUniform: { value: number } } {
   const { minRadius, maxRadius, rnd, occluderAxis, cosOccluderLimb = 1.0, initialOpacity = 1.0 } = opts;
-  const count = isFotgUltraLowMode() ? Math.min(opts.count, 650) : opts.count;
+  const count = isFotgUltraLowMode() ? Math.min(opts.count, 1400) : opts.count;
   const pos = new Float32Array(count * 3);
   const col = new Float32Array(count * 3);
   const sizes = new Float32Array(count);
@@ -2679,13 +2692,6 @@ function enhanceDeathStarHullMaterial(
           float dHy = clamp(dFdy(h), -0.22, 0.22);
           vec3 vGrad = sign(fDet) * (dHx * R1 + dHy * R2);
           normal = normalize(abs(fDet) * normal - vGrad);
-          vec2 snXY = texture2D(uPhotoSnowN, wp.xz * 0.062).xy * 2.0 - 1.0;
-          vec3 awN = abs(vSaWorldNorm);
-          vec2 cliffUvN = (awN.x > awN.z) ? wp.zy : wp.xy;
-          vec2 rnXY = texture2D(uPhotoRockN, cliffUvN * 0.042).xy * 2.0 - 1.0;
-          float rW = smoothstep(0.36, 0.72, slope);
-          vec3 nPertW = mix(vec3(snXY.x, 0.0, snXY.y), (awN.x > awN.z) ? vec3(0.0, rnXY.y, rnXY.x) : vec3(rnXY.x, rnXY.y, 0.0), rW);
-          normal = normalize(normal + (viewMatrix * vec4(nPertW, 0.0)).xyz * 0.34);
         }`,
       );
   };
@@ -2815,13 +2821,16 @@ function enhanceScarifTerrainMaterial(mat: THREE.MeshStandardMaterial): THREE.Me
  * - Pale frost-rimed stratified alpine limestone/ice cliffs strictly on steep high-altitude crags (>54 deg)
  * - View-dependent diamond-dust micro-ice-crystal specular sparkles
  */
-/** Lightweight 60 FPS mobile Hoth snow shader (1 texture fetch, 1 noise call, MeshLambertMaterial, zero derivatives). */
-function createMobileHothTerrainMaterial(colorHex = 0xffffff): THREE.MeshLambertMaterial {
-  const mat = new THREE.MeshLambertMaterial({
+/** Lightweight 30/60 FPS mobile Hoth PBR snow shader (1 photo fetch + 1 noise call, subtle IBL snow sheen, zero derivatives). */
+function createMobileHothTerrainMaterial(colorHex = 0xffffff): THREE.MeshStandardMaterial {
+  const mat = new THREE.MeshStandardMaterial({
     color: colorHex,
     vertexColors: colorHex === 0xffffff,
+    roughness: 0.72,
+    metalness: 0.02,
+    envMapIntensity: 0.72,
   });
-  mat.customProgramCacheKey = () => 'hoth-glacier-terrain-mob-v1';
+  mat.customProgramCacheKey = () => 'hoth-glacier-terrain-mob-v2-pbr';
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uPhotoSnow = getTerrainPhotoUniform('hoth_snow');
     injectSaWorldVaryings(shader);
@@ -2948,12 +2957,12 @@ function enhanceHothTerrainMaterial(mat: THREE.MeshStandardMaterial): THREE.Mesh
           float rockLum = dot(rockRaw, vec3(0.3333));
           float strata = saFbm2(vec2((wp.x + wp.z) * 0.036, wp.y * 0.085));
           float fineStrata = sin(wp.y * 0.45 + strata * 5.5) * 0.5 + 0.5;
-          vec3 paleAlpineSlate = mix(vec3(0.32, 0.41, 0.53), vec3(0.64, 0.75, 0.87), smoothstep(0.18, 0.82, rockLum * 0.7 + fineStrata * 0.3));
-          // Heavy horizontal snow ledges & windblown rime frost clinging to cliff faces
-          float cliffSnowLedges = smoothstep(0.38, 0.74, strata * 0.65 + fineStrata * 0.35) * (1.0 - smoothstep(0.45, 0.88, slope) * 0.45);
-          vec3 rockCol = mix(paleAlpineSlate, snowCol * 0.96, clamp(0.28 + cliffSnowLedges * 0.64, 0.0, 0.90));
+          vec3 paleAlpineSlate = mix(vec3(0.14, 0.17, 0.22), vec3(0.36, 0.42, 0.50), smoothstep(0.16, 0.82, rockLum * 0.7 + fineStrata * 0.3));
+          // Sharp exposed dark granite crags with drifted rime frost on flatter ledges
+          float cliffSnowLedges = smoothstep(0.56, 0.86, strata * 0.65 + fineStrata * 0.35) * (1.0 - smoothstep(0.38, 0.76, slope) * 0.65);
+          vec3 rockCol = mix(paleAlpineSlate, snowCol * 0.94, clamp(0.14 + cliffSnowLedges * 0.55, 0.0, 0.72));
 
-          float rockMask = smoothstep(0.38, 0.72, slope + (strata - 0.50) * 0.14) * smoothstep(26.0, 68.0, wp.y + driftMacro * 16.0);
+          float rockMask = smoothstep(0.28, 0.58, slope + (strata - 0.50) * 0.16) * smoothstep(8.0, 26.0, wp.y + driftMacro * 10.0);
           diffuseColor.rgb = mix(snowCol, rockCol, rockMask);
         }`,
       )
@@ -3183,7 +3192,7 @@ function mergeStaticGroupByMaterial(root: THREE.Group, exclude?: Set<THREE.Objec
 const FIGHTER_POOL_SIZE = 36;
 const PLANETARY_ACTIVE_FIGHTERS = 28;
 const ALL_MAP_IDS: readonly AssaultMapId[] = [
-  'coruscant', 'hoth', 'scarif', 'kamino', 'death_star', 'cloud_city', 'geonosis', 'naboo', 'lucrehulk_dock', 'endor_executor',
+  'coruscant', 'hoth', 'scarif', 'kamino', 'death_star', 'cloud_city', 'cloud_city_day', 'geonosis', 'naboo', 'lucrehulk_dock', 'endor_executor',
   'star_forge', 'korriban_orbit', 'asteroid_cove', 'starkiller_base', 'supremacy_battle', 'vong_coruscant', 'vong_worldship',
 ];
 
@@ -3811,6 +3820,7 @@ export class StarshipAssaultMode {
     kamino: [],
     death_star: [],
     cloud_city: [],
+    cloud_city_day: [],
     geonosis: [],
     naboo: [],
     lucrehulk_dock: [],
@@ -3830,6 +3840,7 @@ export class StarshipAssaultMode {
     kamino: [],
     death_star: [],
     cloud_city: [],
+    cloud_city_day: [],
     geonosis: [],
     naboo: [],
     lucrehulk_dock: [],
@@ -4040,35 +4051,41 @@ export class StarshipAssaultMode {
   private kaminoCwGroup: THREE.Group | null = null;
   private kaminoGcwGroup: THREE.Group | null = null;
 
-  // Bespin Cloud City dynamic refs
-  private cloudCitySkyboxGroup: THREE.Group | null = null;
-  private cloudCityPlatforms: TibannaPlatformState[] = [];
-  private cloudCityVeils: BespinCloudVeil[] = [];
-  private cloudCityCars: BespinCloudCar[] = [];
-  private cloudCitySeaUniforms: {
-    uTime: { value: number };
-    uSunDir: { value: THREE.Vector3 };
-    uCameraPos: { value: THREE.Vector3 };
-    uMobileLite: { value: number };
-  } | null = null;
-  private cloudCityTowerUniforms: {
-    uSunDir: { value: THREE.Vector3 };
-    uCameraPos: { value: THREE.Vector3 };
-    uMobileLite: { value: number };
-  } | null = null;
-  private cloudCityPuffRaw: Float32Array | null = null; // 7 floats per puff: x, y, z, rx, ry, towerH, seed
-  private cloudCityPuffOrder: number[] = [];
-  private cloudCityPuffDepths: Float32Array | null = null;
-  private cloudCityPuffCenterAttr: THREE.InstancedBufferAttribute | null = null;
-  private cloudCityPuffParamsAttr: THREE.InstancedBufferAttribute | null = null;
-  private cloudCityPuffGeo: THREE.InstancedBufferGeometry | null = null;
-  private cloudCityPuffCount = 0;
-  private ccLastSortPos = new THREE.Vector3(1e9, 1e9, 1e9);
-  private ccLastSortFwd = new THREE.Vector3(0, 0, 1);
+  // Bespin Cloud City dynamic refs (isolated per sunset/day variant so switching never leaks state)
+  private cloudCityStates: Partial<Record<'cloud_city' | 'cloud_city_day', {
+    skyboxGroup: THREE.Group | null;
+    platforms: TibannaPlatformState[];
+    veils: BespinCloudVeil[];
+    cars: BespinCloudCar[];
+    seaUniforms: {
+      uTime: { value: number };
+      uSunDir: { value: THREE.Vector3 };
+      uCameraPos: { value: THREE.Vector3 };
+      uMobileLite: { value: number };
+    } | null;
+    towerUniforms: {
+      uSunDir: { value: THREE.Vector3 };
+      uCameraPos: { value: THREE.Vector3 };
+      uMobileLite: { value: number };
+    } | null;
+    puffRaw: Float32Array | null;
+    puffOrder: number[];
+    puffDepths: Float32Array | null;
+    puffCenterAttr: THREE.InstancedBufferAttribute | null;
+    puffParamsAttr: THREE.InstancedBufferAttribute | null;
+    puffGeo: THREE.InstancedBufferGeometry | null;
+    puffCount: number;
+    lastSortPos: THREE.Vector3;
+    lastSortFwd: THREE.Vector3;
+    gcwGroup: THREE.Group | null;
+    cwGroup: THREE.Group | null;
+    flakCD: number;
+  }>> = {};
   private cloudCityMobileLiteUniform = { value: 0 };
-  private cloudCityGcwGroup: THREE.Group | null = null;
-  private cloudCityCwGroup: THREE.Group | null = null;
-  private cloudCityFlakCD = 0;
+
+  private isBespinMap(id: AssaultMapId = this.mapId): id is 'cloud_city' | 'cloud_city_day' {
+    return id === 'cloud_city' || id === 'cloud_city_day';
+  }
   private coruscantMobileLiteUniform = { value: 0 };
   private coruscantDebrisGroup: THREE.Group | null = null;
   private kaminoWaveTick = 0;
@@ -4579,7 +4596,10 @@ export class StarshipAssaultMode {
     this.playerVariant = shipVariant;
     this.splitscreenMode = splitscreenMode;
     this.clearSplitscreenState();
-    this.ccLastSortPos.set(1e9, 1e9, 1e9);
+    const bsCur = this.cloudCityStates.cloud_city;
+    if (bsCur) bsCur.lastSortPos.set(1e9, 1e9, 1e9);
+    const bsDay = this.cloudCityStates.cloud_city_day;
+    if (bsDay) bsDay.lastSortPos.set(1e9, 1e9, 1e9);
 
     if (!this.group.parent) {
       this.game.scene.add(this.group);
@@ -4727,11 +4747,10 @@ export class StarshipAssaultMode {
     if (this.scarifAtActGroup) {
       this.scarifAtActGroup.visible = this.era === 'gcw';
     }
-    if (this.cloudCityGcwGroup) {
-      this.cloudCityGcwGroup.visible = this.era === 'gcw';
-    }
-    if (this.cloudCityCwGroup) {
-      this.cloudCityCwGroup.visible = this.era === 'clone_wars';
+    for (const bid of ['cloud_city', 'cloud_city_day'] as const) {
+      const bs = this.cloudCityStates[bid];
+      if (bs?.gcwGroup) bs.gcwGroup.visible = this.era === 'gcw';
+      if (bs?.cwGroup) bs.cwGroup.visible = this.era === 'clone_wars';
     }
     if (this.lucrehulkDockGcwGroup) {
       this.lucrehulkDockGcwGroup.visible = this.era === 'gcw';
@@ -5167,6 +5186,7 @@ export class StarshipAssaultMode {
       case 'death_star':
         return deathStarFloorAt(x, z);
       case 'cloud_city':
+      case 'cloud_city_day':
         return -9999;
       case 'geonosis':
         return geonosisHeightAt(x, z);
@@ -5264,6 +5284,7 @@ export class StarshipAssaultMode {
         this.updateDeathStar(clampedDt);
         break;
       case 'cloud_city':
+      case 'cloud_city_day':
         this.updateCloudCity(clampedDt);
         break;
       case 'geonosis':
@@ -5316,7 +5337,7 @@ export class StarshipAssaultMode {
         if (this.splitInputs) p2.inputOverride = this.splitInputs.p2;
         p2.pre(clampedDt);
         const stepDt = this.game.perfTier <= 1 ? 1 / 60 : 1 / 120;
-        const maxSteps = this.game.perfTier === 0 ? 1 : this.game.perfTier === 1 ? 2 : 5;
+        const maxSteps = this.game.perfTier <= 0 ? 2 : this.game.perfTier === 1 ? 2 : 5;
         const steps = Math.min(maxSteps, Math.max(1, Math.ceil(clampedDt / stepDt - 1e-6)));
         const h = clampedDt / steps;
         for (let s = 0; s < steps; s++) {
@@ -6028,7 +6049,7 @@ export class StarshipAssaultMode {
     if (this.mapId === 'endor_executor') return 4200;
     if (this.mapId === 'coruscant') return 710;
     if (this.mapId === 'death_star') return 490;
-    if (this.mapId === 'cloud_city') return 460;
+    if (this.isBespinMap()) return 460;
     return 375;
   }
 
@@ -6603,6 +6624,7 @@ export class StarshipAssaultMode {
           ? { x: 0, y: 105, z: 1580, yaw: Math.PI }
           : { x: 0, y: 220, z: -1540, yaw: 0 };
       case 'cloud_city':
+      case 'cloud_city_day':
         return isAlliance
           ? { x: 40, y: 175, z: 860, yaw: Math.PI }
           : { x: -40, y: 185, z: -860, yaw: 0 };
@@ -6917,7 +6939,7 @@ export class StarshipAssaultMode {
                   ? 1750
                   : this.mapId === 'geonosis'
                     ? 1550
-                    : this.mapId === 'cloud_city'
+                    : this.isBespinMap()
                       ? 1350
                       : 1020;
     if (radial > maxRadial) {
@@ -6930,7 +6952,7 @@ export class StarshipAssaultMode {
       const minFloorY = this.mapId === 'lucrehulk_dock' || this.mapId === 'naboo' ? -1200 : this.mapId === 'endor_executor' ? -2400 : -220;
       if (py < minFloorY) ship.pos.y = lerp(py, minFloorY + 5, Math.min(1, dt * 3));
       else if (py > maxAlt) ship.pos.y = lerp(py, maxAlt - 5, Math.min(1, dt * 3));
-    } else if (this.mapId === 'cloud_city') {
+    } else if (this.isBespinMap()) {
       if (py < -26) ship.pos.y = lerp(py, -24, Math.min(1, dt * 5.5));
       else if (py > maxAlt) ship.pos.y = lerp(py, maxAlt - 5, Math.min(1, dt * 2.5));
     } else if (py > maxAlt) {
@@ -6947,7 +6969,12 @@ export class StarshipAssaultMode {
     if (this.endorSkyboxGroup) this.endorSkyboxGroup.position.copy(pos);
     if (this.endorDsBeamGroup?.visible) this.syncEndorDsBeamTransform(pos);
     if (this.deathStarSkyboxGroup) this.deathStarSkyboxGroup.position.copy(pos);
-    if (this.cloudCitySkyboxGroup) this.cloudCitySkyboxGroup.position.copy(pos);
+    if (this.mapId === 'cloud_city' || this.mapId === 'cloud_city_day') {
+      const bs = this.cloudCityStates[this.mapId];
+      if (bs?.skyboxGroup) bs.skyboxGroup.position.copy(pos);
+      if (bs?.seaUniforms) bs.seaUniforms.uCameraPos.value.copy(pos);
+      if (bs?.towerUniforms) bs.towerUniforms.uCameraPos.value.copy(pos);
+    }
     if (this.kaminoSkyDome) this.kaminoSkyDome.position.copy(pos);
     if (this.hothSkyDome) this.hothSkyDome.position.set(pos.x, 0, pos.z);
     if (this.geonosisSkyDome) this.geonosisSkyDome.position.set(pos.x, 0, pos.z);
@@ -6956,8 +6983,6 @@ export class StarshipAssaultMode {
     if (this.scarifSpaceStars) this.scarifSpaceStars.position.copy(pos);
     if (this.scarifOceanUniforms) this.scarifOceanUniforms.uCameraPos.value.copy(pos);
     if (this.kaminoOceanUniforms) this.kaminoOceanUniforms.uCameraPos.value.copy(pos);
-    if (this.cloudCitySeaUniforms) this.cloudCitySeaUniforms.uCameraPos.value.copy(pos);
-    if (this.cloudCityTowerUniforms) this.cloudCityTowerUniforms.uCameraPos.value.copy(pos);
     const bonusSky = this.bonusMapSkyboxes[this.mapId];
     if (bonusSky) bonusSky.position.copy(pos);
   }
@@ -7344,7 +7369,7 @@ export class StarshipAssaultMode {
         if (world?.sun) {
           // Battlefront Starfighter Assault vacuum-space key light aligned with Coruscant Prime sun (3580, 2240, -3380)
           world.sun.color.setHex(0xfffaf2);
-          world.sun.intensity = isQ ? 5.35 : isMob ? 2.95 : 3.65;
+          world.sun.intensity = isQ ? 5.35 : isMob ? 4.15 : 3.95;
           if (isQ) {
             this.syncAssaultShadowFrustum('coruscant');
           }
@@ -7352,9 +7377,9 @@ export class StarshipAssaultMode {
         }
         if (world?.hemi) {
           // Deep cosmic shadow side + strong sapphire & Coruscant-amber orbital planetary bounce on ventral hulls
-          world.hemi.color.setHex(isQ ? 0x1e3c72 : 0x5c86c4);
-          world.hemi.groundColor.setHex(isQ ? 0x4288e8 : 0x2c4868);
-          world.hemi.intensity = isQ ? 0.52 : isMob ? 0.82 : 0.62;
+          world.hemi.color.setHex(isQ ? 0x1e3c72 : 0x4876b8);
+          world.hemi.groundColor.setHex(isQ ? 0x4288e8 : 0x305884);
+          world.hemi.intensity = isQ ? 0.52 : isMob ? 0.62 : 0.62;
         }
         break;
       }
@@ -7364,7 +7389,7 @@ export class StarshipAssaultMode {
         this.game.setSceneFog(0xb8d9f4, 0.000138);
         if (world?.sun) {
           world.sun.color.setHex(0xfffcf4);
-          world.sun.intensity = isQ ? 3.95 : 2.85;
+          world.sun.intensity = isQ ? 3.95 : isMob ? 3.35 : 3.05;
           this.syncAssaultShadowFrustum('hoth');
           this.positionFollowSun(world.sun, 360, 420, 290);
         }
@@ -7372,7 +7397,7 @@ export class StarshipAssaultMode {
           // Bright polar cobalt zenith + crisp snow-field bounce illumination onto ventral hulls & AT-AT bellies
           world.hemi.color.setHex(0x8ec4f8);
           world.hemi.groundColor.setHex(0xa8cae8);
-          world.hemi.intensity = isQ ? 0.92 : 1.18;
+          world.hemi.intensity = isQ ? 0.92 : isMob ? 0.96 : 1.08;
         }
         if (this.hothSkyDome && activeCam) {
           this.hothSkyDome.position.set(activeCam.position.x, 0, activeCam.position.z);
@@ -7462,33 +7487,50 @@ export class StarshipAssaultMode {
         if (world?.sun) {
           // Razor-sharp Battlefront / 1977 white space sunlight casting hard pitch-black cross-trench & bridge shadows
           world.sun.color.setHex(0xfafcff);
-          world.sun.intensity = isQ ? 5.15 : 3.65;
+          world.sun.intensity = isQ ? 5.15 : isMob ? 4.25 : 3.85;
           this.syncAssaultShadowFrustum('death_star');
           this.positionFollowSun(world.sun, -440, 470, -280);
         }
         if (world?.hemi) {
           world.hemi.color.setHex(0xa6b0bc);
           world.hemi.groundColor.setHex(0x22262e);
-          world.hemi.intensity = isQ ? 0.20 : isMob ? 0.68 : 0.44;
+          world.hemi.intensity = isQ ? 0.20 : isMob ? 0.48 : 0.44;
         }
         break;
       }
       case 'cloud_city': {
-        if (!(scene.background instanceof THREE.Color)) scene.background = new THREE.Color(0xd88c48);
-        else scene.background.setHex(0xd88c48);
+        if (!(scene.background instanceof THREE.Color)) scene.background = new THREE.Color(0xe69444);
+        else scene.background.setHex(0xe69444);
         const ccFogFar = isQ ? 4400 : 3550;
-        this.game.setSceneFog(0xe29244, 2.4 / Math.max(120, ccFogFar));
+        this.game.setSceneFog(0xe89844, 2.4 / Math.max(120, ccFogFar));
         if (world?.sun) {
-          world.sun.color.setHex(0xffe6b0);
-          world.sun.intensity = isQ ? 4.05 : 3.25;
+          world.sun.color.setHex(0xffda94);
+          world.sun.intensity = isQ ? 4.2 : 3.4;
           this.syncAssaultShadowFrustum('cloud_city');
-          this.positionFollowSun(world.sun, -240, 240, -940);
+          this.positionFollowSun(world.sun, -280, 190, -940);
         }
         if (world?.hemi) {
-          // Cool stratospheric Bespin sky fill from above + warm golden cumulus bounce from below!
-          world.hemi.color.setHex(isQ ? 0xc8daf4 : 0xffd28e);
-          world.hemi.groundColor.setHex(0xc46428);
-          world.hemi.intensity = isQ ? 0.92 : 1.24;
+          world.hemi.color.setHex(isQ ? 0xffe4b6 : 0xffcc86);
+          world.hemi.groundColor.setHex(0xc85c22);
+          world.hemi.intensity = isQ ? 0.96 : 1.28;
+        }
+        break;
+      }
+      case 'cloud_city_day': {
+        if (!(scene.background instanceof THREE.Color)) scene.background = new THREE.Color(0xf6ecd0);
+        else scene.background.setHex(0xf6ecd0);
+        const ccDayFar = isQ ? 4600 : 3700;
+        this.game.setSceneFog(0xf4e4ba, 2.4 / Math.max(120, ccDayFar));
+        if (world?.sun) {
+          world.sun.color.setHex(0xfff6e0);
+          world.sun.intensity = isQ ? 4.45 : 3.65;
+          this.syncAssaultShadowFrustum('cloud_city');
+          this.positionFollowSun(world.sun, -360, 440, -820);
+        }
+        if (world?.hemi) {
+          world.hemi.color.setHex(isQ ? 0xdfeaf5 : 0xfff0d0);
+          world.hemi.groundColor.setHex(0xc99c62);
+          world.hemi.intensity = isQ ? 1.08 : 1.38;
         }
         break;
       }
@@ -7518,14 +7560,14 @@ export class StarshipAssaultMode {
         this.game.setSceneFog(0x010408, 0.000005);
         if (world?.sun) {
           world.sun.color.setHex(0xfffaf0);
-          world.sun.intensity = isQ ? 5.25 : isMob ? 3.05 : 3.85;
+          world.sun.intensity = isQ ? 5.25 : isMob ? 4.15 : 3.95;
           this.syncAssaultShadowFrustum('naboo');
           this.positionFollowSun(world.sun, 3400, 2300, -2900, activeCam);
         }
         if (world?.hemi) {
-          world.hemi.color.setHex(isQ ? 0x224c78 : 0x5c8dc4);
-          world.hemi.groundColor.setHex(isQ ? 0x269274 : 0x286854);
-          world.hemi.intensity = isQ ? 0.56 : isMob ? 0.88 : 0.70;
+          world.hemi.color.setHex(isQ ? 0x224c78 : 0x4a82bc);
+          world.hemi.groundColor.setHex(isQ ? 0x269274 : 0x286e58);
+          world.hemi.intensity = isQ ? 0.56 : isMob ? 0.68 : 0.70;
         }
         break;
       }
@@ -7536,15 +7578,15 @@ export class StarshipAssaultMode {
         if (world?.sun) {
           // Blazing directional orbital sunlight casting sharp space shadows across Space Elevator rings & Lucrehulk hulls
           world.sun.color.setHex(0xfffaf0);
-          world.sun.intensity = isQ ? 5.45 : isMob ? 3.05 : 3.85;
+          world.sun.intensity = isQ ? 5.45 : isMob ? 4.25 : 4.05;
           this.syncAssaultShadowFrustum('lucrehulk_dock');
           this.positionFollowSun(world.sun, 3600, 2400, -3200, activeCam);
         }
         if (world?.hemi) {
           // Deep vacuum shadow contrast + blue-ochre sunlit planet bounce from beneath
-          world.hemi.color.setHex(isQ ? 0x1e3c68 : 0x5c84bc);
-          world.hemi.groundColor.setHex(isQ ? 0x5288c4 : 0x3b5878);
-          world.hemi.intensity = isQ ? 0.48 : isMob ? 0.80 : 0.62;
+          world.hemi.color.setHex(isQ ? 0x1e3c68 : 0x4c78b4);
+          world.hemi.groundColor.setHex(isQ ? 0x5288c4 : 0x3b6288);
+          world.hemi.intensity = isQ ? 0.48 : isMob ? 0.62 : 0.62;
         }
         break;
       }
@@ -7607,7 +7649,7 @@ export class StarshipAssaultMode {
       this.mapId !== 'death_star' &&
       this.mapId !== 'hoth' &&
       this.mapId !== 'scarif' &&
-      this.mapId !== 'cloud_city' &&
+      !this.isBespinMap() &&
       this.mapId !== 'geonosis' &&
       this.mapId !== 'naboo' &&
       this.mapId !== 'lucrehulk_dock' &&
@@ -7865,17 +7907,20 @@ export class StarshipAssaultMode {
       }
     }
 
-    if (mapId === 'cloud_city') {
-      this.cloudCityFlakCD = 0.3;
-      for (let i = 0; i < this.cloudCityPlatforms.length; i++) {
-        const pf = this.cloudCityPlatforms[i];
-        pf.destroyed = false;
-        pf.smokeAcc = 0;
-        pf.intactGroup.visible = true;
-        pf.wreckGroup.visible = false;
-        pf.group.position.copy(pf.basePos);
-        pf.group.rotation.set(0, pf.baseYaw, 0);
-        pf.repulsorGlowMat.color.setHex(pf.baseGlowHex);
+    if (this.isBespinMap(mapId)) {
+      const bs = this.cloudCityStates[mapId];
+      if (bs) {
+        bs.flakCD = 0.3;
+        for (let i = 0; i < bs.platforms.length; i++) {
+          const pf = bs.platforms[i];
+          pf.destroyed = false;
+          pf.smokeAcc = 0;
+          pf.intactGroup.visible = true;
+          pf.wreckGroup.visible = false;
+          pf.group.position.copy(pf.basePos);
+          pf.group.rotation.set(0, pf.baseYaw, 0);
+          pf.repulsorGlowMat.color.setHex(pf.baseGlowHex);
+        }
       }
     }
 
@@ -8182,7 +8227,10 @@ export class StarshipAssaultMode {
         this.buildDeathStarMap();
         break;
       case 'cloud_city':
-        this.buildCloudCityMap();
+        this.buildCloudCityMap('cloud_city');
+        break;
+      case 'cloud_city_day':
+        this.buildCloudCityMap('cloud_city_day');
         break;
       case 'geonosis':
         this.buildGeonosisMap();
@@ -9492,13 +9540,16 @@ export class StarshipAssaultMode {
             if (uMobileLite > 0.5) {
               vec3 baked = texture2D(uOrbitalCloudTex, sp * 6.5).rgb;
               vec3 citySample = texture2D(uCityTex, fract(sp * 4.5)).rgb;
-              vec3 steelPlate = mix(vec3(0.036, 0.044, 0.056), vec3(0.092, 0.104, 0.122), baked.b);
+              vec3 steelPlate = mix(vec3(0.044, 0.054, 0.068), vec3(0.115, 0.128, 0.148), baked.b);
               float cldM = smoothstep(0.46, 0.76, baked.r) * 0.42;
-              vec3 dayM = mix(steelPlate, vec3(0.84, 0.90, 0.98), cldM) * clamp(ndl * 1.25 + 0.03, 0.0, 1.0);
-              vec3 rayM = mix(vec3(0.035, 0.19, 0.72), vec3(0.32, 0.72, 1.0), limbFres);
-              dayM = mix(dayM, rayM, clamp(limbFres * 0.86, 0.0, 0.94) * smoothstep(-0.12, 0.42, ndl));
+              vec3 dayM = mix(steelPlate, vec3(0.86, 0.92, 1.0), cldM) * clamp(ndl * 1.32 + 0.04, 0.0, 1.0);
+              vec3 rayM = mix(vec3(0.045, 0.24, 0.78), vec3(0.36, 0.76, 1.0), limbFres);
+              dayM = mix(dayM, rayM, clamp(limbFres * 0.88, 0.0, 0.94) * smoothstep(-0.12, 0.42, ndl));
+              dayM += vec3(1.0, 0.54, 0.18) * twilightBand * (0.28 + 0.48 * limbFres);
               float nightM = 1.0 - smoothstep(-0.10, 0.18, ndl);
-              vec3 colM = dayM + pow(citySample, vec3(1.7)) * nightM * 1.25;
+              float gLine = smoothstep(0.92, 0.99, abs(sin(sp.x * 260.0 + sp.y * 90.0))) + smoothstep(0.92, 0.99, abs(sin(sp.y * 240.0 - sp.x * 70.0)));
+              vec3 crimsonGrid = vec3(1.0, 0.36, 0.18) * clamp(gLine, 0.0, 1.0) * 0.42;
+              vec3 colM = dayM + (pow(citySample, vec3(1.55)) * 1.45 + crimsonGrid) * nightM;
               gl_FragColor = vec4(colM, 1.0);
               return;
             }
@@ -9690,6 +9741,44 @@ export class StarshipAssaultMode {
 
     // GCW Interleaved 3D Melee: 3 colossal ISDs + Imperial Interdictor + 3 MC80s + MC40a + GR-75 + escorts!
     this.buildCoruscantStarDestroyer(gcwFleet, 'ISD Devastator', 240, 250, -140, 0.12);
+    // Imperial Orbital Drydock Gantry framing ISD Devastator (matching Battlefront II Fondor/Shipyard references!)
+    {
+      const dockG = new THREE.Group();
+      dockG.name = 'imperial-orbital-drydock';
+      dockG.position.set(240, 250, -140);
+      dockG.rotation.y = 0.12;
+      const gantryMat = pbrMat(0x5a626e, 0.44, 0.78);
+      const dockTrimMat = pbrMat(0x363d48, 0.48, 0.72);
+      const dockBeaconMat = new THREE.MeshBasicMaterial({ color: 0xffb848 });
+      const bayLightMat = new THREE.MeshBasicMaterial({ color: 0x9ce8ff });
+      // Twin longitudinal orbital drydock spine booms flanking the Star Destroyer
+      for (const side of [-1, 1]) {
+        const boom = new THREE.Mesh(new THREE.BoxGeometry(24, 18, 420), gantryMat);
+        boom.position.set(side * 165, 22, -20);
+        dockG.add(boom);
+        const keel = new THREE.Mesh(new THREE.BoxGeometry(16, 12, 340), dockTrimMat);
+        keel.position.set(side * 150, -34, -10);
+        dockG.add(keel);
+        for (let b = -180; b <= 160; b += 68) {
+          const pylon = new THREE.Mesh(new THREE.BoxGeometry(14, 72, 14), dockTrimMat);
+          pylon.position.set(side * 156, -4, b);
+          const clampArm = new THREE.Mesh(new THREE.BoxGeometry(52, 8, 12), gantryMat);
+          clampArm.position.set(side * 124, 24, b);
+          const lamp = new THREE.Mesh(new THREE.BoxGeometry(4, 4, 10), dockBeaconMat);
+          lamp.position.set(side * 102, 24, b);
+          dockG.add(pylon, clampArm, lamp);
+        }
+      }
+      // Overhead cross-arch docking crane gantry
+      const crossBeam = new THREE.Mesh(new THREE.BoxGeometry(330, 14, 28), gantryMat);
+      crossBeam.position.set(0, 74, -40);
+      const stripL = new THREE.Mesh(new THREE.BoxGeometry(90, 3, 4), bayLightMat);
+      stripL.position.set(-70, 66, -40);
+      const stripR = stripL.clone();
+      stripR.position.x = 70;
+      dockG.add(crossBeam, stripL, stripR);
+      gcwFleet.add(dockG);
+    }
     this.buildCoruscantStarDestroyer(gcwFleet, 'ISD Avenger', -760, 100, 280, 0.40);
     this.buildCoruscantStarDestroyer(gcwFleet, 'ISD Tyrant', 740, 280, 390, -0.36);
     this.buildCoruscantSupportShip(gcwFleet, 'interdictor', 'empire', 'gcw', -470, 210, -160, 0.32);
@@ -11212,21 +11301,21 @@ export class StarshipAssaultMode {
           void main() {
             vec3 d = normalize(vDir);
             float y = d.y;
-            // Physical Linear HDR EA Battlefront Outpost Beta polar alpine sky gradient
-            vec3 zenith = vec3(0.022, 0.098, 0.36);
-            vec3 midSky = vec3(0.115, 0.285, 0.58);
-            vec3 horiz  = vec3(0.46, 0.66, 0.86);
+            // Crisp sunlit alpine blue sky gradient matching Hoth reference vista
+            vec3 zenith = vec3(0.14, 0.42, 0.72);
+            vec3 midSky = vec3(0.34, 0.62, 0.86);
+            vec3 horiz  = vec3(0.76, 0.88, 0.97);
 
             vec3 col = y < 0.0
-              ? mix(horiz, vec3(0.38, 0.56, 0.76), clamp(-y * 3.5, 0.0, 1.0))
-              : mix(mix(zenith, midSky, smoothstep(0.05, 0.72, 1.0 - y)), horiz, pow(1.0 - clamp(y, 0.0, 1.0), 3.6));
+              ? mix(horiz, vec3(0.58, 0.74, 0.88), clamp(-y * 3.5, 0.0, 1.0))
+              : mix(mix(zenith, midSky, smoothstep(0.05, 0.72, 1.0 - y)), horiz, pow(1.0 - clamp(y, 0.0, 1.0), 3.4));
 
-            // High polar wind-blown ice-crystal cirrostratus cloud streaks
+            // Bold swept white alpine cirrus cloud bands
             if (y > 0.02) {
               vec2 uv = d.xz / (y + 0.18);
-              float wisp = saFbm2(uv * 0.85 + vec2(2.1, -1.3));
-              float fineWisp = saFbm2(uv * 2.1 - vec2(1.4, 2.7));
-              col = mix(col, vec3(0.90, 0.95, 1.02), smoothstep(0.48, 0.86, wisp * 0.65 + fineWisp * 0.35) * smoothstep(0.02, 0.24, y) * 0.38);
+              float wisp = saFbm2(uv * 0.78 + vec2(2.1, -1.3));
+              float fineWisp = saFbm2(uv * 1.95 - vec2(1.4, 2.7));
+              col = mix(col, vec3(0.97, 0.98, 1.00), smoothstep(0.42, 0.80, wisp * 0.64 + fineWisp * 0.36) * smoothstep(0.02, 0.22, y) * 0.62);
             }
 
             // Distant 360-degree snow-clad Hoth glacier mountain range along the far polar horizon (seamless continuous unit circle!)
@@ -11314,8 +11403,8 @@ export class StarshipAssaultMode {
     const pos = geo.attributes.position;
     const colors = new Float32Array(pos.count * 3);
     const cSnow = new THREE.Color(0xfafdff);
-    const cIce = new THREE.Color(0xd8ecfc);
-    const cAlpine = new THREE.Color(0xc2d8ee);
+    const cIce = new THREE.Color(0xcde2f4);
+    const cAlpine = new THREE.Color(0x3a4350);
 
     const paintHothVertices = (pAttr: THREE.BufferAttribute, colArr: Float32Array, heightFn: (x: number, z: number) => number) => {
       for (let i = 0; i < pAttr.count; i++) {
@@ -11328,10 +11417,10 @@ export class StarshipAssaultMode {
         const hz = heightFn(vx, vz + 8);
         const slope = Math.hypot(hx - h, hz - h) / 8;
 
-        if (slope > 0.72) {
-          _cA.copy(cAlpine);
-        } else if (slope > 0.32 || h > 110) {
-          _cA.copy(cSnow).lerp(cIce, clamp((slope - 0.26) * 0.95, 0, 0.75));
+        if (slope > 0.42 && h > 8) {
+          _cA.copy(cIce).lerp(cAlpine, clamp((slope - 0.34) * 2.2, 0, 0.92));
+        } else if (slope > 0.26 || h > 95) {
+          _cA.copy(cSnow).lerp(cIce, clamp((slope - 0.22) * 1.4, 0, 0.8));
         } else {
           _cA.copy(cSnow);
         }
@@ -11346,7 +11435,7 @@ export class StarshipAssaultMode {
     geo.computeVertexNormals();
 
     const snowNormal = isMob ? null : getHothSnowNormalTexture();
-    const hullNormal = isMob ? null : getImperialHullNormalTexture();
+    const hullNormal = getImperialHullNormalTexture();
     const terrainMat = isMob
       ? createMobileHothTerrainMaterial()
       : enhanceHothTerrainMaterial(
@@ -11384,13 +11473,13 @@ export class StarshipAssaultMode {
     const outerEdge = 5200;
     const bandW = outerEdge - innerEdge;
     const fullW = outerEdge * 2;
-    const segLong = isMob ? 26 : 88;
-    const segShort = isMob ? 12 : 42;
+    const segLong = isMob ? 44 : 88;
+    const segShort = isMob ? 20 : 42;
     const slabSpecs: [number, number, number, number, number, number][] = [
       [0, -(innerEdge + bandW * 0.5), fullW, bandW, segLong, segShort], // North glacier massif behind Echo Base
       [0, innerEdge + bandW * 0.5, fullW, bandW, segLong, segShort],    // South polar ice range
-      [-(innerEdge + bandW * 0.5), 0, bandW, innerEdge * 2, segShort, isMob ? 16 : 56], // West alpine peaks
-      [innerEdge + bandW * 0.5, 0, bandW, innerEdge * 2, segShort, isMob ? 16 : 56],    // East alpine peaks
+      [-(innerEdge + bandW * 0.5), 0, bandW, innerEdge * 2, segShort, isMob ? 26 : 56], // West alpine peaks
+      [innerEdge + bandW * 0.5, 0, bandW, innerEdge * 2, segShort, isMob ? 26 : 56],    // East alpine peaks
     ];
     for (const [cx, cz, sw, sd, sxSeg, szSeg] of slabSpecs) {
       const sg = new THREE.PlaneGeometry(sw, sd, sxSeg, szSeg);
@@ -11499,6 +11588,53 @@ export class StarshipAssaultMode {
     }
     hangarGroup.add(frame, upperLintel, doorVoid);
     staticHothProps.add(hangarGroup);
+
+    // Snow-dusted jagged dark granite boulder outcrops & crouched white Rebel trench defenders across Echo Valley
+    {
+      const boulderMat = pbrMat(0x3a434f, 0.86, 0.14);
+      const boulderGeo = new THREE.DodecahedronGeometry(1.0, 1);
+      const bp = boulderGeo.attributes.position as THREE.BufferAttribute;
+      for (let bi = 0; bi < bp.count; bi++) {
+        const bx = bp.getX(bi), by = bp.getY(bi), bz = bp.getZ(bi);
+        const j = 0.76 + Math.abs(Math.sin(bx * 3.1 + by * 2.4 + bz * 4.2)) * 0.44;
+        bp.setXYZ(bi, bx * j * 1.25, by * j * 0.72, bz * j * 1.1);
+      }
+      boulderGeo.computeVertexNormals();
+      const bCount = isMob ? 35 : 80;
+      const bInst = new THREE.InstancedMesh(boulderGeo, boulderMat, bCount);
+      bInst.receiveShadow = true;
+      const bRnd = mulberry32(198099);
+      const dum = new THREE.Object3D();
+      for (let bi = 0; bi < bCount; bi++) {
+        const rx = (bRnd() - 0.5) * 1450;
+        const rz = -560 + bRnd() * 1100;
+        const sc = 3.2 + bRnd() * 8.5;
+        dum.position.set(rx, hothHeightAt(rx, rz) + sc * 0.24, rz);
+        dum.rotation.set(bRnd() * 0.5, bRnd() * Math.PI * 2, bRnd() * 0.5);
+        dum.scale.set(sc * (0.8 + bRnd() * 0.7), sc * (0.6 + bRnd() * 0.6), sc * (0.8 + bRnd() * 0.6));
+        dum.updateMatrix();
+        bInst.setMatrixAt(bi, dum.matrix);
+      }
+      bInst.instanceMatrix.needsUpdate = true;
+      staticHothProps.add(bInst);
+
+      // Crouched white-parka Rebel Hoth trench defenders lining Echo Valley cover rocks
+      const rebMat = pbrMat(0xe8eef4, 0.78, 0.05);
+      const rebGeo = new THREE.CylinderGeometry(0.42, 0.65, 1.85, 6);
+      const rCount = isMob ? 16 : 36;
+      const rInst = new THREE.InstancedMesh(rebGeo, rebMat, rCount);
+      for (let ri = 0; ri < rCount; ri++) {
+        const tx = -330 + (ri / Math.max(1, rCount - 1)) * 660 + (bRnd() - 0.5) * 18;
+        const tz = ri % 2 === 0 ? -432 + (bRnd() - 0.5) * 18 : -556 + (bRnd() - 0.5) * 18;
+        dum.position.set(tx, hothHeightAt(tx, tz) + 0.9, tz);
+        dum.rotation.set(0.18, bRnd() * 0.6 - 0.3, 0);
+        dum.scale.setScalar(1.0);
+        dum.updateMatrix();
+        rInst.setMatrixAt(ri, dum.matrix);
+      }
+      rInst.instanceMatrix.needsUpdate = true;
+      staticHothProps.add(rInst);
+    }
     this.mapColliders.hoth.push({
       pos: new THREE.Vector3(0, hangarY + 19, -822),
       radius: 49,
@@ -13332,35 +13468,95 @@ export class StarshipAssaultMode {
         const prevStep = getAtAtStompIndex(w.walkPhase);
         w.walkPhase += dt * hothWalkOmega * stride;
         const nextStep = getAtAtStompIndex(w.walkPhase);
-        if (nextStep !== prevStep && this.game.camera && this.game.camera.position.distanceToSquared(w.pos) < 320 * 320) {
-          this.extAudio.atatStep?.(w.pos);
+        if (nextStep !== prevStep) {
+          if (this.game.camera && this.game.camera.position.distanceToSquared(w.pos) < 320 * 320) {
+            this.extAudio.atatStep?.(w.pos);
+          }
+          // Billowing snow-spray stomp plume + ice burst at the newly planted AT-AT footpad
+          const footOffsets: [number, number][] = [[-7.2, 13.5], [-7.2, -13.5], [7.2, 13.5], [7.2, -13.5]];
+          const fo = footOffsets[Math.abs(nextStep) % 4];
+          const cy = Math.cos(w.baseYaw);
+          const sy = Math.sin(w.baseYaw);
+          const fx = w.pos.x + fo[0] * cy + fo[1] * sy;
+          const fz = w.pos.z - fo[0] * sy + fo[1] * cy;
+          _v5.set(fx, hothHeightAt(fx, fz) + 1.4, fz);
+          this.game.fx.smoke(_v5, null, this.game.isMobileGraphics ? 1 : 3, {
+            color: 0xe6f2fc,
+            life: 1.5,
+            startSize: 4.5,
+            endSize: 16.5,
+            opacity: 0.62,
+            spread: 5.5,
+          });
+          this.game.fx.burst(_v5, 0xf0f8ff, this.game.isMobileGraphics ? 4 : 10, 12, { life: 0.55, gravity: 9, drag: 1.4 });
         }
 
-        // Pick live Shield Generator or Planetary Ion Cannon target
-        const targetObj = this.pickAtAtTarget(w);
-        if (targetObj) {
+        // Occasional Rebel trench blaster spark bursts striking AT-AT ankles
+        if (this.rnd() < (this.game.isMobileGraphics ? 0.04 : 0.11)) {
+          const sx = w.pos.x + (this.rnd() - 0.5) * 14;
+          const sz = w.pos.z + (this.rnd() - 0.5) * 18;
+          _v5.set(sx, hothHeightAt(sx, sz) + 1.5 + this.rnd() * 6.0, sz);
+          this.game.fx.burst(_v5, this.rnd() < 0.5 ? 0xffae4a : 0xff5a28, this.game.isMobileGraphics ? 3 : 8, 16, { life: 0.35, gravity: 10 });
+          this.game.fx.flash(_v5, 0xff9238, 6.5, 0.12);
+        }
+
+        // Live air-target tracking on low-flying Rebel Snowspeeders/fighters inside +/-52 deg forward arc (480m), else Echo Base objectives
+        let airTarget: { pos: THREE.Vector3; vel: THREE.Vector3; isPlayer: boolean } | null = null;
+        let bestAirD = 480;
+        const pShip = this.game.activeShip;
+        const testAirCand = (candPos: THREE.Vector3, candVel: THREE.Vector3, isPlayer: boolean) => {
+          if (candPos.y > 240 || candPos.y < hothHeightAt(candPos.x, candPos.z) + 2) return;
+          const adx = candPos.x - w.pos.x;
+          const adz = candPos.z - (w.pos.z - 18);
+          const d = Math.hypot(adx, candPos.y - (w.pos.y + 38), adz);
+          if (d >= bestAirD || d < 35) return;
+          let rYaw = Math.atan2(adx, adz) - w.baseYaw;
+          while (rYaw > Math.PI) rYaw -= Math.PI * 2;
+          while (rYaw < -Math.PI) rYaw += Math.PI * 2;
+          if (Math.abs(rYaw) <= 0.92) {
+            bestAirD = d;
+            airTarget = { pos: candPos, vel: candVel, isPlayer };
+          }
+        };
+        if (pShip && pShip.state === 'flying' && this.playerFaction === 'alliance') {
+          _v6.copy(pShip.forward).multiplyScalar(pShip.speed);
+          testAirCand(pShip.pos, _v6, true);
+        }
+        if (!airTarget) {
+          for (let fi = 0; fi < this.fighters.length; fi++) {
+            const ft = this.fighters[fi];
+            if (!ft.alive || ft.faction !== 'alliance') continue;
+            _v6.set(0, 0, ft.speed).applyQuaternion(ft.quat);
+            testAirCand(ft.pos, _v6, false);
+          }
+        }
+
+        const targetObj = airTarget ? null : this.pickAtAtTarget(w);
+        if (airTarget) {
+          const at = airTarget as { pos: THREE.Vector3; vel: THREE.Vector3; isPlayer: boolean };
+          const leadT = bestAirD / 360;
+          _v7.copy(at.pos).addScaledVector(at.vel, leadT * 0.65);
+        } else if (targetObj) {
           _v7.copy(targetObj.pos);
         } else {
           _v7.set(0, hothHeightAt(0, -810) + 18, -810);
         }
 
-        // Compute horizontal yaw & downward pitch from AT-AT head to its assigned Echo Base target
         const headWorldY = w.pos.y + 38.0;
         const dx = _v7.x - w.pos.x;
         const dy = _v7.y - headWorldY;
         const dz = _v7.z - (w.pos.z - 18);
         const horizDist = Math.max(10, Math.hypot(dx, dz));
         const worldAimYaw = Math.atan2(dx, dz);
-        // Delta yaw relative to walker's +Z forward (walker.rotation.y = Math.PI -> faces -Z)
         let relYaw = worldAimYaw - w.baseYaw;
         while (relYaw > Math.PI) relYaw -= Math.PI * 2;
         while (relYaw < -Math.PI) relYaw += Math.PI * 2;
-        const wantHeadYaw = clamp(relYaw, -0.58, 0.58);
-        // Positive pitchDown tilts AT-AT head nose DOWN toward low Shield Generators
-        const wantHeadPitch = clamp(-Math.atan2(dy, horizDist), -0.18, 0.34);
+        const wantHeadYaw = clamp(relYaw, -0.92, 0.92);
+        // Negative pitch tilts head UP toward low-flying Snowspeeders; positive tilts DOWN toward Echo Base
+        const wantHeadPitch = clamp(-Math.atan2(dy, horizDist), -0.42, 0.48);
 
-        w.headYaw = lerp(w.headYaw, wantHeadYaw, Math.min(1, dt * 2.8));
-        w.headPitch = lerp(w.headPitch, wantHeadPitch, Math.min(1, dt * 2.8));
+        w.headYaw = lerp(w.headYaw, wantHeadYaw, Math.min(1, dt * (airTarget ? 4.2 : 2.8)));
+        w.headPitch = lerp(w.headPitch, wantHeadPitch, Math.min(1, dt * (airTarget ? 4.2 : 2.8)));
 
         w.group.position.copy(w.pos);
         w.group.rotation.set(0, w.baseYaw, 0);
@@ -13427,34 +13623,41 @@ export class StarshipAssaultMode {
         // Keep objective target & collider synced with marching AT-AT body
         w.objRef.pos.set(w.pos.x, w.pos.y + 42, w.pos.z);
 
-        // Fire bright red twin heavy chin laser cannons directly at Shield Generators & Ion Cannon!
+        // Fire bright red twin heavy chin laser cannons directly at targeted air Snowspeeders OR Echo Base objectives!
         w.fireCD -= dt;
         if (w.fireCD <= 0) {
-          w.fireCD = 1.65 + this.rnd() * 1.15;
+          w.fireCD = airTarget ? 1.15 + this.rnd() * 0.65 : 1.65 + this.rnd() * 1.15;
           w.chinFlashT = 0.18;
           w.group.updateMatrixWorld(true);
 
-          const aimX = _v7.x + (this.rnd() - 0.5) * 10;
-          const aimY = _v7.y + (this.rnd() - 0.5) * 8;
-          const aimZ = _v7.z + (this.rnd() - 0.5) * 10;
+          const scatter = airTarget ? 7.5 : 10;
+          const aimX = _v7.x + (this.rnd() - 0.5) * scatter;
+          const aimY = _v7.y + (this.rnd() - 0.5) * (airTarget ? 5.5 : 8);
+          const aimZ = _v7.z + (this.rnd() - 0.5) * scatter;
 
           for (const side of [-1, 1]) {
             this.getAtAtMuzzleWorld(w, side, _v1);
             _v2.set(aimX + side * 2.4, aimY, aimZ).sub(_v1);
             const dist = _v2.length();
-            const spd = 385;
+            const spd = airTarget ? 430 : 385;
             _v2.divideScalar(Math.max(1, dist)).multiplyScalar(spd);
-            // Fire blazing twin crimson AT-AT bolts straight into the Shield Generator / Ion Cannon!
             this.spawnVisualBolt(_v1, _v2, 'empire', true, 0, 0xff2820, dist / spd, 26, 3.4);
           }
 
-          // Impact explosion burst, dark smoke & paced hull chip damage on the Shield Generator / Ion Cannon!
-          _v5.set(aimX, aimY, aimZ);
-          this.game.fx.flash(_v5, 0xff5a2c, 12, 0.24);
-          this.game.fx.burst(_v5, 0xff7c30, 14, 15, { life: 0.45, gravity: 5, drag: 1.8 });
-          this.game.fx.smoke(_v5, null, 2, { color: 0x22262c, life: 1.4, startSize: 3.5, endSize: 11, opacity: 0.55, spread: 4 });
-          if (targetObj && targetObj.alive && targetObj.hp > targetObj.maxHp * 0.25) {
-            targetObj.hp = Math.max(targetObj.maxHp * 0.25, targetObj.hp - 5);
+          if (airTarget) {
+            const at = airTarget as { pos: THREE.Vector3; vel: THREE.Vector3; isPlayer: boolean };
+            if (at.isPlayer && pShip && pShip.pos.distanceTo(_v7) < 22 && this.rnd() < 0.34) {
+              pShip.damage?.(8);
+              this.game.fx.flash(pShip.pos, 0xff4628, 9, 0.2);
+            }
+          } else {
+            _v5.set(aimX, aimY, aimZ);
+            this.game.fx.flash(_v5, 0xff5a2c, 12, 0.24);
+            this.game.fx.burst(_v5, 0xff7c30, 14, 15, { life: 0.45, gravity: 5, drag: 1.8 });
+            this.game.fx.smoke(_v5, null, 2, { color: 0x22262c, life: 1.4, startSize: 3.5, endSize: 11, opacity: 0.55, spread: 4 });
+            if (targetObj && targetObj.alive && targetObj.hp > targetObj.maxHp * 0.25) {
+              targetObj.hp = Math.max(targetObj.maxHp * 0.25, targetObj.hp - 5);
+            }
           }
 
           this.getAtAtMuzzleWorld(w, 0, _v1);
@@ -16094,8 +16297,8 @@ export class StarshipAssaultMode {
           float brokenSpray = smoothstep(0.55, 0.82, wispyNoise);
           foamMask = clamp(max(foamMask, structFoam * brokenSpray), 0.0, 1.0);
 
-          vec3 foamCol = mix(vec3(0.13, 0.18, 0.22), vec3(0.56, 0.78, 0.92), 0.18 + 0.82 * uLightning);
-          waterCol = mix(waterCol, foamCol, foamMask * 0.54);
+          vec3 foamCol = mix(vec3(0.22, 0.30, 0.36), vec3(0.76, 0.90, 1.00), 0.28 + 0.72 * uLightning);
+          waterCol = mix(waterCol, foamCol, foamMask * 0.78);
 
           float ndv = max(dot(N, V), 0.0);
           float fresnel = 0.02 + 0.98 * pow(1.0 - ndv, 4.8);
@@ -16861,27 +17064,29 @@ export class StarshipAssaultMode {
     const dropTex = (() => {
       const c = document.createElement('canvas');
       c.width = c.height = 64;
-      const ctx = c.getContext('2d')!;
-      ctx.clearRect(0, 0, 64, 64);
-      // Vertical wet glint streak
-      const vGrad = ctx.createLinearGradient(32, 4, 32, 60);
-      vGrad.addColorStop(0, 'rgba(180,235,255,0)');
-      vGrad.addColorStop(0.35, 'rgba(220,248,255,0.55)');
-      vGrad.addColorStop(0.5, 'rgba(255,255,255,0.95)');
-      vGrad.addColorStop(0.65, 'rgba(220,248,255,0.55)');
-      vGrad.addColorStop(1, 'rgba(180,235,255,0)');
-      ctx.fillStyle = vGrad;
-      ctx.beginPath();
-      ctx.ellipse(32, 32, 3.2, 24, 0, 0, Math.PI * 2);
-      ctx.fill();
-      // Razor-sharp specular liquid bead core
-      const rGrad = ctx.createRadialGradient(32, 33, 0, 32, 33, 11);
-      rGrad.addColorStop(0, 'rgba(255,255,255,1)');
-      rGrad.addColorStop(0.32, 'rgba(230,250,255,0.88)');
-      rGrad.addColorStop(0.65, 'rgba(130,215,255,0.22)');
-      rGrad.addColorStop(1, 'rgba(110,200,255,0)');
-      ctx.fillStyle = rGrad;
-      ctx.fillRect(18, 19, 28, 28);
+      const ctx = c.getContext('2d');
+      if (ctx) {
+        ctx.clearRect(0, 0, 64, 64);
+        // Vertical wet glint streak
+        const vGrad = ctx.createLinearGradient(32, 4, 32, 60);
+        vGrad.addColorStop(0, 'rgba(180,235,255,0)');
+        vGrad.addColorStop(0.35, 'rgba(220,248,255,0.55)');
+        vGrad.addColorStop(0.5, 'rgba(255,255,255,0.95)');
+        vGrad.addColorStop(0.65, 'rgba(220,248,255,0.55)');
+        vGrad.addColorStop(1, 'rgba(180,235,255,0)');
+        ctx.fillStyle = vGrad;
+        ctx.beginPath();
+        ctx.ellipse(32, 32, 3.2, 24, 0, 0, Math.PI * 2);
+        ctx.fill();
+        // Razor-sharp specular liquid bead core
+        const rGrad = ctx.createRadialGradient(32, 33, 0, 32, 33, 11);
+        rGrad.addColorStop(0, 'rgba(255,255,255,1)');
+        rGrad.addColorStop(0.32, 'rgba(230,250,255,0.88)');
+        rGrad.addColorStop(0.65, 'rgba(130,215,255,0.22)');
+        rGrad.addColorStop(1, 'rgba(110,200,255,0)');
+        ctx.fillStyle = rGrad;
+        ctx.fillRect(18, 19, 28, 28);
+      }
       const tex = new THREE.CanvasTexture(c);
       tex.needsUpdate = true;
       return tex;
@@ -17542,6 +17747,51 @@ export class StarshipAssaultMode {
     yavinMesh.position.set(5400, 1950, -12400);
     yavinMesh.renderOrder = -10;
     skyboxGroup.add(yavinMesh);
+
+    // Monumental tilted planetary ring system around Yavin Prime (matching Battlefront II Death Star reference!)
+    const yavinRingGeo = new THREE.RingGeometry(2040, 3920, 96, 2);
+    yavinRingGeo.rotateX(-Math.PI * 0.5);
+    const yavinRingMat = new THREE.ShaderMaterial({
+      side: THREE.DoubleSide,
+      transparent: true,
+      depthWrite: false,
+      fog: false,
+      uniforms: { uSunDir: { value: dsSunDir }, uPlanetPos: { value: yavinCenter.clone() } },
+      vertexShader: `
+        varying vec3 vLocal;
+        varying vec3 vWorld;
+        void main() {
+          vLocal = position;
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorld = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uSunDir;
+        uniform vec3 uPlanetPos;
+        varying vec3 vLocal;
+        varying vec3 vWorld;
+        void main() {
+          float r = (length(vLocal.xz) - 2040.0) / 1880.0;
+          float bandA = 0.55 + 0.45 * sin(r * 42.0);
+          float bandB = 0.65 + 0.35 * sin(r * 118.0 + 1.2);
+          float cassini = smoothstep(0.02, 0.055, abs(r - 0.58));
+          float edge = smoothstep(0.0, 0.08, r) * (1.0 - smoothstep(0.88, 1.0, r));
+          float shadowT = dot(normalize(vWorld - uPlanetPos), normalize(uSunDir));
+          float lit = smoothstep(-0.22, 0.25, shadowT);
+          vec3 col = mix(vec3(0.46, 0.42, 0.54), vec3(0.96, 0.86, 0.80), bandA * 0.55 + bandB * 0.45);
+          col *= mix(0.22, 1.12, lit);
+          float alpha = edge * cassini * (0.28 + 0.42 * bandA * bandB);
+          gl_FragColor = vec4(col, alpha);
+        }
+      `,
+    });
+    const yavinRings = new THREE.Mesh(yavinRingGeo, yavinRingMat);
+    yavinRings.position.copy(yavinCenter);
+    yavinRings.rotation.set(0.32, 0.18, -0.38);
+    yavinRings.renderOrder = -9;
+    skyboxGroup.add(yavinRings);
 
     const dsSunBillboard = createBattlefrontSunBillboard(dsSunDir, 14750, 3500, 0xeaf4ff);
     skyboxGroup.add(dsSunBillboard);
@@ -18626,7 +18876,12 @@ export class StarshipAssaultMode {
     if (this.bespinCloudSpriteTex) return this.bespinCloudSpriteTex;
     const c = document.createElement('canvas');
     c.width = c.height = 256;
-    const ctx = c.getContext('2d')!;
+    const ctx = c.getContext('2d');
+    if (!ctx) {
+      const fb = new THREE.CanvasTexture(c);
+      this.bespinCloudSpriteTex = fb;
+      return fb;
+    }
     ctx.clearRect(0, 0, 256, 256);
 
     const rnd = mulberry32(19800521);
@@ -18685,25 +18940,46 @@ export class StarshipAssaultMode {
     return tex;
   }
 
-  private buildCloudCityMap(): void {
+  private buildCloudCityMap(mapId: 'cloud_city' | 'cloud_city_day' = 'cloud_city'): void {
+    const isDay = mapId === 'cloud_city_day';
     const g = new THREE.Group();
-    g.name = 'assault-map-cloud-city';
-    this.mapGroups.cloud_city = g;
+    g.name = isDay ? 'assault-map-cloud-city-day' : 'assault-map-cloud-city';
+    this.mapGroups[mapId] = g;
     this.group.add(g);
 
-    this.cloudCityPlatforms = [];
-    this.cloudCityVeils = [];
-    this.cloudCityCars = [];
+    const state = {
+      skyboxGroup: null as THREE.Group | null,
+      platforms: [] as TibannaPlatformState[],
+      veils: [] as BespinCloudVeil[],
+      cars: [] as BespinCloudCar[],
+      seaUniforms: null as { uTime: { value: number }; uSunDir: { value: THREE.Vector3 }; uCameraPos: { value: THREE.Vector3 }; uMobileLite: { value: number } } | null,
+      towerUniforms: null as { uSunDir: { value: THREE.Vector3 }; uCameraPos: { value: THREE.Vector3 }; uMobileLite: { value: number } } | null,
+      puffRaw: null as Float32Array | null,
+      puffOrder: [] as number[],
+      puffDepths: null as Float32Array | null,
+      puffCenterAttr: null as THREE.InstancedBufferAttribute | null,
+      puffParamsAttr: null as THREE.InstancedBufferAttribute | null,
+      puffGeo: null as THREE.InstancedBufferGeometry | null,
+      puffCount: 0,
+      lastSortPos: new THREE.Vector3(1e9, 1e9, 1e9),
+      lastSortFwd: new THREE.Vector3(0, 0, 1),
+      gcwGroup: null as THREE.Group | null,
+      cwGroup: null as THREE.Group | null,
+      flakCD: 0,
+    };
+    this.cloudCityStates[mapId] = state;
 
-    const rnd = mulberry32(198005);
-    const bespinSunDir = new THREE.Vector3(-0.22, 0.23, -0.948).normalize();
+    const rnd = mulberry32(isDay ? 198017 : 198005);
+    const bespinSunDir = isDay
+      ? new THREE.Vector3(-0.36, 0.44, -0.82).normalize()
+      : new THREE.Vector3(-0.28, 0.19, -0.94).normalize();
 
     // =========================================================================
-    // 1. Camera-Following Golden-Hour Bespin Skybox + Colossal Floating Cloud City Metropolis
+    // 1. Camera-Following Bespin Skybox (Sunset Golden Hour vs Bright Daytime) + Cloud City Metropolis
     // =========================================================================
     const skyboxGroup = new THREE.Group();
-    skyboxGroup.name = 'cloud-city-skybox';
-    this.cloudCitySkyboxGroup = skyboxGroup;
+    skyboxGroup.name = isDay ? 'cloud-city-day-skybox' : 'cloud-city-skybox';
+    state.skyboxGroup = skyboxGroup;
 
     const skyDome = new THREE.Mesh(
       new THREE.SphereGeometry(14200, 48, 32),
@@ -18711,7 +18987,11 @@ export class StarshipAssaultMode {
         side: THREE.BackSide,
         depthWrite: false,
         fog: false,
-        uniforms: { uSunDir: { value: bespinSunDir }, uMobileLite: this.cloudCityMobileLiteUniform },
+        uniforms: {
+          uSunDir: { value: bespinSunDir },
+          uMobileLite: this.cloudCityMobileLiteUniform,
+          uDayMode: { value: isDay ? 1.0 : 0.0 },
+        },
         vertexShader: `
           varying vec3 vDir;
           void main() {
@@ -18722,6 +19002,7 @@ export class StarshipAssaultMode {
         fragmentShader: `
           uniform vec3 uSunDir;
           uniform float uMobileLite;
+          uniform float uDayMode;
           varying vec3 vDir;
           ${SA_GLSL_NOISE}
 
@@ -18735,7 +19016,6 @@ export class StarshipAssaultMode {
             mat2 rot = mat2(0.80, 0.60, -0.60, 0.80);
             for (int i = 0; i < 4; i++) {
               float n = saNoise2(p);
-              // Folded billow lobes create authentic rounded cauliflower cumulus crowns!
               float puff = 1.0 - abs(n * 2.0 - 1.0);
               v += a * pow(puff, 1.25);
               p = rot * p * 2.08 + vec2(1.7, -2.3);
@@ -18751,38 +19031,46 @@ export class StarshipAssaultMode {
             float sunDot = max(dot(d, L), 0.0);
             float azimSun = pow(max(dot(normalize(vec3(d.x, 0.0, d.z)), normalize(vec3(L.x, 0.0, L.z))), 0.0), 1.6);
 
-            // EA Battlefront Bespin dual-tone atmosphere: cool stratospheric steel-cerulean upper sky -> blazing golden-apricot cloud horizon!
-            vec3 zenithCol = mix(vec3(0.30, 0.43, 0.62), vec3(0.72, 0.56, 0.40), azimSun * 0.58);
-            vec3 upperMid  = mix(vec3(0.56, 0.48, 0.46), vec3(0.92, 0.66, 0.38), azimSun * 0.72);
-            vec3 midSkyCol = mix(vec3(0.88, 0.50, 0.24), vec3(0.99, 0.74, 0.36), azimSun);
-            vec3 horzCol   = mix(vec3(0.86, 0.44, 0.19), vec3(0.99, 0.68, 0.30), azimSun);
+            // Sunset (warm amber-gold sky) vs Daytime (luminous pale-sky cream zenith + blazing warm ivory horizon)
+            vec3 zSun = mix(vec3(0.62, 0.44, 0.28), vec3(0.90, 0.64, 0.30), azimSun * 0.62);
+            vec3 uSun = mix(vec3(0.84, 0.54, 0.28), vec3(0.97, 0.72, 0.34), azimSun * 0.76);
+            vec3 mSun = mix(vec3(0.94, 0.60, 0.26), vec3(1.00, 0.78, 0.36), azimSun);
+            vec3 hSun = mix(vec3(0.92, 0.52, 0.22), vec3(1.00, 0.74, 0.30), azimSun);
+
+            vec3 zDay = mix(vec3(0.64, 0.73, 0.78), vec3(0.88, 0.86, 0.76), azimSun * 0.58);
+            vec3 uDay = mix(vec3(0.82, 0.82, 0.74), vec3(0.95, 0.90, 0.74), azimSun * 0.68);
+            vec3 mDay = mix(vec3(0.92, 0.84, 0.66), vec3(0.99, 0.92, 0.74), azimSun);
+            vec3 hDay = mix(vec3(0.96, 0.85, 0.62), vec3(1.00, 0.93, 0.72), azimSun);
+
+            vec3 zenithCol = mix(zSun, zDay, uDayMode);
+            vec3 upperMid  = mix(uSun, uDay, uDayMode);
+            vec3 midSkyCol = mix(mSun, mDay, uDayMode);
+            vec3 horzCol   = mix(hSun, hDay, uDayMode);
 
             vec3 sky = mix(horzCol, midSkyCol, smoothstep(0.0, 0.20, max(y, 0.0)));
             sky = mix(sky, upperMid, smoothstep(0.18, 0.46, max(y, 0.0)));
             sky = mix(sky, zenithCol, smoothstep(0.40, 0.88, max(y, 0.0)));
 
-            // Controlled golden solar aureole & crisp sun disc shining behind Cloud City (never washes out the spire silhouette)
-            sky += vec3(1.00, 0.68, 0.28) * pow(sunDot, 12.0) * 0.24;
-            sky += vec3(1.00, 0.86, 0.54) * pow(sunDot, 64.0) * 0.44;
-            sky += vec3(1.00, 0.97, 0.88) * smoothstep(0.9988, 0.9997, sunDot) * 1.15;
+            // Solar aureole & crisp sun disc
+            sky += mix(vec3(1.00, 0.72, 0.30), vec3(1.00, 0.96, 0.82), uDayMode) * pow(sunDot, mix(10.0, 7.0, uDayMode)) * mix(0.28, 0.36, uDayMode);
+            sky += mix(vec3(1.00, 0.88, 0.58), vec3(1.00, 0.98, 0.90), uDayMode) * pow(sunDot, mix(56.0, 38.0, uDayMode)) * mix(0.46, 0.58, uDayMode);
+            sky += vec3(1.00, 0.99, 0.94) * smoothstep(0.9985, 0.9996, sunDot) * 1.28;
 
-            // Towering distant cumulus cloud banks ringing the golden horizon (y in [-0.04 .. 0.30])
-            // Use continuous 2D unit circle hDir instead of atan(d.x, d.z) so there is ZERO -PI/+PI seam behind Cloud City!
+            // Towering distant cumulus cloud banks ringing the horizon
             vec2 hDir = normalize(vec2(d.x, d.z) + vec2(1e-5));
             float bankH1 = cloudBillow(hDir * 3.4 + vec2(1.4, -2.1)) * 0.16 + saFbm2(hDir * 1.6 + vec2(4.2, 0.9)) * 0.09;
             float bankMask = smoothstep(bankH1 + 0.035, bankH1 - 0.055, y) * smoothstep(-0.22, -0.01, y);
             if (bankMask > 0.002) {
               float detail = cloudBillow(hDir * 8.2 + vec2(y * 15.0, 3.1 + hDir.x * 2.4));
               float rim = smoothstep(bankH1 - 0.055, bankH1 + 0.02, y);
-              vec3 cShadow = vec3(0.48, 0.23, 0.16);
-              vec3 cMid    = vec3(0.91, 0.51, 0.23);
-              vec3 cGold   = vec3(1.00, 0.92, 0.70);
+              vec3 cShadow = mix(vec3(0.44, 0.22, 0.14), vec3(0.58, 0.46, 0.35), uDayMode);
+              vec3 cMid    = mix(vec3(0.94, 0.56, 0.24), vec3(0.88, 0.76, 0.56), uDayMode);
+              vec3 cGold   = mix(vec3(1.00, 0.95, 0.74), vec3(1.00, 0.99, 0.94), uDayMode);
               vec3 bCol = mix(cShadow, cMid, smoothstep(0.20, 0.78, detail * 0.65 + rim * 0.55));
-              bCol = mix(bCol, cGold, clamp(rim * (0.42 + 0.58 * pow(sunDot, 1.8)), 0.0, 1.0));
+              bCol = mix(bCol, cGold, clamp(rim * (0.44 + 0.56 * pow(sunDot, 1.8)), 0.0, 1.0));
               sky = mix(sky, bCol, bankMask * 0.95);
             }
 
-            // Infinite ray-projected lower cumulus cloud ocean (y < 0.02) matching 3D cloud-sea horizon seamlessly
             if (y < 0.03) {
               float depth = clamp(-y, 0.0, 1.0);
               vec2 pUv = d.xz / (abs(y) + 0.11);
@@ -18790,17 +19078,20 @@ export class StarshipAssaultMode {
               float b2 = cloudBillow(pUv * 1.15 + vec2(b1 * 0.8, -b1 * 0.6));
               float puff = clamp(b1 * 0.62 + b2 * 0.38, 0.0, 1.0);
 
-              vec3 abyssChasm = vec3(0.16, 0.075, 0.072);
-              vec3 siennaMid  = vec3(0.64, 0.29, 0.15);
-              vec3 apricotTop = vec3(0.96, 0.59, 0.26);
-              vec3 silverCrown = vec3(1.00, 0.92, 0.72);
+              vec3 abyssChasm  = mix(vec3(0.22, 0.10, 0.075), vec3(0.46, 0.35, 0.26), uDayMode);
+              vec3 siennaMid   = mix(vec3(0.68, 0.33, 0.15), vec3(0.80, 0.67, 0.48), uDayMode);
+              vec3 apricotTop  = mix(vec3(0.98, 0.64, 0.26), vec3(0.96, 0.89, 0.74), uDayMode);
+              vec3 silverCrown = mix(vec3(1.00, 0.95, 0.76), vec3(1.00, 0.99, 0.95), uDayMode);
 
               vec3 seaCol = mix(abyssChasm, siennaMid, smoothstep(0.18, 0.66, puff));
               seaCol = mix(seaCol, apricotTop, smoothstep(0.50, 0.86, puff) * (1.0 - depth * 0.42));
               seaCol = mix(seaCol, silverCrown, smoothstep(0.75, 0.98, puff) * (0.35 + 0.65 * azimSun) * (1.0 - depth * 0.55));
 
-              // Blend smoothly into warm golden horizon haze at y -> 0 so 3D cloud-sea mesh has zero seam!
-              vec3 hazeEdge = mix(vec3(0.86, 0.47, 0.21), vec3(0.98, 0.66, 0.30), azimSun);
+              vec3 hazeEdge = mix(
+                mix(vec3(0.92, 0.56, 0.24), vec3(0.99, 0.74, 0.34), azimSun),
+                mix(vec3(0.94, 0.84, 0.64), vec3(1.00, 0.94, 0.78), azimSun),
+                uDayMode
+              );
               seaCol = mix(hazeEdge, seaCol, smoothstep(0.0, 0.13, depth));
               sky = mix(sky, seaCol, smoothstep(0.028, -0.018, y));
             }
@@ -18813,15 +19104,17 @@ export class StarshipAssaultMode {
     skyDome.renderOrder = -12;
     skyboxGroup.add(skyDome);
 
-    // Monumental Floating Cloud City Metropolis in the Skybox (-540, 515, -4350)
-    // Positioned right in front of the golden Bespin sun so its colossal wide saucer & mile-long stalk
-    // tower over the entire Tibanna battlefield just like Reference Images 1 & 2!
+    // Monumental Floating Cloud City Metropolis (backlit center-left on Sunset vs sunlit right skyline on Day)
     const cityRoot = new THREE.Group();
-    cityRoot.position.set(-540, 515, -4350);
+    if (isDay) {
+      cityRoot.position.set(860, 410, -4150);
+    } else {
+      cityRoot.position.set(-420, 495, -4200);
+    }
 
     const cityHullMat = new THREE.ShaderMaterial({
       fog: false,
-      uniforms: { uSunDir: { value: bespinSunDir } },
+      uniforms: { uSunDir: { value: bespinSunDir }, uDayMode: { value: isDay ? 1.0 : 0.0 } },
       vertexShader: `
         varying vec3 vNormalW;
         varying vec3 vViewDir;
@@ -18836,6 +19129,7 @@ export class StarshipAssaultMode {
       `,
       fragmentShader: `
         uniform vec3 uSunDir;
+        uniform float uDayMode;
         varying vec3 vNormalW;
         varying vec3 vViewDir;
         varying float vLocalY;
@@ -18844,29 +19138,34 @@ export class StarshipAssaultMode {
           vec3 V = normalize(vViewDir);
           vec3 L = normalize(uSunDir);
 
-          // Bespin architectural plating with crisp terraced horizontal shadow grooves (strong silhouette against golden sky!)
           float band = sin(vLocalY * 0.18) * 0.5 + 0.5;
           float fineTier = smoothstep(0.35, 0.65, sin(vLocalY * 0.52) * 0.5 + 0.5);
-          vec3 baseAlbedo = mix(vec3(0.44, 0.32, 0.26), vec3(0.76, 0.63, 0.50), band * 0.55 + fineTier * 0.45);
+          vec3 baseAlbedo = mix(
+            mix(vec3(0.42, 0.30, 0.24), vec3(0.76, 0.63, 0.50), band * 0.55 + fineTier * 0.45),
+            mix(vec3(0.56, 0.50, 0.44), vec3(0.84, 0.78, 0.68), band * 0.55 + fineTier * 0.45),
+            uDayMode
+          );
 
           float ndl = max(dot(N, L), 0.0);
           float cloudBounce = max(-N.y, 0.0);
           float skyDomeUp = max(N.y, 0.0);
           float fresnel = pow(1.0 - max(dot(N, V), 0.0), 2.8);
 
-          // Dramatic backlit silhouette: shadowed ventral saucer bowl + glowing sunlit upper plaza & rim!
           vec3 lit = baseAlbedo * (
-            vec3(0.24, 0.13, 0.11) +
-            vec3(1.00, 0.82, 0.52) * ndl * 0.92 +
-            vec3(0.78, 0.36, 0.16) * cloudBounce * 0.32 +
-            vec3(0.96, 0.78, 0.52) * skyDomeUp * 0.62
+            mix(vec3(0.22, 0.13, 0.10), vec3(0.44, 0.40, 0.34), uDayMode) +
+            mix(vec3(1.00, 0.82, 0.52), vec3(1.00, 0.96, 0.86), uDayMode) * ndl * 0.92 +
+            mix(vec3(0.78, 0.36, 0.16), vec3(0.88, 0.78, 0.56), uDayMode) * cloudBounce * 0.34 +
+            mix(vec3(0.96, 0.78, 0.52), vec3(0.96, 0.94, 0.88), uDayMode) * skyDomeUp * 0.64
           );
-          lit += vec3(1.00, 0.80, 0.40) * fresnel * (0.36 + 0.48 * max(dot(-V, L), 0.0));
+          lit += mix(vec3(1.00, 0.80, 0.40), vec3(1.00, 0.96, 0.84), uDayMode) * fresnel * (0.34 + 0.46 * max(dot(-V, L), 0.0));
 
-          // Crisp upper city silhouette fading smoothly down the mile-long lower stalk into the cloud ocean
           float stalkMist = smoothstep(-750.0, -2850.0, vLocalY);
-          vec3 atmHaze = mix(vec3(0.93, 0.58, 0.27), vec3(0.72, 0.36, 0.18), stalkMist);
-          vec3 finalCol = mix(lit, atmHaze, clamp(0.14 + stalkMist * 0.76, 0.0, 0.95));
+          vec3 atmHaze = mix(
+            mix(vec3(0.95, 0.64, 0.28), vec3(0.78, 0.42, 0.20), stalkMist),
+            mix(vec3(0.96, 0.89, 0.72), vec3(0.88, 0.78, 0.58), stalkMist),
+            uDayMode
+          );
+          vec3 finalCol = mix(lit, atmHaze, clamp(mix(0.14, 0.26, uDayMode) + stalkMist * 0.72, 0.0, 0.95));
           gl_FragColor = vec4(finalCol, 1.0);
         }
       `,
@@ -18996,8 +19295,9 @@ export class StarshipAssaultMode {
       uSunDir: { value: bespinSunDir },
       uCameraPos: { value: new THREE.Vector3() },
       uMobileLite: this.cloudCityMobileLiteUniform,
+      uDayMode: { value: isDay ? 1.0 : 0.0 },
     };
-    this.cloudCitySeaUniforms = seaUniforms;
+    state.seaUniforms = seaUniforms;
 
     const seaMesh = new THREE.Mesh(
       seaGeo,
@@ -19046,6 +19346,7 @@ export class StarshipAssaultMode {
           uniform vec3 uSunDir;
           uniform vec3 uCameraPos;
           uniform float uMobileLite;
+          uniform float uDayMode;
           varying vec3 vWorldPos;
           varying vec3 vNormalW;
           varying float vBillowH;
@@ -19090,19 +19391,22 @@ export class StarshipAssaultMode {
             float forwardSun = pow(max(dot(-V, L), 0.0), 3.2);
             float rim = pow(1.0 - max(dot(N, V), 0.0), 2.0);
 
-            vec3 colChasm   = vec3(0.17, 0.075, 0.072);
-            vec3 colSienna  = vec3(0.62, 0.28, 0.14);
-            vec3 colApricot = vec3(0.95, 0.58, 0.25);
-            vec3 colGold    = vec3(1.00, 0.93, 0.74);
+            vec3 colChasm   = mix(vec3(0.22, 0.10, 0.075), vec3(0.46, 0.35, 0.26), uDayMode);
+            vec3 colSienna  = mix(vec3(0.68, 0.33, 0.15), vec3(0.80, 0.67, 0.48), uDayMode);
+            vec3 colApricot = mix(vec3(0.98, 0.64, 0.26), vec3(0.96, 0.89, 0.74), uDayMode);
+            vec3 colGold    = mix(vec3(1.00, 0.95, 0.76), vec3(1.00, 0.99, 0.95), uDayMode);
 
             vec3 col = mix(colChasm, colSienna, smoothstep(0.12, 0.54, hMix));
             col = mix(col, colApricot, smoothstep(0.40, 0.82, hMix * 0.72 + wrapDiff * 0.38));
             float silver = clamp(smoothstep(0.62, 0.96, hMix) * wrapDiff * (0.52 + 0.65 * forwardSun) + rim * wrapDiff * 0.38, 0.0, 1.0);
             col = mix(col, colGold, silver);
 
-            // Seamless horizon dissolve into the skybox lower cloud ocean before reaching the 2600 m mesh edge
             float azimSun = pow(max(dot(normalize(vec3(-V.x, 0.0, -V.z)), normalize(vec3(L.x, 0.0, L.z))), 0.0), 1.6);
-            vec3 hazeEdge = mix(vec3(0.86, 0.47, 0.21), vec3(0.98, 0.66, 0.30), azimSun);
+            vec3 hazeEdge = mix(
+              mix(vec3(0.92, 0.56, 0.24), vec3(0.99, 0.74, 0.34), azimSun),
+              mix(vec3(0.94, 0.84, 0.64), vec3(1.00, 0.94, 0.78), azimSun),
+              uDayMode
+            );
             float fogF = smoothstep(820.0, 2420.0, vDist);
             col = mix(col, hazeEdge, fogF);
             gl_FragColor = vec4(col, 1.0);
@@ -19179,10 +19483,10 @@ export class StarshipAssaultMode {
     }
 
     const puffCount = (puffSpecs.length / 7) | 0;
-    this.cloudCityPuffCount = puffCount;
-    this.cloudCityPuffRaw = new Float32Array(puffSpecs);
-    this.cloudCityPuffDepths = new Float32Array(puffCount);
-    this.cloudCityPuffOrder = Array.from({ length: puffCount }, (_, idx) => idx);
+    state.puffCount = puffCount;
+    state.puffRaw = new Float32Array(puffSpecs);
+    state.puffDepths = new Float32Array(puffCount);
+    state.puffOrder = Array.from({ length: puffCount }, (_, idx) => idx);
 
     const baseQuad = new THREE.PlaneGeometry(1, 1);
     const puffGeo = new THREE.InstancedBufferGeometry();
@@ -19209,16 +19513,17 @@ export class StarshipAssaultMode {
     paramsAttr.setUsage(THREE.DynamicDrawUsage);
     puffGeo.setAttribute('aCloudCenter', centerAttr);
     puffGeo.setAttribute('aCloudParams', paramsAttr);
-    this.cloudCityPuffCenterAttr = centerAttr;
-    this.cloudCityPuffParamsAttr = paramsAttr;
-    this.cloudCityPuffGeo = puffGeo;
+    state.puffCenterAttr = centerAttr;
+    state.puffParamsAttr = paramsAttr;
+    state.puffGeo = puffGeo;
 
     const towerUniforms = {
       uSunDir: { value: bespinSunDir },
       uCameraPos: { value: new THREE.Vector3() },
       uMobileLite: this.cloudCityMobileLiteUniform,
+      uDayMode: { value: isDay ? 1.0 : 0.0 },
     };
-    this.cloudCityTowerUniforms = towerUniforms;
+    state.towerUniforms = towerUniforms;
 
     const cumulusMesh = new THREE.Mesh(
       puffGeo,
@@ -19259,6 +19564,7 @@ export class StarshipAssaultMode {
           uniform vec3 uSunDir;
           uniform vec3 uCameraPos;
           uniform float uMobileLite;
+          uniform float uDayMode;
           varying vec2 vUv;
           varying vec3 vWorldPos;
           varying vec4 vParams;
@@ -19344,24 +19650,25 @@ export class StarshipAssaultMode {
               1.0
             );
 
-            // Authentic Bespin golden-hour cumulus palette (Reference Images 1 & 2: warm amber-plum base -> apricot -> cream-gold crown)
-            vec3 colDeepPlum   = vec3(0.28, 0.125, 0.105);
-            vec3 colTerracotta = vec3(0.64, 0.30, 0.15);
-            vec3 colApricot    = vec3(0.95, 0.59, 0.25);
-            vec3 colCreamGold  = vec3(1.00, 0.94, 0.76);
+            vec3 colDeepPlum   = mix(vec3(0.32, 0.14, 0.09), vec3(0.48, 0.36, 0.27), uDayMode);
+            vec3 colTerracotta = mix(vec3(0.72, 0.36, 0.15), vec3(0.82, 0.68, 0.48), uDayMode);
+            vec3 colApricot    = mix(vec3(0.98, 0.66, 0.24), vec3(0.96, 0.89, 0.74), uDayMode);
+            vec3 colCreamGold  = mix(vec3(1.00, 0.96, 0.76), vec3(1.00, 0.99, 0.94), uDayMode);
 
             vec3 col = mix(colDeepPlum, colTerracotta, smoothstep(0.05, 0.42, illum));
             col = mix(col, colApricot, smoothstep(0.30, 0.74, illum));
 
-            // Directional sun-crest & backlit Mie silver-lining on upper sun-facing cauliflower tops
             float upperSunRim = smoothstep(0.15, 0.82, ndl) * smoothstep(-0.05, 0.65, p.y) * smoothstep(0.26, 0.86, hFrac);
             float backlitRim = forwardSun * thinEdge * smoothstep(-0.20, 0.68, p.y) * (0.42 + 0.45 * fbm);
             float crownGlow = smoothstep(0.64, 0.96, illum) * (0.48 + 0.52 * forwardSun) + upperSunRim * (0.24 + 0.46 * forwardSun) * fbm + backlitRim;
             col = mix(col, colCreamGold, clamp(crownGlow, 0.0, 1.0));
 
-            // Warm Bespin atmospheric distance perspective
             float azimSun = pow(max(dot(normalize(vec3(-V.x, 0.0, -V.z)), normalize(vec3(L.x, 0.0, L.z))), 0.0), 1.6);
-            vec3 hazeCol = mix(vec3(0.86, 0.47, 0.21), vec3(0.98, 0.66, 0.30), azimSun);
+            vec3 hazeCol = mix(
+              mix(vec3(0.92, 0.56, 0.24), vec3(0.99, 0.74, 0.34), azimSun),
+              mix(vec3(0.94, 0.84, 0.64), vec3(1.00, 0.94, 0.78), azimSun),
+              uDayMode
+            );
             col = mix(col, hazeCol, smoothstep(620.0, 2450.0, dist) * 0.84);
 
             float nearFade = smoothstep(22.0, 88.0, dist);
@@ -19450,7 +19757,7 @@ export class StarshipAssaultMode {
       { name: 'Outer East Harvester', x: 550, y: 112, z: 35, yaw: -0.95, scale: 0.94 },
     ];
 
-    const addCloudVeil = (vx: number, vy: number, vz: number, sw: number, sh: number, op: number, tint = 0xffca82) => {
+    const addCloudVeil = (vx: number, vy: number, vz: number, sw: number, sh: number, op: number, tint = isDay ? 0xfff0d0 : 0xffca82) => {
       const mat = new THREE.SpriteMaterial({
         map: cloudSpriteTex,
         color: tint,
@@ -19463,7 +19770,7 @@ export class StarshipAssaultMode {
       sp.position.set(vx, vy, vz);
       sp.scale.set(sw, sh, 1);
       g.add(sp);
-      this.cloudCityVeils.push({
+      state.veils.push({
         sprite: sp,
         mat,
         baseX: vx,
@@ -19659,10 +19966,10 @@ export class StarshipAssaultMode {
         smokeAcc: 0,
         destroyed: false,
       };
-      this.cloudCityPlatforms.push(pfState);
+      state.platforms.push(pfState);
 
       // Register main refinery deck collider + upper drum/tower collider (upper collider deactivates on destruction!)
-      this.mapColliders.cloud_city.push(
+      this.mapColliders[mapId].push(
         {
           pos: new THREE.Vector3(ps.x, ps.y - 2, ps.z),
           radius: 35.5 * ps.scale,
@@ -19680,8 +19987,8 @@ export class StarshipAssaultMode {
 
       if (ps.id && ps.owner) {
         this.createObjective(
-          'cloud_city',
-          ps.id,
+          mapId,
+          `${mapId}-${ps.id}`,
           ps.name,
           ps.owner,
           new THREE.Vector3(ps.x, ps.y + 12 * ps.scale, ps.z),
@@ -19762,7 +20069,7 @@ export class StarshipAssaultMode {
     for (const [cx, cz, by, rx, rz, om, ph] of carRoutes) {
       const carGrp = buildTwinPodCloudCar();
       g.add(carGrp);
-      this.cloudCityCars.push({ group: carGrp, centerX: cx, centerZ: cz, baseY: by, rx, rz, omega: om, phase: ph });
+      state.cars.push({ group: carGrp, centerX: cx, centerZ: cz, baseY: by, rx, rz, omega: om, phase: ph });
     }
 
     // =========================================================================
@@ -19790,7 +20097,7 @@ export class StarshipAssaultMode {
         if (modelKey === 'venator') {
           const hangar = buildVenatorDorsalHangar(this.game.isMobileGraphics);
           mdl.add(hangar.group);
-          this.venatorLaunchBays.push({ mapId: 'cloud_city', era: 'clone_wars', root: mdl, points: hangar.launchPoints, fieldMat: hangar.fieldMat });
+          this.venatorLaunchBays.push({ mapId, era: 'clone_wars', root: mdl, points: hangar.launchPoints, fieldMat: hangar.fieldMat });
         }
       } else {
         const fb = new THREE.Mesh(new THREE.ConeGeometry(55, 240, 4).rotateX(Math.PI / 2), bespinIvoryMat);
@@ -19799,13 +20106,13 @@ export class StarshipAssaultMode {
       }
       parent.add(cg);
       cg.updateMatrixWorld(true);
-      this.registerFittedShipColliders('cloud_city', cg, yaw, eraLock, modelKey === 'venator' ? 12 : 10);
+      this.registerFittedShipColliders(mapId, cg, yaw, eraLock, modelKey === 'venator' ? 12 : 10);
       if (modelKey === 'dreadnaught' && eraLock === 'clone_wars') {
         this.spawnShipDeckVultureFlock({
-          mapId: 'cloud_city',
+          mapId,
           era: 'clone_wars',
           variant: 'vulture',
-          hostTag: 'cloud-city-dread',
+          hostTag: `${mapId}-dread`,
           modelRoot: mdl ?? cg,
           shipYaw: yaw,
           scale: 1.75,
@@ -19826,18 +20133,18 @@ export class StarshipAssaultMode {
     };
 
     const gcwFleet = new THREE.Group();
-    gcwFleet.name = 'cloud-city-fleet-gcw';
-    this.cloudCityGcwGroup = gcwFleet;
+    gcwFleet.name = `${mapId}-fleet-gcw`;
+    state.gcwGroup = gcwFleet;
     spawnOverwatchCapital(gcwFleet, 'isd', 1.85, 960, 340, -700, -0.45, 'gcw');
     spawnOverwatchCapital(gcwFleet, 'homeone', 1.72, -940, 310, 680, Math.PI - 0.42, 'gcw');
-    this.spawnAmbientPatrolCraft(gcwFleet, 'cloud_city', 'gcw', 'gozanti', 1.2, 540, 240, -420, 260, 200, 0.13, 0.5);
-    this.spawnAmbientPatrolCraft(gcwFleet, 'cloud_city', 'gcw', 'sentinel_shuttle', 1.05, 420, 175, 210, 220, 180, -0.15, 2.1);
+    this.spawnAmbientPatrolCraft(gcwFleet, mapId, 'gcw', 'gozanti', 1.2, 540, 240, -420, 260, 200, 0.13, 0.5);
+    this.spawnAmbientPatrolCraft(gcwFleet, mapId, 'gcw', 'sentinel_shuttle', 1.05, 420, 175, 210, 220, 180, -0.15, 2.1);
     gcwFleet.visible = this.era === 'gcw';
     g.add(gcwFleet);
 
     const cwFleet = new THREE.Group();
-    cwFleet.name = 'cloud-city-fleet-cw';
-    this.cloudCityCwGroup = cwFleet;
+    cwFleet.name = `${mapId}-fleet-cw`;
+    state.cwGroup = cwFleet;
     spawnOverwatchCapital(cwFleet, 'dreadnaught', 2.2, 960, 336, -700, -0.45, 'clone_wars');
     spawnOverwatchCapital(cwFleet, 'venator', 1.65, -940, 310, 680, Math.PI - 0.42, 'clone_wars');
     cwFleet.visible = this.era === 'clone_wars';
@@ -19879,25 +20186,26 @@ export class StarshipAssaultMode {
   }
 
   private updateCloudCity(dt: number): void {
+    const state = this.mapId === 'cloud_city' || this.mapId === 'cloud_city_day' ? this.cloudCityStates[this.mapId] : undefined;
+    if (!state) return;
     const camPos = this.game.camera.position;
-    if (this.cloudCitySkyboxGroup) {
-      this.cloudCitySkyboxGroup.position.copy(camPos);
+    if (state.skyboxGroup) {
+      state.skyboxGroup.position.copy(camPos);
     }
-    if (this.cloudCitySeaUniforms) {
-      this.cloudCitySeaUniforms.uTime.value = this.elapsed;
-      this.cloudCitySeaUniforms.uCameraPos.value.copy(camPos);
+    if (state.seaUniforms) {
+      state.seaUniforms.uTime.value = this.elapsed;
+      state.seaUniforms.uCameraPos.value.copy(camPos);
     }
-    if (this.cloudCityTowerUniforms) {
-      this.cloudCityTowerUniforms.uCameraPos.value.copy(camPos);
+    if (state.towerUniforms) {
+      state.towerUniforms.uCameraPos.value.copy(camPos);
     }
 
-    // Back-to-front sort all volumetric cumulus cloud puffs along camera view direction (0.04 ms, zero alpha-sorting artifacts!)
     if (
-      this.cloudCityPuffRaw &&
-      this.cloudCityPuffDepths &&
-      this.cloudCityPuffCenterAttr &&
-      this.cloudCityPuffParamsAttr &&
-      this.cloudCityPuffCount > 0
+      state.puffRaw &&
+      state.puffDepths &&
+      state.puffCenterAttr &&
+      state.puffParamsAttr &&
+      state.puffCount > 0
     ) {
       this.game.camera.getWorldDirection(_v1);
       const fx = _v1.x;
@@ -19906,26 +20214,26 @@ export class StarshipAssaultMode {
       const cx = camPos.x;
       const cy = camPos.y;
       const cz = camPos.z;
-      const raw = this.cloudCityPuffRaw;
-      const depths = this.cloudCityPuffDepths;
-      const order = this.cloudCityPuffOrder;
-      const n = this.cloudCityPuffCount;
+      const raw = state.puffRaw;
+      const depths = state.puffDepths;
+      const order = state.puffOrder;
+      const n = state.puffCount;
       const isMob = this.game.isMobileGraphics;
-      const movedSq = camPos.distanceToSquared(this.ccLastSortPos);
-      const fwdDot = fx * this.ccLastSortFwd.x + fy * this.ccLastSortFwd.y + fz * this.ccLastSortFwd.z;
+      const movedSq = camPos.distanceToSquared(state.lastSortPos);
+      const fwdDot = fx * state.lastSortFwd.x + fy * state.lastSortFwd.y + fz * state.lastSortFwd.z;
       const doSortNow = isMob
         ? (movedSq > 26 * 26 || fwdDot < 0.994) && ((Math.floor(this.elapsed * 60) & 3) === 0)
         : (movedSq > 16 * 16 || fwdDot < 0.9975);
       if (doSortNow) {
-        this.ccLastSortPos.copy(camPos);
-        this.ccLastSortFwd.set(fx, fy, fz);
+        state.lastSortPos.copy(camPos);
+        state.lastSortFwd.set(fx, fy, fz);
         for (let i = 0; i < n; i++) {
           const s = i * 7;
           depths[i] = (raw[s] - cx) * fx + (raw[s + 1] - cy) * fy + (raw[s + 2] - cz) * fz;
         }
-        order.sort((a, b) => depths[b] - depths[a]);
-        const cArr = this.cloudCityPuffCenterAttr.array as Float32Array;
-        const pArr = this.cloudCityPuffParamsAttr.array as Float32Array;
+        order.sort((a: number, b: number) => depths[b] - depths[a]);
+        const cArr = state.puffCenterAttr.array as Float32Array;
+        const pArr = state.puffParamsAttr.array as Float32Array;
         let outIdx = 0;
         for (let i = 0; i < n; i++) {
           const idx = order[i];
@@ -19942,18 +20250,17 @@ export class StarshipAssaultMode {
           pArr[pDst + 3] = raw[s + 6];
           outIdx++;
         }
-        if (this.cloudCityPuffGeo) {
-          this.cloudCityPuffGeo.instanceCount = outIdx;
+        if (state.puffGeo) {
+          state.puffGeo.instanceCount = outIdx;
         }
-        this.cloudCityPuffCenterAttr.needsUpdate = true;
-        this.cloudCityPuffParamsAttr.needsUpdate = true;
+        state.puffCenterAttr.needsUpdate = true;
+        state.puffParamsAttr.needsUpdate = true;
       }
     }
 
-    // Gently drift feathery cloud-veil wisps & fade alpha smoothly when flying right through a cloud bank
     const isMobVeil = this.game.isMobileGraphics;
-    for (let i = 0; i < this.cloudCityVeils.length; i++) {
-      const v = this.cloudCityVeils[i];
+    for (let i = 0; i < state.veils.length; i++) {
+      const v = state.veils[i];
       if (isMobVeil && i % 5 !== 0) {
         v.sprite.visible = false;
         continue;
@@ -19969,9 +20276,8 @@ export class StarshipAssaultMode {
       v.mat.opacity = v.baseOp * nearFade * farFade;
     }
 
-    // Animate Twin-Pod Bespin Cloud Cars cruising along outer golden cloud canyons
-    for (let i = 0; i < this.cloudCityCars.length; i++) {
-      const cc = this.cloudCityCars[i];
+    for (let i = 0; i < state.cars.length; i++) {
+      const cc = state.cars[i];
       const th = this.elapsed * cc.omega + cc.phase;
       const nx = cc.centerX + Math.cos(th) * cc.rx;
       const nz = cc.centerZ + Math.sin(th) * cc.rz;
@@ -19982,9 +20288,8 @@ export class StarshipAssaultMode {
       cc.group.rotation.set(0, Math.atan2(vx, vz), clamp(-cc.omega * 1.6, -0.28, 0.28));
     }
 
-    // Billowing black smoke & burning Tibanna gas flames rising from destroyed Tibanna platforms
-    for (let i = 0; i < this.cloudCityPlatforms.length; i++) {
-      const pf = this.cloudCityPlatforms[i];
+    for (let i = 0; i < state.platforms.length; i++) {
+      const pf = state.platforms[i];
       if (!pf.destroyed) continue;
       pf.smokeAcc += dt;
       if (pf.smokeAcc >= 0.085) {
@@ -20009,10 +20314,9 @@ export class StarshipAssaultMode {
       }
     }
 
-    // High-flank capital cruiser broadside tracers arcing across the upper golden sky
-    this.cloudCityFlakCD -= dt;
-    if (this.cloudCityFlakCD <= 0) {
-      this.cloudCityFlakCD = 0.24 + this.rnd() * 0.24;
+    state.flakCD -= dt;
+    if (state.flakCD <= 0) {
+      state.flakCD = 0.24 + this.rnd() * 0.24;
       const empFiring = this.rnd() < 0.52;
       if (empFiring) {
         _v1.set(760 + (this.rnd() - 0.5) * 150, 330 + (this.rnd() - 0.5) * 35, -540 + (this.rnd() - 0.5) * 150);
@@ -20080,6 +20384,66 @@ export class StarshipAssaultMode {
     const rnd = mulberry32(200205);
     const geoSunDir = new THREE.Vector3(420, 390, -260).normalize();
 
+    // Soft radial-gradient battlefield ember glow & rising ochre-charcoal smoke plumes across Geonosis canyon floor
+    const geoFireCount = isMob ? 5 : 9;
+    const makeSoftPlumeTex = (stops: [number, string][]): THREE.CanvasTexture => {
+      const c = document.createElement('canvas');
+      c.width = c.height = 128;
+      const ctx = c.getContext('2d');
+      if (ctx) {
+        ctx.clearRect(0, 0, 128, 128);
+        const gr = ctx.createRadialGradient(64, 64, 2, 64, 64, 62);
+        for (const [off, col] of stops) gr.addColorStop(off, col);
+        ctx.fillStyle = gr;
+        ctx.fillRect(0, 0, 128, 128);
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.needsUpdate = true;
+      return tex;
+    };
+    const geoEmberTex = makeSoftPlumeTex([
+      [0.0, 'rgba(255,190,96,0.72)'],
+      [0.32, 'rgba(255,108,32,0.42)'],
+      [0.72, 'rgba(180,60,16,0.12)'],
+      [1.0, 'rgba(120,30,10,0)'],
+    ]);
+    const geoSmokeTex = makeSoftPlumeTex([
+      [0.0, 'rgba(66,40,28,0.42)'],
+      [0.45, 'rgba(92,52,32,0.24)'],
+      [0.78, 'rgba(122,72,40,0.08)'],
+      [1.0, 'rgba(122,72,40,0)'],
+    ]);
+    const geoEmberMat = new THREE.SpriteMaterial({
+      map: geoEmberTex,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const geoSmokeMat = new THREE.SpriteMaterial({
+      map: geoSmokeTex,
+      transparent: true,
+      depthWrite: false,
+    });
+    for (let fi = 0; fi < geoFireCount; fi++) {
+      const fx = (rnd() - 0.5) * 1150;
+      const fz = -680 + rnd() * 1180;
+      const fy = geonosisHeightAt(fx, fz);
+      const ember = new THREE.Sprite(geoEmberMat);
+      const es = 28 + rnd() * 22;
+      ember.scale.set(es * 1.2, es * 0.85, 1);
+      ember.position.set(fx, fy + es * 0.28, fz);
+      ember.renderOrder = 2;
+      g.add(ember);
+      for (let pi = 0; pi < 3; pi++) {
+        const sp = new THREE.Sprite(geoSmokeMat);
+        const s = 46 + pi * 26 + rnd() * 18;
+        sp.scale.set(s * 1.15, s * 1.35, 1);
+        sp.position.set(fx + pi * 9 + (rnd() - 0.5) * 12, fy + 24 + pi * 36, fz - pi * 5);
+        sp.renderOrder = 2;
+        g.add(sp);
+      }
+    }
+
     // 1. Episode II Golden-Ochre Geonosis Sky Dome with Sweeping Planetary Rings & Distant Canyon Mesas
     const skyDome = new THREE.Mesh(
       new THREE.SphereGeometry(6800, 48, 28),
@@ -20103,9 +20467,9 @@ export class StarshipAssaultMode {
           void main() {
             vec3 d = normalize(vDir);
             float y = d.y;
-            vec3 zenith = vec3(0.50, 0.27, 0.16);
-            vec3 midSky = vec3(0.80, 0.48, 0.25);
-            vec3 horiz  = mix(vec3(0.92, 0.58, 0.30), vec3(0.95, 0.64, 0.36), uLowAlt * 0.55);
+            vec3 zenith = vec3(0.58, 0.34, 0.16);
+            vec3 midSky = vec3(0.88, 0.56, 0.24);
+            vec3 horiz  = mix(vec3(0.96, 0.68, 0.30), vec3(0.99, 0.74, 0.38), uLowAlt * 0.58);
 
             vec3 col = y < 0.0
               ? mix(horiz, vec3(0.58, 0.29, 0.15), clamp(-y * 3.5, 0.0, 1.0))
@@ -25362,7 +25726,7 @@ export class StarshipAssaultMode {
 
     const isUltraLow = this.game.isUltraLowGraphics;
     const endorMoonSphere = new THREE.Mesh(
-      new THREE.SphereGeometry(moonRadius, isUltraLow ? 32 : 96, isUltraLow ? 24 : 72),
+      new THREE.SphereGeometry(moonRadius, isUltraLow ? 56 : 96, isUltraLow ? 40 : 72),
       new THREE.ShaderMaterial({
         depthWrite: false,
         fog: false,
@@ -25432,7 +25796,7 @@ export class StarshipAssaultMode {
 
     // Outer additive Rayleigh blue-emerald atmospheric halo around Endor
     const endorHalo = new THREE.Mesh(
-      new THREE.SphereGeometry(moonRadius * 1.022, isUltraLow ? 24 : 64, isUltraLow ? 18 : 48),
+      new THREE.SphereGeometry(moonRadius * 1.022, isUltraLow ? 40 : 64, isUltraLow ? 28 : 48),
       new THREE.ShaderMaterial({
         side: THREE.BackSide,
         transparent: true,
@@ -26025,7 +26389,20 @@ export class StarshipAssaultMode {
     // 3. 48 High-Detail Individually Destructible Dual-Barrel Imperial XX-9 Turbolaser Towers
     // Exact measured raw GLB surface coordinates (verified via downward triangle raycast)
     const mergeParts = (parts: THREE.BufferGeometry[]): THREE.BufferGeometry => {
-      const merged = mergeGeometries(parts, false);
+      const normalized = parts.map((p) => {
+        const g = p.index ? p.toNonIndexed() : p.clone();
+        if (!g.attributes.normal) g.computeVertexNormals();
+        if (!g.attributes.uv) {
+          const count = g.attributes.position.count;
+          g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(count * 2), 2));
+        }
+        for (const attr of Object.keys(g.attributes)) {
+          if (attr !== 'position' && attr !== 'normal' && attr !== 'uv') g.deleteAttribute(attr);
+        }
+        return g;
+      });
+      const merged = mergeGeometries(normalized, false);
+      for (const g of normalized) g.dispose();
       if (merged) {
         for (const p of parts) p.dispose();
         return merged;
@@ -27359,7 +27736,7 @@ export class StarshipAssaultMode {
                   ? 1750
                   : this.mapId === 'geonosis'
                     ? 1550
-                    : this.mapId === 'cloud_city'
+                    : this.isBespinMap()
                       ? 1350
                       : 1020;
     if (radial > maxRadial) {
@@ -27378,7 +27755,7 @@ export class StarshipAssaultMode {
       } else if (py > maxAlt) {
         ship.pos.y = lerp(py, maxAlt - 5, Math.min(1, dt * 3));
       }
-    } else if (this.mapId === 'cloud_city') {
+    } else if (this.isBespinMap()) {
       // Gentle dense-cloud buoyancy floor in Bespin's lower gas-giant deck + golden cloud-wisp spray!
       if (py < -26) {
         ship.pos.y = lerp(py, -24, Math.min(1, dt * 5.5));
@@ -27651,7 +28028,7 @@ export class StarshipAssaultMode {
         ...wing('starfighter', 'fighter', 'Red Eight X-Wing', 'Red Nine X-Wing', 'Red Ten X-Wing', 'Red Eleven X-Wing'),
         ...wing('ywing', 'bomber', 'Gold Six Y-Wing', 'Gold Seven Y-Wing', 'Gold Eight Y-Wing', 'Gold Nine Y-Wing'),
       ];
-    } else if (this.era === 'gcw' && this.mapId === 'cloud_city') {
+    } else if (this.era === 'gcw' && this.isBespinMap()) {
       // Bespin: Wing Guard cloud cars with X-Wing and A-Wing support (the YT-1300 arrives as the hero ship)
       allianceSpecs = [
         ...wing('cloud_car', 'fighter', 'Bespin Wing Guard One', 'Bespin Wing Guard Two', 'Bespin Wing Guard Three'),
@@ -27834,8 +28211,8 @@ export class StarshipAssaultMode {
     allianceSpecs = enforceCanonSpecs('alliance', allianceSpecs);
     empireSpecs = enforceCanonSpecs('empire', empireSpecs);
     if (this.game.isUltraLowGraphics) {
-      allianceSpecs = allianceSpecs.slice(0, 4);
-      empireSpecs = empireSpecs.slice(0, 4);
+      allianceSpecs = allianceSpecs.slice(0, 5);
+      empireSpecs = empireSpecs.slice(0, 5);
     }
 
     this.squads = [];
@@ -28272,7 +28649,7 @@ export class StarshipAssaultMode {
   }
 
   private desiredSquadronPerSide(): number {
-    if (this.game.isUltraLowGraphics) return 4;
+    if (this.game.isUltraLowGraphics) return 5;
     const basePerSide =
       this.mapId === 'coruscant' || this.mapId === 'scarif' || this.mapId === 'naboo' || this.mapId === 'lucrehulk_dock' || this.mapId === 'endor_executor'
         ? FIGHTER_POOL_SIZE / 2
@@ -28437,7 +28814,7 @@ export class StarshipAssaultMode {
     if (this.mapId === 'coruscant') return -120;
     if (this.mapId === 'lucrehulk_dock' || this.mapId === 'naboo') return -1120;
     if (this.mapId === 'endor_executor') return -1800;
-    if (this.mapId === 'cloud_city') return 26;
+    if (this.isBespinMap()) return 26;
     if (this.mapId === 'kamino') return Math.max(40, kaminoWaveHeight(x, z, this.elapsed) + 22);
     if (this.mapId === 'scarif') {
       return this.scarifShieldActive ? SCARIF_SHIELD_Y + 36 : Math.max(24, scarifHeightAt(x, z) + 28);
@@ -28465,7 +28842,7 @@ export class StarshipAssaultMode {
     }
 
     const highOrbitScarif = this.mapId === 'scarif' && f.pos.y > 1650;
-    const inSpace = this.mapId === 'coruscant' || this.mapId === 'cloud_city' || this.mapId === 'naboo' || this.mapId === 'lucrehulk_dock' || this.mapId === 'endor_executor' || highOrbitScarif;
+    const inSpace = this.mapId === 'coruscant' || this.isBespinMap() || this.mapId === 'naboo' || this.mapId === 'lucrehulk_dock' || this.mapId === 'endor_executor' || highOrbitScarif;
 
     let floorAt: ((x: number, z: number) => number) | undefined;
     let waterAt: ((x: number, z: number) => number | null) | undefined;
@@ -28682,7 +29059,7 @@ export class StarshipAssaultMode {
       }
       return;
     }
-    if (this.mapId === 'cloud_city') {
+    if (this.isBespinMap()) {
       // Sweeping dogfight lanes weaving between the 6 Tibanna Gas Platforms & towering cumulus cloud canyons
       const targetZ = f.pos.z < 0 ? 180 + this.rnd() * 340 : -180 - this.rnd() * 340;
       const targetX = (this.rnd() - 0.5) * 760;
@@ -29526,7 +29903,7 @@ export class StarshipAssaultMode {
                   ? 1840
                   : this.mapId === 'geonosis'
                     ? 1300
-                    : this.mapId === 'cloud_city'
+                    : this.isBespinMap()
                       ? 1180
                       : 1050;
       const radSq = f.pos.x * f.pos.x + f.pos.z * f.pos.z;

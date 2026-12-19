@@ -1389,6 +1389,23 @@ export class MaceWinduSkin {
     rotateBoneWorldDir(this.armR, this.foreArmR, av.arm.R[0], av.arm.R[1]);
     rotateBoneWorldDir(this.foreArmR, this.handR, av.arm.R[1], av.arm.R[2]);
 
+    // 5b. Subtle wrist grip alignment toward live lightsaber axis (eliminates frozen mannequin wrists!)
+    const saberLive = av.saber.on || av.saber.extended > 0.1;
+    if (saberLive && this.handR && this.foreArmR) {
+      this.foreArmR.getWorldPosition(_vFrom);
+      this.handR.getWorldPosition(_vTo);
+      _vFwd.subVectors(_vTo, _vFrom);
+      if (_vFwd.lengthSq() > 1e-6) {
+        _vFwd.normalize();
+        _vLeft.copy(av.saber.dirLocal).applyQuaternion(_qBody).normalize();
+        const dot = clamp(_vFwd.dot(_vLeft), -1, 1);
+        if (dot > -0.85) {
+          _vTo.copy(_vFwd).lerp(_vLeft, 0.42).normalize();
+          rotateBoneWorldVec(this.handR, _vFwd, _vTo, 0.55);
+        }
+      }
+    }
+
     // 6. Legs + slope-aligned ankle roll & stride heel-strike / toe-off pitch
     rotateBoneWorldDir(this.upLegL, this.legL, av.leg.L[0], av.leg.L[1]);
     rotateBoneWorldDir(this.legL, this.footL, av.leg.L[1], av.leg.L[2]);
@@ -1406,6 +1423,11 @@ export class MaceWinduSkin {
       useGround ? footGround!.leftNormal : undefined,
       useGround ? footGround!.worldUp : undefined,
     );
+    // Natural toe-off dorsiflexion when boot pushes off behind pelvis
+    if (this.toeL && _vA.z < -0.06 && _vA.y > 0.08) {
+      const toeBend = clamp((-_vA.z - 0.06) * 2.2, 0, 0.42);
+      applyBoneBodyEuler(this.toeL, this.restLocalQuats.get(this.toeL), this.group, -toeBend, 0, 0);
+    }
 
     av.leg.R[2].getWorldPosition(_vB);
     av.root.worldToLocal(_vB);
@@ -1417,6 +1439,10 @@ export class MaceWinduSkin {
       useGround ? footGround!.rightNormal : undefined,
       useGround ? footGround!.worldUp : undefined,
     );
+    if (this.toeR && _vB.z < -0.06 && _vB.y > 0.08) {
+      const toeBend = clamp((-_vB.z - 0.06) * 2.2, 0, 0.42);
+      applyBoneBodyEuler(this.toeR, this.restLocalQuats.get(this.toeR), this.group, -toeBend, 0, 0);
+    }
 
     // 7. FINAL mathematical anti-sink sole clamp: guarantee neither boot heel nor toe ever penetrates below flat ground, slopes, or stairs!
     if (useGround && this.hips) {

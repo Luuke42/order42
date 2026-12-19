@@ -17,8 +17,13 @@ export function getGlintTexture(kind: GlintKind): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = size;
   c.height = size;
-  const ctx = c.getContext('2d')!;
+  const ctx = c.getContext('2d');
   const half = size * 0.5;
+  if (!ctx) {
+    const tex = new THREE.CanvasTexture(c);
+    _texCache[kind] = tex;
+    return tex;
+  }
 
   const coreCol = kind === 'blue' ? '#ffffff' : kind === 'red' ? '#fff4e6' : '#ffffff';
   const midCol = kind === 'blue' ? '#58e0ff' : kind === 'red' ? '#ff3842' : '#ffe272';
@@ -118,10 +123,10 @@ export function syncEnemyGlintSprites(
   const onset = progress < 0.28 ? Math.sin((progress / 0.28) * Math.PI * 0.5) : 1.0;
   const tail = progress > 0.78 ? Math.max(0.2, 1 - (progress - 0.78) / 0.24) : 1.0;
   const shimmer = 0.90 + 0.14 * Math.sin(pulseT * 26);
-  const scale = (glint === 'red' ? 1.05 : 0.92) * (0.42 + 0.60 * onset) * shimmer;
+  const scale = (glint === 'red' ? 0.62 : 0.54) * (0.42 + 0.60 * onset) * shimmer;
   activeSpr.scale.set(scale, scale, 1);
   const mat = activeSpr.material as THREE.SpriteMaterial;
-  mat.opacity = Math.min(1, (0.35 + 0.65 * onset) * tail);
+  mat.opacity = Math.min(0.78, (0.30 + 0.52 * onset) * tail);
   mat.rotation = pulseT * (glint === 'red' ? 3.2 : 2.1);
 }
 

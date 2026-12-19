@@ -1160,13 +1160,15 @@ export class CorelliaMission {
     // Hyperspace jump flash sprite
     const fc = document.createElement('canvas');
     fc.width = fc.height = 128;
-    const fctx = fc.getContext('2d')!;
-    const fg = fctx.createRadialGradient(64, 64, 2, 64, 64, 62);
-    fg.addColorStop(0, 'rgba(255,255,255,1)');
-    fg.addColorStop(0.3, 'rgba(130,235,255,0.92)');
-    fg.addColorStop(1, 'rgba(30,120,255,0)');
-    fctx.fillStyle = fg;
-    fctx.fillRect(0, 0, 128, 128);
+    const fctx = fc.getContext('2d');
+    if (fctx) {
+      const fg = fctx.createRadialGradient(64, 64, 2, 64, 64, 62);
+      fg.addColorStop(0, 'rgba(255,255,255,1)');
+      fg.addColorStop(0.3, 'rgba(130,235,255,0.92)');
+      fg.addColorStop(1, 'rgba(30,120,255,0)');
+      fctx.fillStyle = fg;
+      fctx.fillRect(0, 0, 128, 128);
+    }
     const ftex = new THREE.CanvasTexture(fc);
     ftex.colorSpace = THREE.SRGBColorSpace;
     this.jumpFlashMat = new THREE.SpriteMaterial({
