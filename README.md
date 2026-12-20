@@ -21,7 +21,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Luuke42/order42/releases"><img src="https://img.shields.io/github/downloads/Luuke42/order42/total?style=for-the-badge&logo=github&logoColor=white&label=Total%20Downloads&color=3ddc84" alt="Total Repository Downloads" /></a>
+  <a href="https://github.com/Luuke42/order42/releases?q=gs-v"><img src="https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/Luuke42/order42/godot-squadrons/assets/badges/downloads_omega.json&style=for-the-badge&logo=github&logoColor=white" alt="Omega Squadrons Downloads" /></a>
+  <a href="https://github.com/Luuke42/order42/releases"><img src="https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/Luuke42/order42/godot-squadrons/assets/badges/downloads_order42.json&style=for-the-badge&logo=github&logoColor=white" alt="Escape Order 42 Downloads" /></a>
   <img src="https://komarev.com/ghpvc/?username=Luuke42-order42&label=Players%20%2F%20Visits&color=0e75b6&style=for-the-badge" alt="Players / Visits" />
   <a href="https://github.com/Luuke42/order42/stargazers"><img src="https://img.shields.io/github/stars/Luuke42/order42?style=for-the-badge&logo=github&color=ffd84f" alt="GitHub Stars" /></a>
   <a href="https://github.com/Luuke42/order42/blob/main/LICENSE"><img src="https://img.shields.io/github/license/Luuke42/order42?style=for-the-badge&color=a86cff" alt="License" /></a>
@@ -32,7 +33,7 @@
 </p>
 
 <p align="center">
-  <sub><em>Note: GitHub's Total Downloads badge aggregates releases across both <strong>Omega Squadrons</strong> (<code>gs-v*</code>) and <strong>Escape Order 42</strong> (<code>v*</code>) in <code>Luuke42/order42</code>.</em></sub>
+  <sub><em>Download badges are strictly separated by release channel: <strong>Omega Squadrons</strong> counts only <code>gs-v*</code> releases, while <strong>Escape Order 42</strong> counts only <code>v*</code> releases (refreshed automatically on every release build).</em></sub>
 </p>
 
 | Project | Status | Branch | Releases | Engine | Platforms | Quick Link |
@@ -51,13 +52,14 @@
 > - **Release Assets inside every `gs-v*` tag:**
 >   - **`Godot-Squadrons.apk`** — Signed Android (`arm64-v8a`) APK
 >   - **`Godot-Squadrons-Windows-x64.zip`** — Standalone Windows x64 PC App (`Godot-Squadrons.exe` + `Godot-Squadrons.pck`)
-> - **In-App Updater:** The built-in **UPDATE** button checks exclusively for `gs-v*` releases (and supports atomic Windows ZIP self-update and Android APK download handoff), completely isolated from Escape Order 42's `v*` / `/releases/latest` channel.
+>   - **`Godot-Squadrons-Patch-Code.pck`** (~1.4 MB) & **`Godot-Squadrons-{Android,Windows}-OTA.pck`** — Direct In-App OTA update packs
+> - **Direct In-App OTA `.pck` Updater (v0.16.6+):** The built-in **UPDATE** button checks exclusively for `gs-v*` releases and downloads either the lightweight **~1.4 MB Code Patch** (when assets match) or the **Platform OTA `.pck`** directly inside the app — **no browser download required after v0.16.6**, completely isolated from Escape Order 42's `v*` / `/releases/latest` channel.
 
 ### Features
 
 | Area | Highlights |
 |---|---|
-| **77 Starfighters Across 4 Eras** | **Old Republic**, **Clone Wars**, **Galactic Civil War**, and **Sequel / Yuuzhan Vong** rosters featuring rotating astromech domes, foldable S-foils, playable **Vulture Droid walker landing mode** (`F` / `Y`), automatic rear turrets (ARC-170, Lambda-class Shuttle, etc.), and working ship headlights. |
+| **77 Starfighters Across 4 Eras** | **Old Republic**, **Clone Wars**, **Galactic Civil War**, and **Sequel / Yuuzhan Vong** rosters featuring rotating astromech domes, foldable S-foils, playable **Vulture Droid & Hyena Droid Bomber 4-legged walker mode** (`F` / `Y`), automatic rear turrets (ARC-170, Lambda-class Shuttle, etc.), and working ship headlights. |
 | **25 Chronological Battle Theaters** | **Naboo**, flyable **Lucrehulk Interior** (shield generators & reactor core), **Geonosis** Ground & Rings, **Kamino** towering storm waves & unique forked lightning, **Umbara** mist & bio-glow, **Mustafar**, **Death Star Trench**, **Scarif** Planetary Shield & Death Star I, **Endor** Death Star II & Executor, **Mandalore** (*Night of a Thousand Tears* with shattered Sundari dome & live shootable TIE Bombers), **Jakku** (*Graveyard of Giants*), **Starkiller Base** dynamic darkening ground battle, **Exegol**, and more. |
 | **16 Classic Flight Missions & 18-Planet Galaxy Explorer** | Dedicated classic Rogue-style mission scenarios alongside an interactive **18-Planet Galaxy Explorer** for seamless theater hopping. |
 | **3D Orbital Hangars & Hyperspace Sequences** | Faction-authentic **Rebel**, **Venator**, and **Imperial** 3D hangars with launch takeoffs into a hyperspace loading tunnel plus dynamic wingman and capital-ship hyperspace arrivals. |
